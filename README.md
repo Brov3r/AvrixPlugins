@@ -3,6 +3,9 @@
 </div>
 
 <p align="center">
+    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.6.2-red">
+    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.5.0-purple">
+    <img alt="Project Zomboid" src="https://img.shields.io/badge/Project_Zomboid-42.22.2-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Gradle" src="https://img.shields.io/badge/Gradle-9.9.3-02303A">
     <img alt="License" src="https://img.shields.io/github/license/Brov3r/AvrixPlugins">
