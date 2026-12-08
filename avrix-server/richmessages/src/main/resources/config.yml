@@ -1,0 +1,145 @@
+# ============================================================================
+#  RichMessages
+# ----------------------------------------------------------------------------
+#  Every message supports the following placeholders:
+#    <PLAYER>    player name (join, leave, MOTD)
+#    <ROLE>      affected player's role name
+#    <PING>      affected player's ping in milliseconds
+#    <STEAMID>   affected player's SteamID64, or Unknown in nosteam mode
+#    <VICTIM_ROLE>, <VICTIM_PING>, <VICTIM_STEAMID>       victim's details (kill/death)
+#    <ATTACKER_ROLE>, <ATTACKER_PING>, <ATTACKER_STEAMID> attacker's details (kill/death)
+#    <VICTIM>    dead player name
+#    <ATTACKER>  attacker name (player, zombie, or environment)
+#    <KILLER>    alias for <ATTACKER>
+#    <WEAPON>    weapon display name for player kills
+#    <DISTANCE>  distance in tiles for player kills
+#    <CAUSE>     pvp, zombie, fire, or environment
+#    <SERVERNAME> public server name
+#    <ONLINE>    current online player count
+#    <MAXPLAYERS> maximum number of player slots
+#    <DATE>      current local date
+#    <TIME>      current local time
+#
+#  Advertisements are broadcast to every player, so <PLAYER> is not available
+#  there; use <SERVERNAME>, <ONLINE>, <MAXPLAYERS>, <DATE> and <TIME> instead.
+#  <ROLE>, <PING> and <STEAMID> describe the affected player: the joining or
+#  leaving player, the MOTD recipient, the killer for kill, and the victim for
+#  death. Kill and death messages also expose <VICTIM_...> and <ATTACKER_...>
+#  variants; for zombie or environment deaths the attacker values are Unknown.
+#
+#  Color values accept:
+#    #RRGGBB, #RGB, a named color (red, green, gold, ...),
+#    0-255 byte channels (255,128,0) or 0-1 float channels (1.0,0.5,0).
+#  Inline colors apply to any part of the text, down to a single word:
+#    "<COLOR:#FFAA00>Alice</COLOR> has joined the server."
+#    The message color is restored after the closing </COLOR> tag.
+#  Use \n or real YAML line breaks inside text to create a new chat line.
+#
+#  All messages share one base color (general.defaultColor). Inline colors use
+#  the same palette, so randomly selected variants always look consistent:
+#    player names  #FFAA00 (gold)      victims  #FF5555 (red)
+#    highlights    #55FFFF (aqua)      metadata #AAAAAA (gray)
+#    join accent   #55FF55 (green)     leave accent #FF5555 (red)
+#
+#  Role and player overrides are supported by join, leave, kill, motd and death.
+#  Player matches win over role matches. Players may be listed by username or
+#  SteamID64. For kill, the override matches the killer; for death, the victim;
+#  for join/leave/motd, the affected player.
+#
+#    join:
+#      messages:
+#        - text: "Default join message"
+#      overrides:
+#        - players: ["Brov3r", "76561198000000000"]
+#          messages:
+#            - text: "Personal join message"
+#        - roles: ["vip", "admin"]
+#          messages:
+#            - text: "Role join message"
+#
+#  Death overrides use the same identity fields with cause lists:
+#
+#    death:
+#      overrides:
+#        - roles: ["vip"]
+#          pvp: []
+#          zombie: []
+#          environment: []
+#          fallback: []
+# ============================================================================
+
+general:
+  colorsEnabled: true
+  # Shared base color for every message. Inline <COLOR:...> tags override it.
+  defaultColor: "#FFFFFF"
+  bareHands: "Bare hands"
+  unknownAttacker: "Unknown"
+  zombieAttacker: "Zombie"
+  environmentAttacker: "Environment"
+  # Format string for the <DISTANCE> placeholder.
+  distanceFormat: "%.1f"
+
+join:
+  enabled: true
+  # One variant is picked randomly, never repeating the previous one.
+  messages:
+    - text: "<COLOR:#55FF55>[+]</COLOR> <COLOR:#55FFFF><ROLE></COLOR> <COLOR:#FFAA00><PLAYER></COLOR> has joined the server. (ping: <COLOR:#55FFFF><PING></COLOR>)"
+    - text: "<COLOR:#55FF55>[+]</COLOR> <COLOR:#55FFFF><ROLE></COLOR> <COLOR:#FFAA00><PLAYER></COLOR> has joined. (ping: <COLOR:#55FFFF><PING></COLOR>, <COLOR:#AAAAAA><ONLINE>/<MAXPLAYERS> online</COLOR>)"
+
+leave:
+  enabled: true
+  messages:
+    - text: "<COLOR:#FF5555>[-]</COLOR> <COLOR:#55FFFF><ROLE></COLOR> <COLOR:#FFAA00><PLAYER></COLOR> has left the server. (ping: <COLOR:#55FFFF><PING></COLOR>)"
+    - text: "<COLOR:#FF5555>[-]</COLOR> See you soon, <COLOR:#55FFFF><ROLE></COLOR> <COLOR:#FFAA00><PLAYER></COLOR>. (ping: <COLOR:#55FFFF><PING></COLOR>, <COLOR:#AAAAAA><ONLINE>/<MAXPLAYERS> online</COLOR>)"
+
+death:
+  enabled: true
+  # When the kill section announced a PvP kill, do not send a second death message.
+  # Set to false to send both the kill and the PvP death message.
+  skipWhenKill: true
+  pvp:
+    - text: "<COLOR:#FF5555><VICTIM></COLOR> was killed by <COLOR:#FFAA00><ATTACKER></COLOR> with <COLOR:#55FFFF><WEAPON></COLOR> from <COLOR:#AAAAAA><DISTANCE> tiles</COLOR>."
+    - text: "<COLOR:#FF5555><VICTIM></COLOR> lost a fight against <COLOR:#FFAA00><ATTACKER></COLOR>."
+  zombie:
+    - text: "<COLOR:#FF5555><VICTIM></COLOR> was eaten by a zombie."
+    - text: "<COLOR:#FF5555><VICTIM></COLOR> did not survive the horde."
+    - text: "<COLOR:#FF5555><VICTIM></COLOR> became zombie food."
+  environment:
+    - text: "<COLOR:#FF5555><VICTIM></COLOR> died. Cause: <COLOR:#AAAAAA><CAUSE></COLOR>."
+  # Used when the specific cause section has no messages.
+  fallback:
+    - text: "<COLOR:#FF5555><VICTIM></COLOR> has died."
+
+kill:
+  enabled: true
+  messages:
+    - text: "<COLOR:#FFAA00><KILLER></COLOR> killed <COLOR:#FF5555><VICTIM></COLOR> with <COLOR:#55FFFF><WEAPON></COLOR> from <COLOR:#AAAAAA><DISTANCE> tiles</COLOR>."
+    - text: "<COLOR:#FFAA00><KILLER></COLOR> eliminated <COLOR:#FF5555><VICTIM></COLOR>."
+
+motd:
+  enabled: true
+  # Suppress the vanilla ServerWelcomeMessage. The mixin runs on the server, so
+  # clients do not need RichMessages installed.
+  disableVanilla: true
+  # true - send every MOTD message in order; false - pick one random variant.
+  sendAll: true
+  messages:
+    - text: "<COLOR:#FFAA00>Welcome to <COLOR:#55FFFF><SERVERNAME></COLOR>, <PLAYER>!</COLOR>\n<COLOR:#AAAAAA>Players online: <ONLINE>/<MAXPLAYERS>. Type <COLOR:#55FFFF>/help</COLOR> for available commands.</COLOR>"
+    - text: "<COLOR:#FFAA00>Good luck out there, <PLAYER>.</COLOR> <COLOR:#AAAAAA>Read the server rules before you start.</COLOR>"
+
+advertisements:
+  enabled: true
+  # Real-time seconds between advertisement broadcasts.
+  intervalSeconds: 300
+  # Delay before the first advertisement after startup. Defaults to
+  # intervalSeconds when omitted or set to 0.
+  initialDelaySeconds: 60
+  # random - pick a random message without repeating the previous one
+  # sequential - cycle through the list in order
+  order: "random"
+  messages:
+    - text: "<COLOR:#FFAA00>[<SERVERNAME>]:</COLOR> Remember to read the server rules."
+    - text: "<COLOR:#FFAA00>[<SERVERNAME>]:</COLOR> Join our community <COLOR:#55FFFF>Discord</COLOR> for news and events."
+    - text: "<COLOR:#FFAA00>[<SERVERNAME>]:</COLOR> Found a bug? Report it to the server staff."
+    - text: "<COLOR:#FFAA00>[<SERVERNAME>]:</COLOR> Respect other survivors and keep the chat friendly."
+    - text: "<COLOR:#FFAA00>[<SERVERNAME>]:</COLOR> Use <COLOR:#55FFFF>/help</COLOR> to see the available commands."

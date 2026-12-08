@@ -1,0 +1,33 @@
+version = '1.0.0'
+
+def pluginVersion = version.toString()
+
+dependencies {
+    testImplementation 'org.assertj:assertj-core:4.0.0-M1'
+}
+
+processResources {
+    filteringCharset = 'UTF-8'
+    inputs.property('pluginVersion', pluginVersion)
+
+    filesMatching('**/metadata.yml') {
+        filter { String line -> line.replace('%VERSION%', pluginVersion) }
+    }
+}
+
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    mergeServiceFiles()
+
+    manifest {
+        attributes(
+                'Implementation-Title': 'richmessages',
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': 'Brov3r'
+        )
+    }
+}
+
+tasks.named('jar') {
+    enabled = false
+}

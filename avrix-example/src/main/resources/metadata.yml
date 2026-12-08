@@ -1,0 +1,20 @@
+schema: 2
+id: "avrix-example"
+name: "Avrix Example"
+version: "%PLUGIN_VERSION%"
+description: "Minimal schema-2 example plugin with a mixin for the Avrix loader."
+environment: "both"
+license: "MIT"
+authors:
+  - "Brov3r"
+contacts:
+  - "https://github.com/Brov3r"
+dependencies:
+  avrix-loader: "*"
+  project-zomboid: "*"
+entrypoints:
+  main:
+    - "io.github.brov3r.avrixexample.AvrixExamplePlugin"
+mixins:
+  common:
+    - "io.github.brov3r.avrixexample.mixin.LuaEventManagerMixin"

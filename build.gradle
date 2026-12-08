@@ -1,0 +1,65 @@
+plugins {
+    id 'base'
+    id 'com.gradleup.shadow' version '9.6.1' apply false
+}
+
+// Common setup for plugin modules only. Grouping projects such as
+// :avrix-client and :avrix-server have no build.gradle and are skipped.
+//
+// Name and version are owned by each module: the directory (Gradle project
+// name) is the plugin/artifact name, and the version is set in the module's
+// own build.gradle.
+configure(subprojects.findAll { it.buildFile.isFile() }) {
+    apply plugin: 'java-library'
+    apply plugin: 'checkstyle'
+    apply plugin: 'com.gradleup.shadow'
+
+    group = 'io.github.brov3r'
+
+    repositories {
+        mavenCentral()
+    }
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(25)
+        }
+    }
+
+    dependencies {
+        compileOnly fileTree(dir: rootProject.file('libs'), include: ['*.jar'])
+        testImplementation fileTree(dir: rootProject.file('libs'), include: ['*.jar'])
+
+        testImplementation platform('org.junit:junit-bom:6.2.0-M1')
+        testImplementation 'org.junit.jupiter:junit-jupiter'
+        testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+    }
+
+    tasks.withType(Javadoc).configureEach {
+        options.encoding = 'UTF-8'
+        options.addStringOption('Xdoclint:all,-missing', '-quiet')
+    }
+
+    tasks.named('check') {
+        dependsOn tasks.named('javadoc')
+    }
+
+    tasks.named('test') {
+        useJUnitPlatform()
+    }
+
+    tasks.named('checkstyleTest') {
+        enabled = false
+    }
+
+    checkstyle {
+        toolVersion = '14.5.0'
+        configFile = rootProject.file('config/checkstyle/checkstyle.xml')
+        maxErrors = 0
+        maxWarnings = 0
+    }
+}

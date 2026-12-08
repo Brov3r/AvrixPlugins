@@ -1,0 +1,52 @@
+# Gradle / build
+.gradle/
+.kotlin/
+**/build/
+!**/src/**/build/
+libs/*.jar
+
+# Runtime
+logs/
+/plugins/
+*.log
+hs_err_pid*.log
+
+# Decompiled / temp
+.decompiled/
+/tmp/
+/[Tt]emp/
+
+# IntelliJ IDEA
+.idea/
+*.iws
+*.iml
+*.ipr
+out/
+!**/src/**/out/
+
+# Eclipse
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings/
+.springBeans
+.sts4-cache
+bin/
+!**/src/**/bin/
+
+# VS Code
+.vscode/
+
+# macOS
+.DS_Store
+
+# Local tools / agents
+.tools/
+.opencode/
+AGENTS.md
+
+# Avrix runtime markers
+/avrix/
+/avrix-active.marker
+*.marker

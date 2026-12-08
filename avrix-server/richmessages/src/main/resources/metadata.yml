@@ -1,0 +1,21 @@
+schema: 2
+name: "RichMessages"
+id: "richmessages"
+description: "Custom join, leave, death, kill, MOTD and advertisement chat messages with per-message colors."
+version: "%VERSION%"
+environment: "server"
+authors:
+  - "Brov3r"
+license: "MIT"
+contacts:
+  - "https://github.com/Brov3r/AvrixPlugins"
+dependencies:
+  avrix-loader: ">=2.6.0"
+  avrix-api: ">=1.5.0"
+  project-zomboid: ">=42.22"
+entrypoints:
+  main:
+    - "io.github.brov3r.richmessages.Main"
+mixins:
+  server:
+    - "io.github.brov3r.richmessages.mixins.ServerOptionsMixin"

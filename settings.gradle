@@ -1,0 +1,23 @@
+rootProject.name = 'AvrixPlugins'
+
+// Plugins are grouped by runtime side:
+//   avrix-client/<plugin-name> -> :avrix-client:<plugin-name>
+//   avrix-server/<plugin-name> -> :avrix-server:<plugin-name>
+//
+// A directory becomes a Gradle module as soon as it contains build.gradle.
+// Each module sets its own version; the directory name is the plugin and
+// artifact name, and Java packages start with io.github.brov3r.<plugin_name>.
+
+['avrix-client', 'avrix-server'].each { side ->
+    def sideDir = file(side)
+    if (sideDir.isDirectory()) {
+        sideDir.eachDir { moduleDir ->
+            if (new File(moduleDir, 'build.gradle').isFile()) {
+                include "${side}:${moduleDir.name}"
+            }
+        }
+    }
+}
+
+// Standalone example plugin, not tied to a specific side.
+include 'avrix-example'

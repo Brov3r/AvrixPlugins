@@ -1,0 +1,18 @@
+schema: 2
+name: "ChatX"
+id: "chatx"
+description: "Client-side chat box with a customizable interface and rich message rendering."
+version: "%VERSION%"
+environment: "client"
+authors:
+  - "Brov3r"
+license: "MIT"
+contacts:
+  - "https://github.com/Brov3r/AvrixPlugins"
+dependencies:
+  avrix-loader: ">=2.6.0"
+  avrix-api: ">=1.5.0"
+  project-zomboid: ">=42.22"
+entrypoints:
+  main:
+    - "io.github.brov3r.chatx.Main"

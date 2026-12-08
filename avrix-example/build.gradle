@@ -1,0 +1,27 @@
+version = '1.0.0'
+
+def pluginVersion = version.toString()
+
+processResources {
+    filteringCharset = 'UTF-8'
+    filesMatching('**/metadata.yml') {
+        filter { String line -> line.replace('%PLUGIN_VERSION%', pluginVersion) }
+    }
+}
+
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    mergeServiceFiles()
+
+    manifest {
+        attributes(
+                'Implementation-Title': 'avrix-example',
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': 'Brov3r'
+        )
+    }
+}
+
+tasks.named('jar') {
+    enabled = false
+}

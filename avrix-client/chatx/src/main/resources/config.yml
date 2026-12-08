@@ -1,0 +1,28 @@
+showTime: true
+showIcons: true
+showLevel: true
+showServerAuthor: false
+showPrefixes: false
+showSuffixes: false
+showRadio: true
+fontSize: MEDIUM
+opacity: 100
+shadowOpacity: 85
+historyOpacity: 100
+historyLimit: 500
+fadeSeconds: 10
+colors:
+  player: '#7EA6F5'
+  admin: '#E7B75F'
+  server: '#86C46A'
+  time: '#9AA3AD'
+  prefix: '#C39BF2'
+  suffix: '#E39A5B'
+  text: '#F2F2F2'
+  levelAll: '#86C46A'
+  levelSay: '#7EA6F5'
+  levelAdmin: '#E7B75F'
+  levelSafehouse: '#C39BF2'
+  levelFaction: '#E39A5B'
+  levelWhisper: '#9AA3AD'
+  levelYell: '#F29B76'

@@ -1,0 +1,39 @@
+version = '2.0.0'
+
+def pluginVersion = version.toString()
+
+dependencies {
+    testImplementation 'org.assertj:assertj-core:4.0.0-M1'
+}
+
+processResources {
+    filteringCharset = 'UTF-8'
+    inputs.property('pluginVersion', pluginVersion)
+
+    filesMatching('**/metadata.yml') {
+        filter { String line -> line.replace('%VERSION%', pluginVersion) }
+    }
+
+    // The loader discovers wordlists from the plugin JAR, so no index is required.
+    from(file('wordlists')) {
+        include '*.txt', '*.md'
+        into 'wordlists'
+    }
+}
+
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    mergeServiceFiles()
+
+    manifest {
+        attributes(
+                'Implementation-Title': 'protegon',
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': 'Brov3r'
+        )
+    }
+}
+
+tasks.named('jar') {
+    enabled = false
+}
