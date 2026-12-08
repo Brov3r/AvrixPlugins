@@ -4,6 +4,8 @@ import io.github.brov3r.protegon.modules.JoinPrivacyGuardModule;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -18,7 +20,7 @@ import zombie.network.packets.INetworkPacket;
 import java.util.List;
 
 /**
- * Filters player profiles and related extra info sent to a connection.
+ * Filters the {@link GameServer} player profiles and related extra info sent to a connection.
  *
  * <p>The connected-player packet contains coordinates, role, SteamID, XP, visuals, and
  * equipment. Vanilla sends it for every online player during login and again after a
@@ -32,6 +34,8 @@ import java.util.List;
  */
 @Mixin(GameServer.class)
 public final class ConnectedPrivacyMixin {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ConnectedPrivacyMixin.class);
 
     /**
      * Prevents instantiation of the mixin class.
@@ -180,6 +184,7 @@ public final class ConnectedPrivacyMixin {
         try {
             recipients = JoinPrivacyGuardModule.extraInfoRecipients(player, connection, forced);
         } catch (RuntimeException exception) {
+            LOGGER.warn("Failed to resolve extra-info recipients; sending vanilla extra info", exception);
             recipients = null;
         }
 

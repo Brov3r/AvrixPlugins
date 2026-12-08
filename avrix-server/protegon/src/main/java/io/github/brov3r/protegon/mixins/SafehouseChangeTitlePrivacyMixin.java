@@ -9,7 +9,7 @@ import zombie.network.PacketTypes;
 import zombie.network.packets.safehouse.SafehouseChangeTitlePacket;
 
 /**
- * Filters the safehouse sync broadcast triggered by a title change.
+ * Filters the {@link SafehouseChangeTitlePacket} safehouse sync broadcast triggered by a title change.
  */
 @Mixin(SafehouseChangeTitlePacket.class)
 public final class SafehouseChangeTitlePrivacyMixin {

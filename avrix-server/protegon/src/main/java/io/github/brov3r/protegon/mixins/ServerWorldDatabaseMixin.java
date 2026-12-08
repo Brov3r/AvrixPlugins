@@ -9,7 +9,7 @@ import zombie.network.ServerWorldDatabase;
 import zombie.network.Userlog;
 
 /**
- * Captures moderation audit records before vanilla persists them.
+ * Captures moderation audit records in {@link ServerWorldDatabase} before vanilla persists them.
  *
  * <p>The captured {@code Kicked} record is only an intent. It is confirmed by the actual
  * {@code GameServer#kick} call in {@link GameServerMixin}, which prevents failed kicks and

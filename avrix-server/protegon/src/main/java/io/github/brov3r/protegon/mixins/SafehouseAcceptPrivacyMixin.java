@@ -10,7 +10,7 @@ import zombie.network.PacketTypes;
 import zombie.network.packets.safehouse.SafehouseAcceptPacket;
 
 /**
- * Filters the safehouse sync and acceptance broadcasts triggered by an accepted invite.
+ * Filters the {@link SafehouseAcceptPacket} sync and acceptance broadcasts triggered by an accepted invite.
  *
  * <p>The acceptance packet contains the safehouse identifier and owner name, so it is sent
  * only to clients that may see the safehouse instead of every connection.</p>

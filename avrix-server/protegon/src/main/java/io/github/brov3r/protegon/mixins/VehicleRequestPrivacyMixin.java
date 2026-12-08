@@ -12,7 +12,7 @@ import zombie.network.packets.vehicle.VehicleRequestPacket;
 import zombie.vehicles.BaseVehicle;
 
 /**
- * Closes the {@code VehicleRequest} oracle for vehicles the connection never received.
+ * Closes the {@code VehicleRequest} oracle in {@link VehicleRequestPacket} for vehicles the connection never received.
  *
  * <p>Vanilla answers a request with flag {@code 16384} for a far vehicle with a
  * {@code VehicleRemove} packet, whether or not the client ever knew that vehicle. The

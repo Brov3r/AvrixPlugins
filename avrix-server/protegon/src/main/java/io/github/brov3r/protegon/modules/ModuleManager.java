@@ -1,24 +1,8 @@
-package io.github.brov3r.protegon;
+package io.github.brov3r.protegon.modules;
 
 import com.avrix.api.events.EventManager;
+import io.github.brov3r.protegon.Main;
 import io.github.brov3r.protegon.handlers.OnAddIncomingHandler;
-import io.github.brov3r.protegon.modules.ChangeStatsModule;
-import io.github.brov3r.protegon.modules.CharacterGuardModule;
-import io.github.brov3r.protegon.modules.ChatModule;
-import io.github.brov3r.protegon.modules.ChatProvenanceGuardModule;
-import io.github.brov3r.protegon.modules.ClientCommandGuardModule;
-import io.github.brov3r.protegon.modules.CombatGuardModule;
-import io.github.brov3r.protegon.modules.FactionGuardModule;
-import io.github.brov3r.protegon.modules.InventoryGuardModule;
-import io.github.brov3r.protegon.modules.ItemGuardModule;
-import io.github.brov3r.protegon.modules.JoinPrivacyGuardModule;
-import io.github.brov3r.protegon.modules.Module;
-import io.github.brov3r.protegon.modules.PacketRateGuardModule;
-import io.github.brov3r.protegon.modules.SafehousePrivacyModule;
-import io.github.brov3r.protegon.modules.ThunderModule;
-import io.github.brov3r.protegon.modules.WorldMapPrivacyModule;
-import io.github.brov3r.protegon.modules.TicketGuardModule;
-import io.github.brov3r.protegon.modules.VpnModule;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

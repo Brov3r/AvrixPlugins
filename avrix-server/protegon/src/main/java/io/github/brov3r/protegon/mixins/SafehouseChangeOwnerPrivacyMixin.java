@@ -9,7 +9,7 @@ import zombie.network.PacketTypes;
 import zombie.network.packets.safehouse.SafehouseChangeOwnerPacket;
 
 /**
- * Filters the safehouse sync broadcast triggered by an ownership change.
+ * Filters the {@link SafehouseChangeOwnerPacket} safehouse sync broadcast triggered by an ownership change.
  */
 @Mixin(SafehouseChangeOwnerPacket.class)
 public final class SafehouseChangeOwnerPrivacyMixin {

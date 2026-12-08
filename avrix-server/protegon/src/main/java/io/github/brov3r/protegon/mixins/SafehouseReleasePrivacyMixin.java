@@ -10,7 +10,8 @@ import zombie.network.PacketTypes;
 import zombie.network.packets.safehouse.SafehouseReleasePacket;
 
 /**
- * Limits a client-requested safehouse release to connections that received the safehouse.
+ * Limits a safehouse release requested through {@link SafehouseReleasePacket} to connections
+ * that received the safehouse.
  */
 @Mixin(SafehouseReleasePacket.class)
 public final class SafehouseReleasePrivacyMixin {

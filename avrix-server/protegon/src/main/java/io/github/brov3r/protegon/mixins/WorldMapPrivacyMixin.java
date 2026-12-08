@@ -18,7 +18,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 
 /**
- * Filters world map snapshots and symbol broadcasts before they reach a client.
+ * Filters {@link WorldMapServer} world map snapshots and symbol broadcasts before they reach a client.
  *
  * <p>The snapshot is rewritten in place at the head of {@code sendRequestData}, so hidden
  * symbols are never serialized. Runtime broadcasts are prepared by vanilla first; the

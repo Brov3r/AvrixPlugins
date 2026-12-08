@@ -9,7 +9,7 @@ import zombie.network.PacketTypes;
 import zombie.network.packets.safehouse.SafehouseChangeRespawnPacket;
 
 /**
- * Filters the safehouse sync broadcast triggered by a respawn-point change.
+ * Filters the {@link SafehouseChangeRespawnPacket} safehouse sync broadcast triggered by a respawn-point change.
  */
 @Mixin(SafehouseChangeRespawnPacket.class)
 public final class SafehouseChangeRespawnPrivacyMixin {

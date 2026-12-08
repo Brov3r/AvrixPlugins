@@ -4,6 +4,7 @@ import com.avrix.api.config.Config;
 import com.avrix.api.config.ConfigManager;
 import com.avrix.plugins.Plugin;
 import com.avrix.plugins.PluginData;
+import io.github.brov3r.protegon.modules.ModuleManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.configurate.CommentedConfigurationNode;

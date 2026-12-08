@@ -9,7 +9,7 @@ import zombie.network.PacketTypes;
 import zombie.network.packets.safehouse.SafehouseClaimPacket;
 
 /**
- * Filters the safehouse sync broadcast triggered by a new safehouse claim.
+ * Filters the {@link SafehouseClaimPacket} safehouse sync broadcast triggered by a new safehouse claim.
  */
 @Mixin(SafehouseClaimPacket.class)
 public final class SafehouseClaimPrivacyMixin {

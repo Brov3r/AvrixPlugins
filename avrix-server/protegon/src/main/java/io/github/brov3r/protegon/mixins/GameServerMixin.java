@@ -9,7 +9,7 @@ import zombie.network.GameServer;
 import zombie.network.IConnection;
 
 /**
- * Captures actual kick packets sent by the server.
+ * Captures actual kick packets sent by {@link GameServer}.
  *
  * <p>Only kicks matched to a moderation audit record, or to an in-progress ban, are
  * reported by {@link ModerationNotifier}. Other server kick calls, timeouts and
