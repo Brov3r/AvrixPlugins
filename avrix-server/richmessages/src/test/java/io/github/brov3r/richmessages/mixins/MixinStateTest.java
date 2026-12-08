@@ -1,4 +1,4 @@
-package io.github.brov3r.richmessages;
+package io.github.brov3r.richmessages.mixins;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;

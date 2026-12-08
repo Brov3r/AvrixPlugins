@@ -9,6 +9,7 @@ import io.github.brov3r.richmessages.config.RichMessagesConfig;
 import io.github.brov3r.richmessages.message.AdvertisementScheduler;
 import io.github.brov3r.richmessages.message.MessageService;
 import io.github.brov3r.richmessages.message.PlayerActivityListener;
+import io.github.brov3r.richmessages.mixins.MixinState;
 import io.github.brov3r.richmessages.text.VariantSelector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

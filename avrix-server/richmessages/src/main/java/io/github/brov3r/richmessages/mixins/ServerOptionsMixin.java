@@ -1,6 +1,5 @@
 package io.github.brov3r.richmessages.mixins;
 
-import io.github.brov3r.richmessages.MixinState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;

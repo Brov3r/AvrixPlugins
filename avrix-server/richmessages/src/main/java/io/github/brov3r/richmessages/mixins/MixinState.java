@@ -1,4 +1,4 @@
-package io.github.brov3r.richmessages;
+package io.github.brov3r.richmessages.mixins;
 
 /**
  * Small state bridge between the plugin lifecycle and mixins.

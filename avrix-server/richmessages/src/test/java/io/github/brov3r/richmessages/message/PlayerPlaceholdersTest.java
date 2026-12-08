@@ -2,6 +2,9 @@ package io.github.brov3r.richmessages.message;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class PlayerPlaceholdersTest {
@@ -29,7 +32,7 @@ class PlayerPlaceholdersTest {
 
     @Test
     void writesPrefixedPlaceholders() {
-        java.util.Map<String, String> context = new java.util.HashMap<>();
+        Map<String, String> context = new HashMap<>();
 
         PlayerPlaceholders.put(context, "ATTACKER", "vip", 42, 76561198000000000L);
 
@@ -41,7 +44,7 @@ class PlayerPlaceholdersTest {
 
     @Test
     void writesUnknownPlaceholdersWithoutPrefix() {
-        java.util.Map<String, String> context = new java.util.HashMap<>();
+        Map<String, String> context = new HashMap<>();
 
         PlayerPlaceholders.putUnknown(context, "");
 
