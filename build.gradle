@@ -3,12 +3,6 @@ plugins {
     id 'com.gradleup.shadow' version '9.6.1' apply false
 }
 
-// Common setup for plugin modules only. Grouping projects such as
-// :avrix-client and :avrix-server have no build.gradle and are skipped.
-//
-// Name and version are owned by each module: the directory (Gradle project
-// name) is the plugin/artifact name, and the version is set in the module's
-// own build.gradle.
 configure(subprojects.findAll { it.buildFile.isFile() }) {
     apply plugin: 'java-library'
     apply plugin: 'checkstyle'
@@ -42,6 +36,7 @@ configure(subprojects.findAll { it.buildFile.isFile() }) {
     tasks.withType(Javadoc).configureEach {
         options.encoding = 'UTF-8'
         options.addStringOption('Xdoclint:all,-missing', '-quiet')
+        options.addBooleanOption('Werror', true)
     }
 
     tasks.named('check') {
