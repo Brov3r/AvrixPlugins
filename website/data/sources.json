@@ -1,0 +1,7 @@
+{
+  "sources": [
+    "Brov3r/AvrixPlugins",
+    "Brov3r/Avrix-API"
+  ],
+  "discoverTopic": "avrix-plugin"
+}

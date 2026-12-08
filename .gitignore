@@ -50,3 +50,8 @@ AGENTS.md
 /avrix/
 /avrix-active.marker
 *.marker
+
+# Generated website data
+website/data/catalog.json
+website/sitemap.xml
+website/robots.txt
