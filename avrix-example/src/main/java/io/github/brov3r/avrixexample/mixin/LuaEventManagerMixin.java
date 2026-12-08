@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Example mixin that logs Lua events triggered by the game.
+ * Example mixin that logs Lua events triggered by {@code zombie.Lua.LuaEventManager}.
  */
 @Mixin(targets = "zombie.Lua.LuaEventManager")
 public class LuaEventManagerMixin {
