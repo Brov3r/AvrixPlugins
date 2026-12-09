@@ -1,9 +1,8 @@
 name: Deploy website
 
 on:
-  push:
-    branches:
-      - main
+  # Deploys only on published releases and the daily schedule to avoid
+  # rebuilding the catalog on every push. Use workflow_dispatch for manual runs.
   release:
     types:
       - published
@@ -34,13 +33,38 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install dependencies
+        working-directory: website
+        run: npm ci
+
+      - name: Cache catalog build data
+        uses: actions/cache@v4
+        with:
+          path: website/.cache/catalog
+          key: catalog-${{ runner.os }}-${{ hashFiles('website/data/sources.json', 'website/scripts/**') }}
+          restore-keys: |
+            catalog-${{ runner.os }}-
 
       - name: Generate catalog snapshot
+        working-directory: website
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+        run: npm run catalog
+
+      - name: Check and test
+        working-directory: website
+        run: npm run check
+
+      - name: Build website
+        working-directory: website
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
           SITE_URL: ${{ vars.SITE_URL }}
-        run: node website/scripts/build-catalog.mjs
+        run: npm run build
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
@@ -48,7 +72,7 @@ jobs:
       - name: Upload website
         uses: actions/upload-pages-artifact@v3
         with:
-          path: website
+          path: website/dist
 
       - name: Deploy to GitHub Pages
         id: deployment
