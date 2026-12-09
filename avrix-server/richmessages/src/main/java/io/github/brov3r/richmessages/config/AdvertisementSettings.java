@@ -33,9 +33,7 @@ public record AdvertisementSettings(
         if (initialDelaySeconds <= 0) {
             initialDelaySeconds = intervalSeconds;
         }
-        if (order == null || order.isBlank()) {
-            order = "random";
-        }
+        order = order == null || order.isBlank() ? "random" : order.strip().toLowerCase(Locale.ROOT);
         messages = messages == null ? List.of() : List.copyOf(messages);
     }
 
@@ -45,7 +43,7 @@ public record AdvertisementSettings(
      * @return {@code true} when {@link #order()} is {@code sequential}
      */
     public boolean sequential() {
-        return "sequential".equals(order.toLowerCase(Locale.ROOT));
+        return "sequential".equals(order);
     }
 
     /**

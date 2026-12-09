@@ -42,6 +42,15 @@ class ConfigModelsTest {
     }
 
     @Test
+    void trimsAndLowercasesAdvertisementOrder() {
+        AdvertisementSettings settings = new AdvertisementSettings(
+                true, 10, 5, " Sequential ", List.of(new MessageTemplate("message", "")));
+
+        assertThat(settings.order()).isEqualTo("sequential");
+        assertThat(settings.sequential()).isTrue();
+    }
+
+    @Test
     void normalizesMessageTemplate() {
         MessageTemplate template = new MessageTemplate(null, null);
 

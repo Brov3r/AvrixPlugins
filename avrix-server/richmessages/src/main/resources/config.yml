@@ -4,7 +4,7 @@
 #  Every message supports the following placeholders:
 #    <PLAYER>    player name (join, leave, MOTD)
 #    <ROLE>      affected player's role name
-#    <PING>      affected player's ping in milliseconds
+#    <PING>      affected player's connection ping in milliseconds, or Unknown
 #    <STEAMID>   affected player's SteamID64, or Unknown in nosteam mode
 #    <VICTIM_ROLE>, <VICTIM_PING>, <VICTIM_STEAMID>       victim's details (kill/death)
 #    <ATTACKER_ROLE>, <ATTACKER_PING>, <ATTACKER_STEAMID> attacker's details (kill/death)
@@ -34,6 +34,10 @@
 #    "<COLOR:#FFAA00>Alice</COLOR> has joined the server."
 #    The message color is restored after the closing </COLOR> tag.
 #  Use \n or real YAML line breaks inside text to create a new chat line.
+#  Long messages are automatically split into several chat lines. Placeholder
+#  values are inserted literally: < and > in player names become full-width
+#  characters and line breaks/control characters become spaces, so player
+#  names cannot inject markup or extra chat lines.
 #
 #  All messages share one base color (general.defaultColor). Inline colors use
 #  the same palette, so randomly selected variants always look consistent:
@@ -76,7 +80,9 @@ general:
   unknownAttacker: "Unknown"
   zombieAttacker: "Zombie"
   environmentAttacker: "Environment"
-  # Format string for the <DISTANCE> placeholder.
+  # Format string for the <DISTANCE> placeholder. It must contain exactly one
+  # floating-point conversion. Invalid formats, and formats that insert a line
+  # break (%n), fall back to "%.1f" with a warning in the server log.
   distanceFormat: "%.1f"
 
 join:
@@ -88,6 +94,8 @@ join:
 
 leave:
   enabled: true
+  # The leaving player is excluded from delivery because they are still a chat
+  # member while the disconnect event runs.
   messages:
     - text: "<COLOR:#FF5555>[-]</COLOR> <COLOR:#55FFFF><ROLE></COLOR> <COLOR:#FFAA00><PLAYER></COLOR> has left the server. (ping: <COLOR:#55FFFF><PING></COLOR>)"
     - text: "<COLOR:#FF5555>[-]</COLOR> See you soon, <COLOR:#55FFFF><ROLE></COLOR> <COLOR:#FFAA00><PLAYER></COLOR>. (ping: <COLOR:#55FFFF><PING></COLOR>, <COLOR:#AAAAAA><ONLINE>/<MAXPLAYERS> online</COLOR>)"
@@ -96,6 +104,9 @@ death:
   enabled: true
   # When the kill section announced a PvP kill, do not send a second death message.
   # Set to false to send both the kill and the PvP death message.
+  # When this section is enabled and contains at least one message, the vanilla
+  # AnnounceDeath option is disabled at startup so the server does not also
+  # print its plain "player is dead." line.
   skipWhenKill: true
   pvp:
     - text: "<COLOR:#FF5555><VICTIM></COLOR> was killed by <COLOR:#FFAA00><ATTACKER></COLOR> with <COLOR:#55FFFF><WEAPON></COLOR> from <COLOR:#AAAAAA><DISTANCE> tiles</COLOR>."
@@ -119,7 +130,8 @@ kill:
 motd:
   enabled: true
   # Suppress the vanilla ServerWelcomeMessage. The mixin runs on the server, so
-  # clients do not need RichMessages installed.
+  # clients do not need RichMessages installed. Override-only MOTDs also
+  # suppress the vanilla welcome when they contain at least one message.
   disableVanilla: true
   # true - send every MOTD message in order; false - pick one random variant.
   sendAll: true
@@ -131,11 +143,13 @@ advertisements:
   enabled: true
   # Real-time seconds between advertisement broadcasts.
   intervalSeconds: 300
-  # Delay before the first advertisement after startup. Defaults to
-  # intervalSeconds when omitted or set to 0.
+  # Delay before the first advertisement. The timer starts when the server is
+  # ready or when the first player joins an empty server, not when the plugin
+  # is initialized. Defaults to intervalSeconds when omitted or set to 0.
   initialDelaySeconds: 60
-  # random - pick a random message without repeating the previous one
+  # random - pick a random message without repeating the previous text
   # sequential - cycle through the list in order
+  # Values are trimmed and matched case-insensitively.
   order: "random"
   messages:
     - text: "<COLOR:#FFAA00>[<SERVERNAME>]:</COLOR> Remember to read the server rules."

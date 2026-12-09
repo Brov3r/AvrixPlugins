@@ -1,6 +1,8 @@
 package io.github.brov3r.richmessages.message;
 
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
 
 /**
  * Formats subject-specific placeholder values shared by every message type.
@@ -49,6 +51,23 @@ final class PlayerPlaceholders {
     }
 
     /**
+     * Parses an unsigned SteamID returned by the Avrix API.
+     *
+     * @param value unsigned SteamID text, or empty when the game has no SteamID
+     * @return parsed SteamID, or {@code 0} when the value is absent or malformed
+     */
+    static long steamId(Optional<String> value) {
+        if (value == null || value.isEmpty()) {
+            return 0L;
+        }
+        try {
+            return Long.parseUnsignedLong(value.get().trim());
+        } catch (NumberFormatException exception) {
+            return 0L;
+        }
+    }
+
+    /**
      * Formats a player ping.
      *
      * @param ping ping in milliseconds, or a negative value when unavailable
@@ -56,6 +75,16 @@ final class PlayerPlaceholders {
      */
     static String ping(int ping) {
         return ping < 0 ? UNKNOWN : Integer.toString(ping);
+    }
+
+    /**
+     * Resolves a connection ping with a safe unknown fallback.
+     *
+     * @param lastPing ping reported by the player connection, or empty when offline
+     * @return ping in milliseconds, or {@code -1} when unavailable
+     */
+    static int connectionPing(OptionalInt lastPing) {
+        return lastPing == null ? -1 : lastPing.orElse(-1);
     }
 
     /**

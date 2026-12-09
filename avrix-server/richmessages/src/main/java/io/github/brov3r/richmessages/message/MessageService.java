@@ -3,11 +3,16 @@ package io.github.brov3r.richmessages.message;
 import com.avrix.api.chat.ChatTextParser;
 import com.avrix.api.utils.ChatMessageUtils;
 import com.avrix.api.utils.PlayerLookupUtils;
+import io.github.brov3r.richmessages.config.DeathOverride;
+import io.github.brov3r.richmessages.config.DeathSettings;
 import io.github.brov3r.richmessages.config.GeneralSettings;
+import io.github.brov3r.richmessages.config.MessageOverride;
 import io.github.brov3r.richmessages.config.MessageSection;
 import io.github.brov3r.richmessages.config.MessageTemplate;
+import io.github.brov3r.richmessages.config.MotdSettings;
 import io.github.brov3r.richmessages.config.RichMessagesConfig;
 import io.github.brov3r.richmessages.text.TemplateRenderer;
+import io.github.brov3r.richmessages.text.TextChunker;
 import io.github.brov3r.richmessages.text.VariantSelector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,13 +23,19 @@ import zombie.characters.Role;
 import zombie.inventory.types.HandWeapon;
 import zombie.network.ServerOptions;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IllegalFormatException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalInt;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * Renders configured templates and sends them through the native server chat.
@@ -34,11 +45,18 @@ public final class MessageService {
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final String NATIVE_CHAT_COLOR = "0,128,255";
+    private static final String FALLBACK_DISTANCE_FORMAT = "%.1f";
+    private static final String FIRE_DAMAGE_TYPE = "FIRE";
+    private static final Pattern DISTANCE_CONVERSION = Pattern.compile("%(?:[-+0,#]*\\d*(?:\\.\\d+)?)[fFeEgG]");
     private static final long DEATH_DEDUPLICATION_MILLIS = 3000L;
+    private static final long DAMAGE_CONTEXT_TTL_MILLIS = 5000L;
 
     private final RichMessagesConfig config;
     private final VariantSelector variants;
+    private final Predicate<String> broadcaster;
+    private final String distanceFormat;
     private final Map<Short, Long> lastDeathAt = new HashMap<>();
+    private final DamageTracker<IsoGameCharacter> recentDamage = new DamageTracker<>();
 
     /**
      * Creates a message service for the supplied configuration.
@@ -47,8 +65,15 @@ public final class MessageService {
      * @param variants variant selector shared by event messages and advertisements
      */
     public MessageService(RichMessagesConfig config, VariantSelector variants) {
+        this(config, variants, ChatMessageUtils::broadcast);
+    }
+
+    MessageService(RichMessagesConfig config, VariantSelector variants, Predicate<String> broadcaster) {
         this.config = config;
         this.variants = variants;
+        this.broadcaster = broadcaster;
+        this.distanceFormat = normalizeDistanceFormat(config.general().distanceFormat());
+        validateTemplates();
     }
 
     /**
@@ -123,9 +148,11 @@ public final class MessageService {
             return;
         }
 
-        lastDeathAt.remove(player.getOnlineID());
+        short onlineId = player.getOnlineID();
+        lastDeathAt.remove(onlineId);
+        recentDamage.clear(onlineId);
         int onlineAfterLeave = Math.max(0, onlineCount() - 1);
-        sendBroadcast("leave", config.leave(),
+        sendBroadcastExcept("leave", config.leave(),
                 baseContext(playerName(player), onlineAfterLeave, player), player);
     }
 
@@ -135,29 +162,48 @@ public final class MessageService {
      * @param character character that died
      */
     public void handleDeath(IsoGameCharacter character) {
-        if (!(character instanceof IsoPlayer victim)) {
+        if (!(character instanceof IsoPlayer victim) || !shouldHandleDeath(config)) {
             return;
         }
         if (isDuplicateDeath(victim)) {
             return;
         }
 
-        IsoGameCharacter killer = victim.getAttackedBy();
-        boolean pvp = killer instanceof IsoPlayer && killer != victim;
-        String cause = cause(killer, victim);
-        Map<String, String> context = deathContext(victim, killer, cause);
+        long now = System.currentTimeMillis();
+        short onlineId = victim.getOnlineID();
+        IsoGameCharacter killer = recentDamage.attacker(onlineId, now, DAMAGE_CONTEXT_TTL_MILLIS).orElse(null);
+        String damageType = recentDamage.lastDamageType(onlineId, now, DAMAGE_CONTEXT_TTL_MILLIS).orElse("");
+
+        boolean selfKill = killer == victim;
+        boolean onFire = victim.isOnFire() || FIRE_DAMAGE_TYPE.equalsIgnoreCase(damageType);
+        boolean killedByFall = victim.isKilledByFall();
+        String cause = DeathClassifier.classify(
+                killedByFall,
+                onFire,
+                selfKill,
+                killer instanceof IsoPlayer,
+                killer instanceof IsoZombie
+        );
+        IsoGameCharacter contextKiller = selfKill ? null : killer;
+        boolean pvp = DeathClassifier.PVP.equals(cause);
+        Map<String, String> context = null;
         boolean killSent = false;
 
         if (pvp && config.kill().enabled()) {
+            context = deathContext(victim, contextKiller, cause);
             Map<String, String> killContext = new HashMap<>(context);
-            putSubject(killContext, killer instanceof IsoPlayer killerPlayer ? killerPlayer : null);
-            killSent = sendBroadcast("kill", config.kill(), killContext, (IsoPlayer) killer);
+            IsoPlayer killerPlayer = contextKiller instanceof IsoPlayer player ? player : null;
+            putSubject(killContext, killerPlayer);
+            killSent = sendBroadcast("kill", config.kill(), killContext, killerPlayer);
         }
         if (!config.death().enabled()) {
             return;
         }
         if (pvp && killSent && config.death().skipWhenKill()) {
             return;
+        }
+        if (context == null) {
+            context = deathContext(victim, contextKiller, cause);
         }
 
         List<MessageTemplate> messages = MessageOverrideResolver.resolveDeath(
@@ -169,9 +215,36 @@ public final class MessageService {
     }
 
     /**
+     * Records a weapon hit so a later death can be attributed to a recent attacker.
+     *
+     * @param attacker character that landed the hit
+     * @param victim   character that received the hit
+     */
+    void recordWeaponHit(IsoGameCharacter attacker, IsoGameCharacter victim) {
+        if (victim instanceof IsoPlayer player) {
+            recentDamage.recordWeaponHit(player.getOnlineID(), attacker, System.currentTimeMillis());
+        }
+    }
+
+    /**
+     * Records the latest damage type for a player.
+     *
+     * @param victim     character that received damage
+     * @param damageType game damage type such as {@code FIRE} or {@code FALLDOWN}
+     */
+    void recordDamage(IsoGameCharacter victim, String damageType) {
+        if (victim instanceof IsoPlayer player && damageType != null) {
+            recentDamage.recordDamage(player.getOnlineID(), damageType, System.currentTimeMillis());
+        }
+    }
+
+    /**
      * Broadcasts one advertisement variant.
      */
     public void broadcastAdvertisement() {
+        if (!config.advertisements().enabled()) {
+            return;
+        }
         List<MessageTemplate> messages = config.advertisements().messages();
         if (messages.isEmpty()) {
             return;
@@ -185,8 +258,16 @@ public final class MessageService {
         }
 
         Map<String, String> context = baseContext("", onlineCount(), null);
-        String rendered = render(template, context);
-        if (!rendered.isBlank() && !ChatMessageUtils.broadcast(rendered)) {
+        List<String> chunks = render(template, context);
+        boolean sent = false;
+        for (String chunk : chunks) {
+            if (broadcaster.test(chunk)) {
+                sent = true;
+            } else {
+                LOGGER.debug("Chat is not ready; advertisement chunk was skipped");
+            }
+        }
+        if (!sent && !chunks.isEmpty()) {
             LOGGER.debug("Chat is not ready; advertisement was skipped");
         }
     }
@@ -210,38 +291,77 @@ public final class MessageService {
 
     private boolean sendBroadcast(String key, List<MessageTemplate> messages, Map<String, String> context) {
         MessageTemplate template = variants.pick(key, messages);
-        String rendered = render(template, context);
-        if (rendered.isBlank()) {
+        List<String> chunks = render(template, context);
+        if (chunks.isEmpty()) {
             return false;
         }
-        if (!ChatMessageUtils.broadcast(rendered)) {
-            LOGGER.debug("Chat is not ready; message '{}' was skipped", key);
+
+        boolean sent = false;
+        for (String chunk : chunks) {
+            if (broadcaster.test(chunk)) {
+                sent = true;
+            } else {
+                LOGGER.debug("Chat is not ready; message '{}' chunk was skipped", key);
+            }
+        }
+        return sent;
+    }
+
+    private boolean sendBroadcastExcept(
+            String key,
+            MessageSection section,
+            Map<String, String> context,
+            IsoPlayer excluded
+    ) {
+        if (section == null || !section.enabled()) {
             return false;
         }
-        return true;
+        List<MessageTemplate> messages = MessageOverrideResolver.resolve(
+                section.overrides(),
+                section.messages(),
+                PlayerIdentity.of(excluded)
+        );
+        MessageTemplate template = variants.pick(key, messages);
+        List<String> chunks = render(template, context);
+        if (chunks.isEmpty()) {
+            return false;
+        }
+
+        List<IsoPlayer> recipients = recipientsExcept(PlayerLookupUtils.getOnlinePlayers(), excluded);
+        if (recipients.isEmpty()) {
+            return false;
+        }
+        boolean sent = false;
+        for (String chunk : chunks) {
+            for (IsoPlayer recipient : recipients) {
+                if (ChatMessageUtils.sendMessage(recipient, chunk)) {
+                    sent = true;
+                }
+            }
+        }
+        return sent;
     }
 
     private void sendPrivate(IsoPlayer player, String key, MessageTemplate template, Map<String, String> context) {
         if (player == null || template == null) {
             return;
         }
-        String rendered = render(template, context);
-        if (rendered.isBlank()) {
-            return;
-        }
-        if (!ChatMessageUtils.sendMessage(player, rendered)) {
-            LOGGER.debug("Chat is not ready; private message '{}' was skipped", key);
+        List<String> chunks = render(template, context);
+        for (String chunk : chunks) {
+            if (!ChatMessageUtils.sendMessage(player, chunk)) {
+                LOGGER.debug("Chat is not ready; private message '{}' chunk was skipped", key);
+            }
         }
     }
 
-    private String render(MessageTemplate template, Map<String, String> context) {
+    private List<String> render(MessageTemplate template, Map<String, String> context) {
         if (template == null) {
-            return "";
+            return List.of();
         }
 
         String rendered = TemplateRenderer.render(template.text(), context);
         if (rendered.isBlank()) {
-            return rendered;
+            return List.of();
         }
 
         String color = template.color();
@@ -251,7 +371,8 @@ public final class MessageService {
         if (color == null || color.isBlank()) {
             color = NATIVE_CHAT_COLOR;
         }
-        return ChatTextParser.parse(rendered, config.general().colorsEnabled(), color);
+        String parsed = ChatTextParser.parse(rendered, config.general().colorsEnabled(), color);
+        return TextChunker.split(parsed, TextChunker.MAX_MESSAGE_BYTES);
     }
 
     private Map<String, String> baseContext(String playerName, int online, IsoPlayer subject) {
@@ -277,12 +398,15 @@ public final class MessageService {
         }
 
         Role role = player.getRole();
+        OptionalInt lastPing = PlayerLookupUtils.getConnection(player)
+                .map(connection -> OptionalInt.of(connection.getLastPing()))
+                .orElseGet(OptionalInt::empty);
         PlayerPlaceholders.put(
                 context,
                 prefix,
                 role == null ? null : role.getName(),
-                player.getPing(),
-                player.getSteamID()
+                PlayerPlaceholders.connectionPing(lastPing),
+                PlayerPlaceholders.steamId(PlayerLookupUtils.getSteamId(player))
         );
     }
 
@@ -302,19 +426,6 @@ public final class MessageService {
         putPlayerDetails(context, "VICTIM", victim);
         putPlayerDetails(context, "ATTACKER", killer instanceof IsoPlayer attacker ? attacker : null);
         return context;
-    }
-
-    private String cause(IsoGameCharacter killer, IsoPlayer victim) {
-        if (killer instanceof IsoPlayer) {
-            return "pvp";
-        }
-        if (killer instanceof IsoZombie) {
-            return "zombie";
-        }
-        if (victim.isOnFire()) {
-            return "fire";
-        }
-        return "environment";
     }
 
     private String attackerName(IsoGameCharacter killer) {
@@ -356,11 +467,7 @@ public final class MessageService {
             return "";
         }
         float tiles = victim.DistTo(killer);
-        try {
-            return String.format(Locale.ROOT, config.general().distanceFormat(), tiles);
-        } catch (IllegalArgumentException exception) {
-            return String.format(Locale.ROOT, "%.1f", tiles);
-        }
+        return String.format(Locale.ROOT, distanceFormat, tiles);
     }
 
     private String playerName(IsoPlayer player) {
@@ -380,5 +487,89 @@ public final class MessageService {
         long now = System.currentTimeMillis();
         Long previous = lastDeathAt.put(victim.getOnlineID(), now);
         return previous != null && now - previous < DEATH_DEDUPLICATION_MILLIS;
+    }
+
+    private void validateTemplates() {
+        MotdSettings motd = config.motd();
+        validateSection(config.join());
+        validateSection(config.leave());
+        validateSection(config.kill());
+        validateTemplates(motd.messages());
+        validateOverrides(motd.overrides());
+        validateDeathTemplates(config.death());
+        validateTemplates(config.advertisements().messages());
+    }
+
+    private void validateSection(MessageSection section) {
+        validateTemplates(section.messages());
+        validateOverrides(section.overrides());
+    }
+
+    private void validateOverrides(List<MessageOverride> overrides) {
+        for (MessageOverride override : overrides) {
+            validateTemplates(override.messages());
+        }
+    }
+
+    private void validateDeathTemplates(DeathSettings death) {
+        validateTemplates(death.pvp());
+        validateTemplates(death.zombie());
+        validateTemplates(death.environment());
+        validateTemplates(death.fallback());
+        for (DeathOverride override : death.overrides()) {
+            validateTemplates(override.pvp());
+            validateTemplates(override.zombie());
+            validateTemplates(override.environment());
+            validateTemplates(override.fallback());
+        }
+    }
+
+    private void validateTemplates(List<MessageTemplate> templates) {
+        for (MessageTemplate template : templates) {
+            int bytes = template.text().getBytes(StandardCharsets.UTF_8).length;
+            if (bytes > TextChunker.MAX_MESSAGE_BYTES) {
+                LOGGER.warn("Message template is {} bytes and will be split into multiple chat lines", bytes);
+            }
+        }
+    }
+
+    static boolean shouldHandleDeath(RichMessagesConfig config) {
+        return config.death().enabled() || config.kill().enabled();
+    }
+
+    static String normalizeDistanceFormat(String format) {
+        if (format == null || format.isBlank()) {
+            return FALLBACK_DISTANCE_FORMAT;
+        }
+        if (!DISTANCE_CONVERSION.matcher(format).find()) {
+            LOGGER.warn("Invalid distanceFormat '{}': expected one floating-point conversion; using {}",
+                    format, FALLBACK_DISTANCE_FORMAT);
+            return FALLBACK_DISTANCE_FORMAT;
+        }
+        try {
+            String formatted = String.format(Locale.ROOT, format, 1.0f);
+            if (formatted.indexOf('\n') >= 0 || formatted.indexOf('\r') >= 0) {
+                LOGGER.warn("Invalid distanceFormat '{}': line breaks are not allowed; using {}",
+                        format, FALLBACK_DISTANCE_FORMAT);
+                return FALLBACK_DISTANCE_FORMAT;
+            }
+            return format;
+        } catch (IllegalFormatException exception) {
+            LOGGER.warn("Invalid distanceFormat '{}'; using {}", format, FALLBACK_DISTANCE_FORMAT, exception);
+            return FALLBACK_DISTANCE_FORMAT;
+        }
+    }
+
+    static <T> List<T> recipientsExcept(List<T> recipients, T excluded) {
+        if (recipients == null || recipients.isEmpty()) {
+            return List.of();
+        }
+        List<T> filtered = new ArrayList<>(recipients.size());
+        for (T recipient : recipients) {
+            if (recipient != excluded) {
+                filtered.add(recipient);
+            }
+        }
+        return filtered;
     }
 }

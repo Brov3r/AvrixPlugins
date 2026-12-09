@@ -4,9 +4,10 @@ import com.avrix.api.events.DefaultEvents;
 import com.avrix.api.events.SubscribeEvent;
 import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
+import zombie.inventory.types.HandWeapon;
 
 /**
- * Bridges player lifecycle and death events to {@link MessageService}.
+ * Bridges player lifecycle, damage, and death events to {@link MessageService}.
  */
 public final class PlayerActivityListener {
     private final MessageService messages;
@@ -25,7 +26,7 @@ public final class PlayerActivityListener {
      *
      * @param player connected player
      */
-    @SubscribeEvent(custom = "OnPlayerConnected")
+    @SubscribeEvent(custom = PlayerEventNames.PLAYER_CONNECTED)
     public void onPlayerConnected(IsoPlayer player) {
         messages.handleConnected(player);
     }
@@ -35,9 +36,35 @@ public final class PlayerActivityListener {
      *
      * @param player disconnecting player
      */
-    @SubscribeEvent(custom = "OnPlayerDisconnect")
+    @SubscribeEvent(custom = PlayerEventNames.PLAYER_DISCONNECT)
     public void onPlayerDisconnected(IsoPlayer player) {
         messages.handleDisconnected(player);
+    }
+
+    /**
+     * Records the attacker of a weapon hit for later death classification.
+     *
+     * @param attacker character that landed the hit
+     * @param victim   character that received the hit
+     * @param weapon   weapon used for the hit
+     * @param damage   damage amount dealt by the hit
+     */
+    @SubscribeEvent(DefaultEvents.ON_WEAPON_HIT_CHARACTER)
+    public void onWeaponHitCharacter(IsoGameCharacter attacker, IsoGameCharacter victim, HandWeapon weapon,
+            float damage) {
+        messages.recordWeaponHit(attacker, victim);
+    }
+
+    /**
+     * Records the most recent damage type for later death classification.
+     *
+     * @param victim     character that received damage
+     * @param damageType game damage type such as {@code FIRE} or {@code FALLDOWN}
+     * @param damage     damage amount
+     */
+    @SubscribeEvent(DefaultEvents.ON_PLAYER_GET_DAMAGE)
+    public void onPlayerGetDamage(IsoGameCharacter victim, String damageType, float damage) {
+        messages.recordDamage(victim, damageType);
     }
 
     /**

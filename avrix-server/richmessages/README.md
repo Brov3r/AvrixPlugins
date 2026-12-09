@@ -40,6 +40,20 @@ java -jar .\Avrix-Loader-2.6.jar
 - Private MOTD on join and periodic advertisements.
 - Vanilla server welcome message suppression without a client mod.
 - Role- and player-specific message overrides by username or SteamID64.
+- Placeholder values are sanitized, so player names cannot inject chat markup or extra lines.
+- Long rendered messages are split into UTF-8 safe chunks instead of being dropped by the client.
+
+## 📝 Behavior Notes
+
+- `<PING>`, `<VICTIM_PING>` and `<ATTACKER_PING>` use the player's network connection ping and show `Unknown` when no
+  connection is available.
+- Death causes use recent damage events: fire and fall state take precedence, a zombie attacker overrides an older PvP
+  hit, and a player is never reported as their own killer.
+- When at least one death message is configured, the vanilla `AnnounceDeath` server option is disabled at startup (and
+  restored on shutdown) to avoid a duplicate plain death line.
+- The first advertisement is measured from server readiness or the first join on an empty server, not from plugin
+  initialization.
+- A MOTD made only of role/player overrides still suppresses the vanilla server welcome when an override has messages.
 
 ## 🎯 Role & Player Overrides
 
@@ -58,7 +72,9 @@ join:
 ```
 
 For `kill` the override is matched against the killer, for `death` against the victim, and for `join`/`leave`/`motd`
-against the affected player. Advertisements are broadcast, so they do not support per-player overrides.
+against the affected player. Death overrides accept the same `pvp`, `zombie`, `environment` and `fallback` lists as the
+main death section; an override's `fallback` is used before the section-level `fallback`.
+Advertisements are broadcast, so they do not support per-player overrides.
 
 ## 🔨 Build
 

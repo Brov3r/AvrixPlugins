@@ -39,6 +39,41 @@ class VariantSelectorTest {
     }
 
     @Test
+    void doesNotRepeatTheSameTextWhenIndicesDiffer() {
+        VariantSelector selector = new VariantSelector(new CyclingRandom(0, 1, 2));
+        List<MessageTemplate> variants = List.of(
+                new MessageTemplate("same", ""),
+                new MessageTemplate("same", ""),
+                new MessageTemplate("other", "")
+        );
+
+        MessageTemplate previous = null;
+        for (int index = 0; index < 30; index++) {
+            MessageTemplate selected = selector.pick("test", variants);
+            if (previous != null) {
+                assertThat(selected.text()).isNotEqualTo(previous.text());
+            }
+            previous = selected;
+        }
+    }
+
+    @Test
+    void resetsThePreviousChoiceWhenTheResolvedListChanges() {
+        VariantSelector selector = new VariantSelector(new CyclingRandom(0, 0, 1));
+        List<MessageTemplate> firstList = List.of(
+                new MessageTemplate("first", ""),
+                new MessageTemplate("second", "")
+        );
+        List<MessageTemplate> secondList = List.of(
+                new MessageTemplate("first", ""),
+                new MessageTemplate("second", "")
+        );
+
+        assertThat(selector.pick("test", firstList).text()).isEqualTo("first");
+        assertThat(selector.pick("test", secondList).text()).isEqualTo("first");
+    }
+
+    @Test
     void emptyListsReturnNull() {
         VariantSelector selector = new VariantSelector();
 
@@ -56,5 +91,21 @@ class VariantSelectorTest {
         assertThat(selector.pick("test", single).text()).isEqualTo("only");
         assertThat(selector.pick("test", single).text()).isEqualTo("only");
         assertThat(selector.next("test", single).text()).isEqualTo("only");
+    }
+
+    private static final class CyclingRandom extends Random {
+        private final int[] values;
+        private int position;
+
+        private CyclingRandom(int... values) {
+            this.values = values;
+        }
+
+        @Override
+        public int nextInt(int bound) {
+            int value = values[position % values.length];
+            position++;
+            return Math.floorMod(value, bound);
+        }
     }
 }

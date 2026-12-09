@@ -101,7 +101,53 @@ class MessageOverrideResolverTest {
     }
 
     @Test
-    void deathOverrideWithoutCauseMessagesUsesDefaultCause() {
+    void deathOverrideFallbackIsUsedBeforeTheSectionFallback() {
+        MessageTemplate overrideFallback = template("override fallback");
+        DeathSettings settings = deathSettings(
+                List.of(DEFAULT),
+                List.of(new DeathOverride(
+                        List.of("vip"),
+                        List.of(),
+                        List.of(PLAYER),
+                        List.of(),
+                        List.of(),
+                        List.of(overrideFallback)
+                ))
+        );
+
+        List<MessageTemplate> resolved = MessageOverrideResolver.resolveDeath(
+                settings,
+                "zombie",
+                new PlayerIdentity("Brov3r", 1L, "vip")
+        );
+
+        assertThat(resolved).containsExactly(overrideFallback);
+    }
+
+    @Test
+    void deathRoleOverrideFallbackIsUsedBeforeTheSectionFallback() {
+        MessageTemplate overrideFallback = template("role fallback");
+        DeathSettings settings = deathSettings(
+                List.of(DEFAULT),
+                List.of(new DeathOverride(
+                        List.of("vip"),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(overrideFallback)
+                ))
+        );
+
+        assertThat(MessageOverrideResolver.resolveDeath(
+                settings,
+                "zombie",
+                new PlayerIdentity("Brov3r", 1L, "vip")
+        )).containsExactly(overrideFallback);
+    }
+
+    @Test
+    void deathOverrideWithoutAnyFallbackUsesTheSectionCause() {
         DeathSettings settings = deathSettings(
                 List.of(DEFAULT),
                 List.of(new DeathOverride(

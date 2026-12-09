@@ -35,9 +35,32 @@ class TemplateRendererTest {
     }
 
     @Test
-    void preservesDollarSignsInPlaceholderValues() {
-        assertThat(TemplateRenderer.render("<PLAYER>", Map.of("PLAYER", "$100")))
-                .isEqualTo("$100");
+    void neutralisesMarkupInsidePlaceholderValues() {
+        String rendered = TemplateRenderer.render(
+                "<PLAYER> <LINE>",
+                Map.of("PLAYER", "<LINE><COLOR:red>x"));
+
+        assertThat(rendered).isEqualTo("\uFF1CLINE\uFF1E\uFF1CCOLOR:red\uFF1Ex <LINE>");
+    }
+
+    @Test
+    void neutralisesLineBreaksAndControlCharactersInsideValues() {
+        String rendered = TemplateRenderer.render("<PLAYER>", Map.of("PLAYER", "a\r\nb\tc"));
+
+        assertThat(rendered).doesNotContain("\r", "\n", "\t");
+        assertThat(rendered).isEqualTo("a  b c");
+    }
+
+    @Test
+    void keepsLiteralBackslashNInsidePlaceholderValues() {
+        assertThat(TemplateRenderer.render("one\\n<PLAYER>", Map.of("PLAYER", "A\\nB")))
+                .isEqualTo("one\nA\\nB");
+    }
+
+    @Test
+    void preservesDollarSignsAndBackslashesInPlaceholderValues() {
+        assertThat(TemplateRenderer.render("<PLAYER>", Map.of("PLAYER", "$100 C:\\temp")))
+                .isEqualTo("$100 C:\\temp");
     }
 
     @Test

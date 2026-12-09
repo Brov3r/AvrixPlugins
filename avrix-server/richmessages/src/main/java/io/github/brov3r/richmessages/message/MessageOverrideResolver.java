@@ -54,7 +54,7 @@ final class MessageOverrideResolver {
      * @param settings configured death sections
      * @param cause    resolved cause name
      * @param victim   victim identity, or {@code null}
-     * @return selected variants, falling back to the section fallback list
+     * @return selected variants; a matching override's own fallback is used before the section fallback
      */
     static List<MessageTemplate> resolveDeath(
             DeathSettings settings,
@@ -64,7 +64,7 @@ final class MessageOverrideResolver {
         if (victim != null && settings.overrides() != null) {
             for (DeathOverride override : settings.overrides()) {
                 if (!override.players().isEmpty() && matchesPlayers(override.players(), victim)) {
-                    List<MessageTemplate> messages = messagesFor(override, cause);
+                    List<MessageTemplate> messages = overrideMessages(override, cause);
                     if (!messages.isEmpty()) {
                         return messages;
                     }
@@ -72,7 +72,7 @@ final class MessageOverrideResolver {
             }
             for (DeathOverride override : settings.overrides()) {
                 if (!override.roles().isEmpty() && matchesRole(override.roles(), victim)) {
-                    List<MessageTemplate> messages = messagesFor(override, cause);
+                    List<MessageTemplate> messages = overrideMessages(override, cause);
                     if (!messages.isEmpty()) {
                         return messages;
                     }
@@ -91,6 +91,11 @@ final class MessageOverrideResolver {
             case "fire", "environment" -> settings.environment();
             default -> settings.fallback();
         };
+    }
+
+    private static List<MessageTemplate> overrideMessages(DeathOverride override, String cause) {
+        List<MessageTemplate> messages = messagesFor(override, cause);
+        return messages.isEmpty() ? override.fallback() : messages;
     }
 
     private static List<MessageTemplate> messagesFor(DeathOverride override, String cause) {

@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -14,6 +16,23 @@ class PlayerPlaceholdersTest {
         assertThat(PlayerPlaceholders.steamId(76561198000000000L)).isEqualTo("76561198000000000");
         assertThat(PlayerPlaceholders.steamId(0L)).isEqualTo(PlayerPlaceholders.UNKNOWN);
         assertThat(PlayerPlaceholders.steamId(-1L)).isEqualTo(PlayerPlaceholders.UNKNOWN);
+    }
+
+    @Test
+    void parsesUnsignedSteamIdOrUnknown() {
+        assertThat(PlayerPlaceholders.steamId(Optional.of("76561198000000000")))
+                .isEqualTo(76561198000000000L);
+        assertThat(PlayerPlaceholders.steamId(Optional.of("18446744073709551615")))
+                .isEqualTo(-1L);
+        assertThat(PlayerPlaceholders.steamId(Optional.empty())).isZero();
+        assertThat(PlayerPlaceholders.steamId(Optional.of("not-a-number"))).isZero();
+    }
+
+    @Test
+    void mapsConnectionPingOrUnknown() {
+        assertThat(PlayerPlaceholders.connectionPing(OptionalInt.of(42))).isEqualTo(42);
+        assertThat(PlayerPlaceholders.connectionPing(OptionalInt.of(0))).isZero();
+        assertThat(PlayerPlaceholders.connectionPing(OptionalInt.empty())).isEqualTo(-1);
     }
 
     @Test

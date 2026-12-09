@@ -1,5 +1,6 @@
 package io.github.brov3r.richmessages.message;
 
+import com.avrix.api.utils.PlayerLookupUtils;
 import zombie.characters.IsoPlayer;
 import zombie.characters.Role;
 
@@ -32,6 +33,10 @@ public record PlayerIdentity(String username, long steamId, String roleName) {
         }
         Role role = player.getRole();
         String roleName = role == null ? "" : role.getName();
-        return new PlayerIdentity(player.getUsername(), player.getSteamID(), roleName);
+        return new PlayerIdentity(
+                player.getUsername(),
+                PlayerPlaceholders.steamId(PlayerLookupUtils.getSteamId(player)),
+                roleName
+        );
     }
 }

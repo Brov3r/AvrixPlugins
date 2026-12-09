@@ -5,6 +5,11 @@ import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.utils.ChatMessageUtils;
 import com.avrix.api.utils.PlayerLookupUtils;
 import io.github.brov3r.richmessages.config.AdvertisementSettings;
+import zombie.characters.IsoPlayer;
+
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 
 /**
  * Sends configured advertisements on a real-time interval.
@@ -13,7 +18,10 @@ public final class AdvertisementScheduler {
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
 
     private final AdvertisementSettings settings;
-    private final MessageService messages;
+    private final Runnable broadcast;
+    private final LongSupplier clock;
+    private final IntSupplier onlinePlayers;
+    private final BooleanSupplier chatAvailable;
     private long nextBroadcastAt;
 
     /**
@@ -23,9 +31,48 @@ public final class AdvertisementScheduler {
      * @param messages message service used for rendering and delivery
      */
     public AdvertisementScheduler(AdvertisementSettings settings, MessageService messages) {
+        this(
+                settings,
+                messages == null ? () -> { } : messages::broadcastAdvertisement,
+                System::nanoTime,
+                PlayerLookupUtils::getOnlinePlayerCount,
+                ChatMessageUtils::isAvailable
+        );
+    }
+
+    AdvertisementScheduler(
+            AdvertisementSettings settings,
+            Runnable broadcast,
+            LongSupplier clock,
+            IntSupplier onlinePlayers,
+            BooleanSupplier chatAvailable
+    ) {
         this.settings = settings;
-        this.messages = messages;
-        this.nextBroadcastAt = System.nanoTime() + secondsToNanos(settings.initialDelaySeconds());
+        this.broadcast = broadcast;
+        this.clock = clock;
+        this.onlinePlayers = onlinePlayers;
+        this.chatAvailable = chatAvailable;
+        resetTimer(settings.initialDelaySeconds());
+    }
+
+    /**
+     * Restarts the initial delay when the server becomes ready.
+     */
+    @SubscribeEvent(DefaultEvents.ON_SERVER_STARTED)
+    public void onServerStarted() {
+        resetTimer(settings.initialDelaySeconds());
+    }
+
+    /**
+     * Restarts the initial delay when the first player joins an empty server.
+     *
+     * @param player joining player
+     */
+    @SubscribeEvent(custom = PlayerEventNames.PLAYER_CONNECTED)
+    public void onPlayerConnected(IsoPlayer player) {
+        if (onlinePlayers.getAsInt() <= 1) {
+            resetTimer(settings.initialDelaySeconds());
+        }
     }
 
     /**
@@ -39,18 +86,20 @@ public final class AdvertisementScheduler {
             return;
         }
 
-        long now = System.nanoTime();
-        if (!ChatMessageUtils.isAvailable() || PlayerLookupUtils.getOnlinePlayerCount() <= 0) {
-            nextBroadcastAt = now + secondsToNanos(settings.intervalSeconds());
+        long now = clock.getAsLong();
+        if (now < nextBroadcastAt) {
             return;
         }
-
-        if (now < nextBroadcastAt) {
+        if (!chatAvailable.getAsBoolean() || onlinePlayers.getAsInt() <= 0) {
             return;
         }
 
         nextBroadcastAt = now + secondsToNanos(settings.intervalSeconds());
-        messages.broadcastAdvertisement();
+        broadcast.run();
+    }
+
+    private void resetTimer(int delaySeconds) {
+        nextBroadcastAt = clock.getAsLong() + secondsToNanos(delaySeconds);
     }
 
     private static long secondsToNanos(int seconds) {

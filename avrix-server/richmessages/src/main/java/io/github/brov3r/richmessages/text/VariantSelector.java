@@ -8,10 +8,10 @@ import java.util.Map;
 import java.util.Random;
 
 /**
- * Selects message variants without immediately repeating the previous choice.
+ * Selects message variants without immediately repeating the previous text.
  */
 public final class VariantSelector {
-    private final Map<String, Integer> lastRandomIndex = new HashMap<>();
+    private final Map<String, RandomSelection> lastRandom = new HashMap<>();
     private final Map<String, Integer> sequentialIndex = new HashMap<>();
     private final Random random;
 
@@ -32,7 +32,10 @@ public final class VariantSelector {
     }
 
     /**
-     * Picks a random variant, avoiding the previous variant when more than one exists.
+     * Picks a random variant, avoiding the previous text when more than one distinct text exists.
+     * <p>
+     * The previous selection is remembered per resolved variant list, so changing an override
+     * or a role-specific list does not accidentally suppress a valid choice.
      *
      * @param key      selection scope, for example {@code death.zombie}
      * @param messages available variants
@@ -46,14 +49,21 @@ public final class VariantSelector {
             return messages.getFirst();
         }
 
-        int previous = lastRandomIndex.getOrDefault(key, -1);
-        int index;
-        do {
-            index = random.nextInt(messages.size());
+        RandomSelection previous = lastRandom.get(key);
+        String previousText = previous != null && previous.messages() == messages ? previous.text() : null;
+        List<MessageTemplate> candidates = messages;
+        if (previousText != null) {
+            List<MessageTemplate> filtered = messages.stream()
+                    .filter(message -> !message.text().equals(previousText))
+                    .toList();
+            if (!filtered.isEmpty()) {
+                candidates = filtered;
+            }
         }
-        while (index == previous);
-        lastRandomIndex.put(key, index);
-        return messages.get(index);
+
+        MessageTemplate selected = candidates.get(random.nextInt(candidates.size()));
+        lastRandom.put(key, new RandomSelection(messages, selected.text()));
+        return selected;
     }
 
     /**
@@ -70,5 +80,8 @@ public final class VariantSelector {
         int index = Math.floorMod(sequentialIndex.getOrDefault(key, 0), messages.size());
         sequentialIndex.put(key, index + 1);
         return messages.get(index);
+    }
+
+    private record RandomSelection(List<MessageTemplate> messages, String text) {
     }
 }
