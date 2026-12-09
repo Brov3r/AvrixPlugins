@@ -18,6 +18,8 @@ configure(subprojects.findAll { it.buildFile.isFile() }) {
         toolchain {
             languageVersion = JavaLanguageVersion.of(25)
         }
+
+        withSourcesJar()
     }
 
     dependencies {
