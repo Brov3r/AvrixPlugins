@@ -23,6 +23,8 @@ import io.github.brov3r.chatx.ui.widget.IconButton;
 import io.github.brov3r.chatx.ui.widget.ResizeGrip;
 import io.github.brov3r.chatx.ui.widget.SoundInput;
 import org.lwjglx.input.Keyboard;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import zombie.chat.ChatManager;
 import zombie.characters.Capability;
 import zombie.characters.IsoPlayer;
@@ -34,11 +36,14 @@ import zombie.network.ServerOptions;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * Main ChatX window with room tabs, history and the message composer.
  */
 public final class ChatXWindow extends Window {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ChatXWindow.class);
     private static final float DEFAULT_WIDTH = 460;
     private static final float DEFAULT_HEIGHT = 300;
     private static final float WINDOW_MARGIN = 24;
@@ -48,6 +53,7 @@ public final class ChatXWindow extends Window {
 
     private final ChatDisplaySettings displaySettings;
     private final Popup settingsPopup = new Popup();
+    private final Queue<Runnable> gameTasks = new ConcurrentLinkedQueue<>();
     private ChatSettingsPanel settingsPanel;
     private final ChatHistoryOverlay history;
     private final ChatTabPanel rooms;
@@ -64,6 +70,7 @@ public final class ChatXWindow extends Window {
     private boolean closingOffscreen;
     private boolean restoreDefaultOnLayout;
     private boolean sessionActive;
+    private volatile boolean openState;
     private long nextMessageTime;
     private Rect closedBounds;
     private Rect lastViewport = Rect.EMPTY;
@@ -83,8 +90,9 @@ public final class ChatXWindow extends Window {
         settingsPopup.setContent(settingsPanel);
         settingsPopup.setPadding(0);
         settingsPopup.setGap(0);
+        settingsPopup.setCloseListener(displaySettings::save);
         this.history = history;
-        this.rooms = new ChatTabPanel(displaySettings, List.of("message.svg", "shield.svg"));
+        this.rooms = new ChatTabPanel(List.of("message.svg", "shield.svg"));
         setTitle("ChatX");
         setBounds(new Rect(0, 0, DEFAULT_WIDTH, DEFAULT_HEIGHT));
         setMinimumSize(150, 150);
@@ -128,6 +136,49 @@ public final class ChatXWindow extends Window {
     }
 
     /**
+     * Queues an operation that touches game or network state so it runs on the game thread.
+     *
+     * @param task operation to run during the next game tick
+     */
+    public void enqueueGameTask(Runnable task) {
+        if (task != null) {
+            gameTasks.add(task);
+        }
+    }
+
+    /**
+     * Runs every queued game-thread operation, logging failures instead of breaking the tick.
+     */
+    public void drainGameTasks() {
+        Runnable task;
+        while ((task = gameTasks.poll()) != null) {
+            try {
+                task.run();
+            } catch (RuntimeException exception) {
+                LOGGER.warn("ChatX game operation failed", exception);
+            }
+        }
+    }
+
+    /**
+     * Reports whether a settings popup or the level menu is currently open.
+     *
+     * @return true while a popup should consume Escape first
+     */
+    public boolean hasOpenPopup() {
+        return settingsPopup.isOpen() || levelSelect.isMenuOpen();
+    }
+
+    /**
+     * Reports the window visibility as seen from the game event thread.
+     *
+     * @return true while the chat window is open
+     */
+    public boolean isOpen() {
+        return openState;
+    }
+
+    /**
      * Applies the configured window opacity to the window surface.
      *
      * @return translucent window surface
@@ -141,7 +192,7 @@ public final class ChatXWindow extends Window {
      * Toggles the chat window from the game key binding.
      */
     public void toggleFromHotkey() {
-        if (isVisible()) {
+        if (isOpen()) {
             close();
         } else {
             open();
@@ -166,14 +217,17 @@ public final class ChatXWindow extends Window {
         }
         sessionActive = true;
         nextMessageTime = 0;
+        List.copyOf(roomTabs.keySet()).forEach(this::removeRoom);
         roomTitles.clear();
         unreadMessages.clear();
         composer.setText("");
         recipient.setText("");
         refreshChatLevels();
+        history.clear();
         history.hide();
-        settingsPopup.close();
+        closeSettingsPopup();
         setVisible(false);
+        openState = false;
         closedBounds = null;
         applyDefaultBounds();
     }
@@ -186,10 +240,12 @@ public final class ChatXWindow extends Window {
         List.copyOf(roomTabs.keySet()).forEach(this::removeRoom);
         roomTitles.clear();
         unreadMessages.clear();
+        history.clear();
         history.hide();
         levelSelect.closeMenu();
-        settingsPopup.close();
+        closeSettingsPopup();
         setVisible(false);
+        openState = false;
         closedBounds = null;
     }
 
@@ -263,10 +319,22 @@ public final class ChatXWindow extends Window {
 
     private void handleEscape() {
         if (settingsPopup.isOpen()) {
-            settingsPopup.close();
+            closeSettingsPopup();
+            return;
+        }
+        if (levelSelect.isMenuOpen()) {
+            levelSelect.closeMenu();
             return;
         }
         closeFromEscape();
+    }
+
+    /**
+     * Closes the open popup or the window and consumes the Escape release.
+     */
+    public void closePopupFromEscape() {
+        eatEscape();
+        handleEscape();
     }
 
     private static void eatEscape() {
@@ -353,41 +421,75 @@ public final class ChatXWindow extends Window {
     }
 
     private void submitMessage() {
-        if (!sessionActive || !GameClient.client || GameClient.connection == null) {
+        if (!sessionActive) {
             return;
         }
         String text = composer.text().strip();
+        if (text.isEmpty() || rooms.selected() == null) {
+            return;
+        }
+        ChatEntry.Level level = levelSelect.selectedLevel();
+        int roomId = selectedRoomId();
+        String target = recipient.text();
+        enqueueGameTask(() -> submitOnGameThread(text, level, roomId, target));
+    }
+
+    private void submitOnGameThread(String text, ChatEntry.Level level, int roomId, String target) {
+        if (!sessionActive || !GameClient.client || GameClient.connection == null) {
+            return;
+        }
         IsoPlayer player = IsoPlayer.getInstance();
-        if (text.isEmpty() || player == null || rooms.selected() == null) {
+        if (player == null) {
             return;
         }
         boolean slowMode = !player.getRole().hasCapability(Capability.IgnoreChatSlowMode);
+        boolean chatMessage = ChatSender.isChatMessage(text);
         long now = System.currentTimeMillis();
-        if (slowMode && now < nextMessageTime) {
-            ChatManager.getInstance().showServerChatMessage(Translator.getText("IGUI_Chatbox_SlowMode")
-                    + " (" + Math.ceilDiv(nextMessageTime - now, 1000) + ")");
+        if (shouldBlockForSlowMode(slowMode, chatMessage, now, nextMessageTime)) {
+            showSlowModeWarning(now);
             return;
         }
+        String message = text;
         if (!player.getRole().hasCapability(Capability.EmptyLinesInChat)) {
-            text = text.replace('\n', ' ').replace('\r', ' ');
+            message = message.replace('\n', ' ').replace('\r', ' ');
         }
-        boolean whisper = levelSelect.selectedLevel() == ChatEntry.Level.WHISPER && !text.startsWith("/");
-        if (whisper && recipient.text().isBlank()) {
-            context().requestFocus(recipient);
+        boolean whisper = level == ChatEntry.Level.WHISPER && !message.startsWith("/");
+        if (whisper && target.isBlank()) {
+            AvrixUi.run(this::focusRecipient);
             return;
         }
-        if (whisper && !isOnlinePlayer(recipient.text())) {
-            String target = recipient.text().strip();
+        if (whisper && !isOnlinePlayer(target)) {
+            String username = target.strip();
             ChatManager.getInstance().showServerChatMessage(
-                    Translator.getText("UI_chat_whisper_player_not_found_error", target));
+                    Translator.getText("UI_chat_whisper_player_not_found_error", username));
             return;
         }
-        if (ChatSender.send(text, levelSelect.selectedLevel(), selectedRoomId(), recipient.text())) {
-            if (slowMode && ChatSender.isChatMessage(text)) {
-                nextMessageTime = now + ServerOptions.getInstance().chatMessageSlowModeTime.getValue() * 1000L;
-            }
-            composer.setText("");
-            focusComposer();
+        if (ChatSender.send(message, level, roomId, target)) {
+            nextMessageTime = nextSlowModeTime(slowMode, chatMessage, now,
+                    ServerOptions.getInstance().chatMessageSlowModeTime.getValue() * 1000L, nextMessageTime);
+            AvrixUi.run(() -> {
+                composer.setText("");
+                focusComposer();
+            });
+        }
+    }
+
+    private void showSlowModeWarning(long now) {
+        ChatManager.getInstance().showServerChatMessage(Translator.getText("IGUI_Chatbox_SlowMode")
+                + " (" + Math.ceilDiv(nextMessageTime - now, 1000) + ")");
+    }
+
+    static boolean shouldBlockForSlowMode(boolean slowMode, boolean chatMessage, long now, long nextMessageTime) {
+        return slowMode && chatMessage && now < nextMessageTime;
+    }
+
+    static long nextSlowModeTime(boolean slowMode, boolean chatMessage, long now, long cooldownMillis, long current) {
+        return slowMode && chatMessage ? now + cooldownMillis : current;
+    }
+
+    private void focusRecipient() {
+        if (context() != null) {
+            context().requestFocus(recipient);
         }
     }
 
@@ -412,7 +514,7 @@ public final class ChatXWindow extends Window {
 
     private void toggleSettings() {
         if (settingsPopup.isOpen()) {
-            settingsPopup.close();
+            closeSettingsPopup();
         } else if (context() != null) {
             rebuildSettingsPanel();
             Rect viewport = context().viewport();
@@ -445,7 +547,8 @@ public final class ChatXWindow extends Window {
 
     private void handleClose() {
         levelSelect.closeMenu();
-        settingsPopup.close();
+        closeSettingsPopup();
+        openState = false;
         if (closingOffscreen) {
             closedBounds = null;
             applyDefaultBounds();
@@ -472,6 +575,7 @@ public final class ChatXWindow extends Window {
             setBounds(closedBounds);
         }
         setVisible(true);
+        openState = true;
         clearUnread(selectedRoomId());
         if (context() == null) {
             AvrixUi.add(this);
@@ -536,6 +640,7 @@ public final class ChatXWindow extends Window {
         }
         unreadMessages.clear();
         roomTitles.keySet().forEach(this::refreshRoomTitle);
+        history.clear();
         history.hide();
     }
 
@@ -552,10 +657,25 @@ public final class ChatXWindow extends Window {
         int id = selectedRoomId();
         if (sessionActive && id >= 0) {
             clearUnread(id);
-            ChatManager.getInstance().focusOnTab((short) id);
+            enqueueGameTask(() -> focusRoom(id));
             refreshChatLevels();
             levelSelect.setLevel(id == 1 ? ChatEntry.Level.ADMIN : ChatEntry.Level.SAY);
         }
+    }
+
+    private void focusRoom(int id) {
+        try {
+            ChatManager.getInstance().focusOnTab((short) id);
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Failed to focus chat tab {}", id, exception);
+        }
+    }
+
+    private void closeSettingsPopup() {
+        if (settingsPopup.isOpen()) {
+            settingsPopup.close();
+        }
+        displaySettings.save();
     }
 
     private void incrementUnread(int id) {
@@ -640,7 +760,8 @@ public final class ChatXWindow extends Window {
     /** Closes floating settings when the chat leaves the overlay. */
     @Override
     protected void onDetached() {
-        settingsPopup.close();
+        closeSettingsPopup();
+        openState = false;
         super.onDetached();
     }
 }

@@ -36,6 +36,13 @@ class ChatEventHandlerTest {
     }
 
     @Test
+    void serverChatTypeKeepsTheRealAuthorAndUsesTheServerRole() {
+        assertThat(ChatEventHandler.isServerMessage(false, ChatType.server)).isTrue();
+        assertThat(ChatEventHandler.roleFor(false, ChatType.server)).isEqualTo(ChatEntry.Role.SERVER);
+        assertThat(ChatEventHandler.authorFor(false, ChatType.server, "Alice")).isEqualTo("Alice");
+    }
+
+    @Test
     void chatTypesMapToDisplayLevels() {
         assertThat(ChatEventHandler.levelFor(ChatType.general)).isEqualTo(ChatEntry.Level.ALL);
         assertThat(ChatEventHandler.levelFor(ChatType.server)).isEqualTo(ChatEntry.Level.ALL);

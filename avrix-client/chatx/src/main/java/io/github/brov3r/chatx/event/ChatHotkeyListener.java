@@ -31,9 +31,9 @@ public final class ChatHotkeyListener {
      */
     @SubscribeEvent(DefaultEvents.ON_KEY_START_PRESSED)
     public void onKeyStartPressed(int key) {
-        if (key == Keyboard.KEY_ESCAPE && window.isVisible()) {
+        if (key == Keyboard.KEY_ESCAPE && window.isOpen()) {
             GameKeyboard.eatKeyPress(key);
-            AvrixUi.run(window::closeFromEscape);
+            AvrixUi.run(window.hasOpenPopup() ? window::closePopupFromEscape : window::closeFromEscape);
         }
     }
 
@@ -46,7 +46,7 @@ public final class ChatHotkeyListener {
     public void onKeyPressed(int key) {
         Core core = Core.getInstance();
         boolean captured = AvrixUi.isKeyboardCaptured();
-        boolean visible = window.isVisible();
+        boolean visible = window.isOpen();
         if (!visible && !captured && (core.isKey(KeybindId.TOGGLE_CHAT, key)
                 || core.isKey(KeybindId.ALT_TOGGLE_CHAT, key))) {
             AvrixUi.run(window::openFromHotkey);
@@ -55,7 +55,7 @@ public final class ChatHotkeyListener {
         if (visible && key == Keyboard.KEY_ESCAPE) {
             if (!captured) {
                 GameKeyboard.eatKeyPress(key);
-                AvrixUi.run(window::closeFromEscape);
+                AvrixUi.run(window.hasOpenPopup() ? window::closePopupFromEscape : window::closeFromEscape);
             }
             return;
         }

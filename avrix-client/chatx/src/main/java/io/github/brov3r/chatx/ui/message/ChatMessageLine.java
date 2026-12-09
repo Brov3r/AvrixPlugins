@@ -12,6 +12,8 @@ import com.lixui.widget.Widget;
 import com.lixui.widget.UiContext;
 import com.lixui.widget.control.RichLabel;
 
+import java.util.List;
+
 /**
  * A rich chat line in the format {@code time • (level) prefix author suffix: text}.
  */
@@ -19,6 +21,8 @@ final class ChatMessageLine {
     private final ChatEntry message;
     private final ChatDisplaySettings settings;
     private final RichLabel label = new RichLabel();
+    private List<ChatMarkupParser.Run> runs = List.of();
+    private int parseCount;
     private float opacity = 1;
     private UiContext context;
 
@@ -33,7 +37,7 @@ final class ChatMessageLine {
         this.settings = settings;
         label.setWrap(true);
         label.setGrow(1);
-        rebuild();
+        refreshRuns();
     }
 
     /**
@@ -60,7 +64,7 @@ final class ChatMessageLine {
      */
     void refresh(UiContext context) {
         this.context = context;
-        rebuild();
+        refreshRuns();
     }
 
     /**
@@ -74,10 +78,20 @@ final class ChatMessageLine {
             return;
         }
         this.opacity = next;
-        rebuild();
+        rebuildSpans();
     }
 
-    private void rebuild() {
+    int parseCount() {
+        return parseCount;
+    }
+
+    private void refreshRuns() {
+        runs = ChatMarkupParser.parse(message.text(), settings.textColor());
+        parseCount++;
+        rebuildSpans();
+    }
+
+    private void rebuildSpans() {
         label.clear();
         applyFont();
         boolean server = message.role() == ChatEntry.Role.SERVER;
@@ -112,7 +126,7 @@ final class ChatMessageLine {
             }
             addRun(": ", settings.textColor());
         }
-        for (ChatMarkupParser.Run run : ChatMarkupParser.parse(message.text(), settings.textColor())) {
+        for (ChatMarkupParser.Run run : runs) {
             Font runFont = run.size() == null ? null : ChatFonts.resolve(context, run.size());
             if (run.symbol()) {
                 runFont = ChatFonts.resolveSymbol(context, run.size() == null ? settings.fontSize() : run.size());

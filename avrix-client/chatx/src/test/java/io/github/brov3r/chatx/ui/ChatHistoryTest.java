@@ -8,6 +8,7 @@ import io.github.brov3r.chatx.ui.message.ChatLogPanel;
 import com.avrix.api.config.Config;
 import com.lixui.geometry.Rect;
 import com.lixui.widget.FrameInfo;
+import com.lixui.widget.Widget;
 import io.github.brov3r.chatx.config.ChatXConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,7 +27,7 @@ class ChatHistoryTest {
     @Test
     void tabStripReservesSpaceOnlyWhileMultipleRoomsExist(@TempDir Path temp) {
         ChatDisplaySettings settings = settings(temp);
-        ChatTabPanel panel = new ChatTabPanel(settings, List.of("message.svg", "shield.svg"));
+        ChatTabPanel panel = new ChatTabPanel(List.of("message.svg", "shield.svg"));
         ChatLogPanel main = new ChatLogPanel(List.of(), settings);
         panel.addIconTab("Main", main, 0);
         panel.layout(area);
@@ -72,6 +73,53 @@ class ChatHistoryTest {
         assertThat(overlay.isVisible()).isFalse();
         overlay.showMessages(List.of(message), area, 2);
         assertThat(overlay.isVisible()).isTrue();
+    }
+
+    @Test
+    void appendingAtTheHistoryLimitKeepsRetainedRows(@TempDir Path temp) {
+        ChatDisplaySettings settings = settings(temp);
+        settings.setHistoryLimit(3);
+        ChatHistoryOverlay overlay = new ChatHistoryOverlay(settings);
+        ChatEntry first = message("first");
+        ChatEntry second = message("second");
+        ChatEntry third = message("third");
+        ChatEntry fourth = message("fourth");
+        overlay.showMessages(List.of(first, second, third), area, 5);
+        List<Widget> before = rows(overlay);
+        overlay.showMessages(List.of(second, third, fourth), area, 5);
+        List<Widget> after = rows(overlay);
+        assertThat(after).hasSize(3);
+        assertThat(after.get(0)).isSameAs(before.get(1));
+        assertThat(after.get(1)).isSameAs(before.get(2));
+        assertThat(after.get(2)).isNotIn(before);
+    }
+
+    @Test
+    void clearingTheOverlayRemovesEveryRenderedRow(@TempDir Path temp) {
+        ChatHistoryOverlay overlay = new ChatHistoryOverlay(settings(temp));
+        overlay.showMessages(List.of(message("one"), message("two")), area, 5);
+        overlay.clear();
+        assertThat(rows(overlay)).isEmpty();
+    }
+
+    @Test
+    void hiddenOverlaySkipsRowReflow(@TempDir Path temp) {
+        ChatHistoryOverlay overlay = new ChatHistoryOverlay(settings(temp));
+        overlay.showMessages(List.of(message("one")), area, 5);
+        overlay.layout(area);
+        float width = overlay.content().size().width();
+        overlay.hide();
+        overlay.layout(new Rect(0, 0, 400, 200));
+        assertThat(overlay.content().size().width()).isEqualTo(width);
+    }
+
+    private static ChatEntry message(String text) {
+        return new ChatEntry(ChatEntry.Role.SERVER, "12:00", ChatEntry.Level.ALL, "", "", "", text);
+    }
+
+    private static List<Widget> rows(ChatHistoryOverlay overlay) {
+        List<Widget> children = overlay.content().children();
+        return List.copyOf(children.subList(1, children.size()));
     }
 
     private static ChatDisplaySettings settings(Path temp) {

@@ -4,7 +4,6 @@ import io.github.brov3r.chatx.settings.ChatDisplaySettings;
 import io.github.brov3r.chatx.ui.widget.UiSupport;
 
 import com.lixui.geometry.Rect;
-import com.lixui.geometry.Size;
 import com.lixui.theme.WidgetStyle;
 import com.lixui.widget.FrameInfo;
 import com.lixui.widget.LayoutConstraints;
@@ -28,8 +27,12 @@ public final class ChatHistoryOverlay extends ScrollPanel {
     private final ChatBottomSpacer bottomSpacer = new ChatBottomSpacer();
     private final List<ChatMessageRow> rows = new ArrayList<>();
     private final List<ChatEntry> shownMessages = new ArrayList<>();
+    private final Runnable settingsListener = this::onSettingsChanged;
     private float remainingSeconds;
     private float fadeSeconds;
+    private float cachedNaturalHeight = -1;
+    private float cachedNaturalWidth = -1;
+    private boolean naturalHeightDirty = true;
 
     /**
      * Leaves the game visible behind the fading message rows.
@@ -56,7 +59,7 @@ public final class ChatHistoryOverlay extends ScrollPanel {
         body.setGap(ROW_GAP);
         body.add(bottomSpacer);
         setContent(body);
-        settings.addListener(this::applyHistoryLimit);
+        settings.addListener(settingsListener);
         UiSupport.configure(this);
     }
 
@@ -72,13 +75,21 @@ public final class ChatHistoryOverlay extends ScrollPanel {
             hide();
             return;
         }
-        boolean append = messages.size() == shownMessages.size() + 1
-                && messages.subList(0, shownMessages.size()).equals(shownMessages);
-        if (append) {
-            addRow(messages.get(messages.size() - 1));
-            shownMessages.add(messages.get(messages.size() - 1));
+        int dropped = droppedPrefixCount(messages);
+        if (dropped >= 0) {
+            int overlap = shownMessages.size() - dropped;
+            for (int i = 0; i < dropped; i++) {
+                removeOldestRow();
+            }
+            for (int i = overlap; i < messages.size(); i++) {
+                addRow(messages.get(i));
+                shownMessages.add(messages.get(i));
+            }
+            if (dropped > 0 || messages.size() > overlap) {
+                invalidateHeight();
+            }
             applyHistoryLimit();
-        } else if (!messages.equals(shownMessages)) {
+        } else {
             rebuild(messages);
         }
         show(area, visibleSeconds);
@@ -107,7 +118,28 @@ public final class ChatHistoryOverlay extends ScrollPanel {
      */
     public void hide() {
         remainingSeconds = 0;
+        setOpacity(0);
         setVisible(false);
+    }
+
+    /**
+     * Removes every rendered history row.
+     */
+    public void clear() {
+        for (ChatMessageRow row : rows) {
+            body.remove(row.widget());
+        }
+        rows.clear();
+        shownMessages.clear();
+        invalidateHeight();
+    }
+
+    /**
+     * Stops listening to display changes and removes every rendered row.
+     */
+    public void dispose() {
+        settings.removeListener(settingsListener);
+        clear();
     }
 
     /**
@@ -115,10 +147,17 @@ public final class ChatHistoryOverlay extends ScrollPanel {
      */
     @Override
     protected void onLayout() {
+        if (!isVisible()) {
+            return;
+        }
         float width = Math.max(0, bounds().width());
         float height = Math.max(0, bounds().height());
-        Size natural = body.measure(new LayoutConstraints(0, width, 0, Float.MAX_VALUE));
-        float bodyHeight = Math.max(height, natural.height());
+        if (naturalHeightDirty || cachedNaturalWidth != width) {
+            cachedNaturalHeight = body.measure(new LayoutConstraints(0, width, 0, Float.MAX_VALUE)).height();
+            cachedNaturalWidth = width;
+            naturalHeightDirty = false;
+        }
+        float bodyHeight = Math.max(height, cachedNaturalHeight);
         if (body.size().width() != width || body.size().height() != bodyHeight) {
             body.setSize(width, bodyHeight);
         }
@@ -139,6 +178,24 @@ public final class ChatHistoryOverlay extends ScrollPanel {
     @Override
     public Widget hitTest(float x, float y) {
         return null;
+    }
+
+    /**
+     * Invalidates the cached height when the overlay enters the widget tree.
+     */
+    @Override
+    protected void onAttached() {
+        super.onAttached();
+        invalidateHeight();
+    }
+
+    /**
+     * Invalidates the cached height after the font scale changes.
+     */
+    @Override
+    protected void onContextChanged() {
+        super.onContextChanged();
+        invalidateHeight();
     }
 
     /**
@@ -163,12 +220,29 @@ public final class ChatHistoryOverlay extends ScrollPanel {
     }
 
     private void applyHistoryLimit() {
-        int limit = Math.max(1, settings.historyLimit());
+        int limit = settings.historyLimit();
         while (rows.size() > limit) {
-            ChatMessageRow oldest = rows.remove(0);
-            shownMessages.remove(0);
-            body.remove(oldest.widget());
+            removeOldestRow();
         }
+    }
+
+    private void removeOldestRow() {
+        ChatMessageRow oldest = rows.remove(0);
+        shownMessages.remove(0);
+        body.remove(oldest.widget());
+        invalidateHeight();
+    }
+
+    private int droppedPrefixCount(List<ChatEntry> messages) {
+        int maxDrop = Math.min(shownMessages.size(), messages.size());
+        for (int dropped = 0; dropped <= maxDrop; dropped++) {
+            int overlap = shownMessages.size() - dropped;
+            if (messages.size() >= overlap
+                    && messages.subList(0, overlap).equals(shownMessages.subList(dropped, shownMessages.size()))) {
+                return dropped;
+            }
+        }
+        return -1;
     }
 
     private void rebuild(List<ChatEntry> messages) {
@@ -182,12 +256,23 @@ public final class ChatHistoryOverlay extends ScrollPanel {
             shownMessages.add(message);
         }
         applyHistoryLimit();
+        invalidateHeight();
     }
 
     private void addRow(ChatEntry message) {
         ChatMessageRow row = new ChatMessageRow(message, settings);
         rows.add(row);
         body.add(row.widget());
+        invalidateHeight();
+    }
+
+    private void onSettingsChanged() {
+        applyHistoryLimit();
+        invalidateHeight();
+    }
+
+    private void invalidateHeight() {
+        naturalHeightDirty = true;
     }
 
     private void setOpacity(float opacity) {

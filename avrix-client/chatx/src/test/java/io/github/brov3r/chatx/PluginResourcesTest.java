@@ -34,6 +34,9 @@ class PluginResourcesTest {
         assertThat(script).contains("ISChat.createChat = noop");
         assertThat(script).contains("OnAddMessage");
         assertThat(script).contains("OnGameStart");
+        assertThat(script).contains("isMultiplayerClient()");
+        assertThat(script).contains("ChatXRestoreVanillaChat");
+        assertThat(script).contains("restoreVanillaFunctions");
     }
 
     private static String readResource(String path) throws IOException {

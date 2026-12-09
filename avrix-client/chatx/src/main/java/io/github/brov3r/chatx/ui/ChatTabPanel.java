@@ -1,15 +1,12 @@
 package io.github.brov3r.chatx.ui;
 
-import io.github.brov3r.chatx.settings.ChatDisplaySettings;
 import io.github.brov3r.chatx.ui.widget.GameSounds;
-import io.github.brov3r.chatx.ui.widget.UiSupport;
 
 import com.lixui.widget.IconSet;
 import com.lixui.geometry.Rect;
 import com.lixui.widget.UiContext;
 import com.lixui.widget.Widget;
 import com.lixui.widget.container.TabPanel;
-import com.lixui.theme.WidgetStyle;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -19,7 +16,6 @@ import java.util.List;
  * Room tab strip with bundled icons and vanilla tab activation sounds.
  */
 final class ChatTabPanel extends TabPanel {
-    private final ChatDisplaySettings settings;
     private final IconSet icons;
     private final Map<Tab, Integer> iconTabs = new LinkedHashMap<>();
     private final Widget strip = children().getFirst();
@@ -49,23 +45,11 @@ final class ChatTabPanel extends TabPanel {
     /**
      * Creates a tab strip that owns one icon per tab.
      *
-     * @param settings  shared display settings
      * @param iconNames bundled icon names in tab order
      */
-    ChatTabPanel(ChatDisplaySettings settings, List<String> iconNames) {
-        this.settings = settings;
+    ChatTabPanel(List<String> iconNames) {
         icons = new IconSet(iconNames.toArray(String[]::new));
         setSoundPlayer(GameSounds::activateTab);
-    }
-
-    /**
-     * Applies the configured window opacity to the tab surface.
-     *
-     * @return translucent tab surface
-     */
-    @Override
-    protected WidgetStyle surfaceStyle() {
-        return UiSupport.translucent(super.surfaceStyle(), settings.opacity());
     }
 
     /**

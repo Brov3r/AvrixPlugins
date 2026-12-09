@@ -1,11 +1,7 @@
 package io.github.brov3r.chatx.ui.message;
 
-import io.github.brov3r.chatx.ui.widget.UiSupport;
-
 import io.github.brov3r.chatx.settings.ChatDisplaySettings;
 
-import com.lixui.geometry.Size;
-import com.lixui.theme.WidgetStyle;
 import com.lixui.widget.LayoutConstraints;
 import com.lixui.widget.container.ScrollPanel;
 import com.lixui.widget.layout.VBox;
@@ -26,9 +22,12 @@ public final class ChatLogPanel extends ScrollPanel {
     private final ChatBottomSpacer bottomSpacer = new ChatBottomSpacer();
     private final List<ChatEntry> messages = new ArrayList<>();
     private final List<ChatMessageRow> rows = new ArrayList<>();
-    private final Runnable settingsListener = this::applyHistoryLimit;
+    private final Runnable settingsListener = this::onSettingsChanged;
     private float previousMaxScroll;
     private float removedHeight;
+    private float cachedNaturalHeight = -1;
+    private float cachedNaturalWidth = -1;
+    private boolean naturalHeightDirty = true;
 
     /**
      * Creates a room history populated with the supplied messages.
@@ -62,6 +61,7 @@ public final class ChatLogPanel extends ScrollPanel {
         ChatMessageRow row = new ChatMessageRow(message, settings);
         rows.add(row);
         page.add(row.widget());
+        invalidateHeight();
         applyHistoryLimit();
     }
 
@@ -74,6 +74,7 @@ public final class ChatLogPanel extends ScrollPanel {
         }
         rows.clear();
         messages.clear();
+        invalidateHeight();
     }
 
     /**
@@ -94,13 +95,21 @@ public final class ChatLogPanel extends ScrollPanel {
     }
 
     /**
-     * Applies the configured window opacity to the room surface.
-     *
-     * @return translucent room surface
+     * Invalidates the cached height when the room enters the widget tree.
      */
     @Override
-    protected WidgetStyle surfaceStyle() {
-        return UiSupport.translucent(super.surfaceStyle(), settings.opacity());
+    protected void onAttached() {
+        super.onAttached();
+        invalidateHeight();
+    }
+
+    /**
+     * Invalidates the cached height after the font scale changes.
+     */
+    @Override
+    protected void onContextChanged() {
+        super.onContextChanged();
+        invalidateHeight();
     }
 
     /**
@@ -108,12 +117,19 @@ public final class ChatLogPanel extends ScrollPanel {
      */
     @Override
     protected void onLayout() {
+        if (!isVisible()) {
+            return;
+        }
         float width = Math.max(0, bounds().width() - contentInsetRight());
         float height = Math.max(0, bounds().height());
         float previousScroll = scrollY();
         boolean atBottom = previousScroll >= previousMaxScroll - 1;
-        Size natural = page.measure(new LayoutConstraints(0, width, 0, Float.MAX_VALUE));
-        float pageHeight = Math.max(height, natural.height());
+        if (naturalHeightDirty || cachedNaturalWidth != width) {
+            cachedNaturalHeight = page.measure(new LayoutConstraints(0, width, 0, Float.MAX_VALUE)).height();
+            cachedNaturalWidth = width;
+            naturalHeightDirty = false;
+        }
+        float pageHeight = Math.max(height, cachedNaturalHeight);
         boolean changed = page.size().width() != width || page.size().height() != pageHeight;
         if (changed) {
             page.setSize(width, pageHeight);
@@ -129,13 +145,23 @@ public final class ChatLogPanel extends ScrollPanel {
         removedHeight = 0;
     }
 
+    private void onSettingsChanged() {
+        applyHistoryLimit();
+        invalidateHeight();
+    }
+
     private void applyHistoryLimit() {
-        int limit = Math.max(1, settings.historyLimit());
+        int limit = settings.historyLimit();
         while (rows.size() > limit) {
             ChatMessageRow oldest = rows.remove(0);
             removedHeight += oldest.bounds().height() + ROW_GAP;
             messages.remove(0);
             page.remove(oldest.widget());
+            invalidateHeight();
         }
+    }
+
+    private void invalidateHeight() {
+        naturalHeightDirty = true;
     }
 }

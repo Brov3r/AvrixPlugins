@@ -29,6 +29,9 @@ public final class ChatDisplaySettings {
     public static final float DEFAULT_SHADOW_OPACITY = 0.85f;
     public static final float DEFAULT_HISTORY_OPACITY = 1f;
     public static final int DEFAULT_HISTORY_LIMIT = 500;
+    public static final int MAX_HISTORY_LIMIT = 2000;
+    public static final int MIN_OPACITY_PERCENT = 10;
+    public static final int MIN_HISTORY_OPACITY_PERCENT = 10;
     public static final float DEFAULT_FADE_SECONDS = 10f;
     public static final String DEFAULT_COLOR_PLAYER = "#7EA6F5";
     public static final String DEFAULT_COLOR_ADMIN = "#E7B75F";
@@ -49,6 +52,7 @@ public final class ChatDisplaySettings {
 
     private final List<Runnable> listeners = new ArrayList<>();
     private final Config<ChatXConfig> config;
+    private boolean dirty;
     private boolean showTime;
     private boolean showIcons;
     private boolean showLevel;
@@ -93,10 +97,10 @@ public final class ChatDisplaySettings {
         showSuffixes = value.showSuffixes;
         showRadio = value.showRadio;
         fontSize = parseFontSize(value.fontSize);
-        opacity = Math.clamp(value.opacity / 100f, 0.1f, 1);
+        opacity = Math.clamp(value.opacity / 100f, MIN_OPACITY_PERCENT / 100f, 1);
         shadowOpacity = Math.clamp(value.shadowOpacity / 100f, 0, 1);
-        historyOpacity = Math.clamp(value.historyOpacity / 100f, 0.1f, 1);
-        historyLimit = Math.max(1, value.historyLimit);
+        historyOpacity = Math.clamp(value.historyOpacity / 100f, MIN_HISTORY_OPACITY_PERCENT / 100f, 1);
+        historyLimit = Math.clamp(value.historyLimit, 1, MAX_HISTORY_LIMIT);
         fadeSeconds = Math.max(0.1f, value.fadeSeconds);
         ChatXConfig.Colors colors = value.colors == null ? new ChatXConfig.Colors() : value.colors;
         playerColor = parseColor(colors.player, DEFAULT_COLOR_PLAYER);
@@ -316,7 +320,7 @@ public final class ChatDisplaySettings {
      * @param opacity opacity in the {@code 0.1..1} range
      */
     public void setOpacity(float opacity) {
-        float next = Math.clamp(opacity, 0.1f, 1);
+        float next = Math.clamp(opacity, MIN_OPACITY_PERCENT / 100f, 1);
         if (this.opacity != next) {
             this.opacity = next;
             persist(value -> value.opacity = Math.round(next * 100));
@@ -360,7 +364,7 @@ public final class ChatDisplaySettings {
      * @param historyOpacity opacity in the {@code 0.1..1} range
      */
     public void setHistoryOpacity(float historyOpacity) {
-        float next = Math.clamp(historyOpacity, 0.1f, 1);
+        float next = Math.clamp(historyOpacity, MIN_HISTORY_OPACITY_PERCENT / 100f, 1);
         if (this.historyOpacity != next) {
             this.historyOpacity = next;
             persist(value -> value.historyOpacity = Math.round(next * 100));
@@ -379,10 +383,10 @@ public final class ChatDisplaySettings {
     /**
      * Updates the maximum number of history rows.
      *
-     * @param historyLimit positive message limit
+     * @param historyLimit message limit in the {@code 1..2000} range
      */
     public void setHistoryLimit(int historyLimit) {
-        int next = Math.max(1, historyLimit);
+        int next = Math.clamp(historyLimit, 1, MAX_HISTORY_LIMIT);
         if (this.historyLimit != next) {
             this.historyLimit = next;
             persist(value -> value.historyLimit = next);
@@ -486,7 +490,7 @@ public final class ChatDisplaySettings {
      * @param color player color
      */
     public void setPlayerColor(Color color) {
-        playerColor = updateColor(playerColor, color,
+        updateColor(playerColor, color, value -> playerColor = value,
                 value -> colors(value).player = color.toHex());
     }
 
@@ -496,7 +500,7 @@ public final class ChatDisplaySettings {
      * @param color admin color
      */
     public void setAdminColor(Color color) {
-        adminColor = updateColor(adminColor, color,
+        updateColor(adminColor, color, value -> adminColor = value,
                 value -> colors(value).admin = color.toHex());
     }
 
@@ -506,7 +510,7 @@ public final class ChatDisplaySettings {
      * @param color server color
      */
     public void setServerColor(Color color) {
-        serverColor = updateColor(serverColor, color,
+        updateColor(serverColor, color, value -> serverColor = value,
                 value -> colors(value).server = color.toHex());
     }
 
@@ -516,7 +520,7 @@ public final class ChatDisplaySettings {
      * @param color timestamp color
      */
     public void setTimeColor(Color color) {
-        timeColor = updateColor(timeColor, color,
+        updateColor(timeColor, color, value -> timeColor = value,
                 value -> colors(value).time = color.toHex());
     }
 
@@ -526,7 +530,7 @@ public final class ChatDisplaySettings {
      * @param color prefix color
      */
     public void setPrefixColor(Color color) {
-        prefixColor = updateColor(prefixColor, color,
+        updateColor(prefixColor, color, value -> prefixColor = value,
                 value -> colors(value).prefix = color.toHex());
     }
 
@@ -536,7 +540,7 @@ public final class ChatDisplaySettings {
      * @param color suffix color
      */
     public void setSuffixColor(Color color) {
-        suffixColor = updateColor(suffixColor, color,
+        updateColor(suffixColor, color, value -> suffixColor = value,
                 value -> colors(value).suffix = color.toHex());
     }
 
@@ -546,7 +550,7 @@ public final class ChatDisplaySettings {
      * @param color text color
      */
     public void setTextColor(Color color) {
-        textColor = updateColor(textColor, color,
+        updateColor(textColor, color, value -> textColor = value,
                 value -> colors(value).text = color.toHex());
     }
 
@@ -559,19 +563,19 @@ public final class ChatDisplaySettings {
      */
     public void setLevelColor(ChatEntry.Level level, Color color) {
         switch (level) {
-            case ALL -> levelAllColor = updateColor(levelAllColor, color,
+            case ALL -> updateColor(levelAllColor, color, value -> levelAllColor = value,
                     value -> colors(value).levelAll = color.toHex());
-            case SAY -> levelSayColor = updateColor(levelSayColor, color,
+            case SAY -> updateColor(levelSayColor, color, value -> levelSayColor = value,
                     value -> colors(value).levelSay = color.toHex());
-            case ADMIN -> levelAdminColor = updateColor(levelAdminColor, color,
+            case ADMIN -> updateColor(levelAdminColor, color, value -> levelAdminColor = value,
                     value -> colors(value).levelAdmin = color.toHex());
-            case SAFEHOUSE -> levelSafehouseColor = updateColor(levelSafehouseColor, color,
+            case SAFEHOUSE -> updateColor(levelSafehouseColor, color, value -> levelSafehouseColor = value,
                     value -> colors(value).levelSafehouse = color.toHex());
-            case FACTION -> levelFactionColor = updateColor(levelFactionColor, color,
+            case FACTION -> updateColor(levelFactionColor, color, value -> levelFactionColor = value,
                     value -> colors(value).levelFaction = color.toHex());
-            case WHISPER -> levelWhisperColor = updateColor(levelWhisperColor, color,
+            case WHISPER -> updateColor(levelWhisperColor, color, value -> levelWhisperColor = value,
                     value -> colors(value).levelWhisper = color.toHex());
-            case YELL -> levelYellColor = updateColor(levelYellColor, color,
+            case YELL -> updateColor(levelYellColor, color, value -> levelYellColor = value,
                     value -> colors(value).levelYell = color.toHex());
             default -> throw new IllegalArgumentException("Unknown chat level: " + level);
         }
@@ -584,21 +588,41 @@ public final class ChatDisplaySettings {
         return value.colors;
     }
 
-    private Color updateColor(Color current, Color next, Consumer<ChatXConfig> action) {
+    private void updateColor(Color current, Color next, Consumer<Color> setter, Consumer<ChatXConfig> action) {
         if (next == null || current.toRgba() == next.toRgba()) {
-            return current;
+            return;
         }
+        setter.accept(next);
         persist(action);
-        return next;
     }
 
     private void persist(Consumer<ChatXConfig> action) {
         try {
-            config.update(action);
+            action.accept(config.get());
+            dirty = true;
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Failed to update ChatX settings", exception);
+        }
+        notifyListeners();
+    }
+
+    /**
+     * Writes pending preference changes to disk once, if any changed since the last save.
+     */
+    public void save() {
+        if (!dirty) {
+            return;
+        }
+        try {
+            config.save();
+            dirty = false;
         } catch (RuntimeException exception) {
             LOGGER.warn("Failed to save ChatX settings", exception);
         }
-        notifyListeners();
+    }
+
+    boolean isDirty() {
+        return dirty;
     }
 
     private void notifyListeners() {

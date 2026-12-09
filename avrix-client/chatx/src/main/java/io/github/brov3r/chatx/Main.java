@@ -32,6 +32,7 @@ public final class Main implements Plugin {
     private ChatHotkeyListener hotkeys;
     private ChatEventHandler chatEvents;
     private Config<ChatXConfig> config;
+    private ChatDisplaySettings displaySettings;
 
     /**
      * Creates the chat interface and places it in the main menu.
@@ -53,12 +54,13 @@ public final class Main implements Plugin {
         if (window != null || data == null) {
             return;
         }
-        ChatDisplaySettings displaySettings = new ChatDisplaySettings(config);
-        ChatSettingsPanel chatSettingsPanel = new ChatSettingsPanel(displaySettings);
-        ChatHistoryOverlay historyOverlay = new ChatHistoryOverlay(displaySettings);
-        ChatXWindow chatWindow = new ChatXWindow(displaySettings, chatSettingsPanel, historyOverlay);
+        ChatDisplaySettings settings = new ChatDisplaySettings(config);
+        ChatSettingsPanel chatSettingsPanel = new ChatSettingsPanel(settings);
+        ChatHistoryOverlay historyOverlay = new ChatHistoryOverlay(settings);
+        ChatXWindow chatWindow = new ChatXWindow(settings, chatSettingsPanel, historyOverlay);
         ChatHotkeyListener hotkeyListener = new ChatHotkeyListener(chatWindow);
         ChatEventHandler eventHandler = new ChatEventHandler(chatWindow);
+        this.displaySettings = settings;
         this.history = historyOverlay;
         this.window = chatWindow;
         this.hotkeys = hotkeyListener;
@@ -79,26 +81,36 @@ public final class Main implements Plugin {
         ChatXWindow currentWindow = window;
         ChatHistoryOverlay currentHistory = history;
         Config<ChatXConfig> currentConfig = config;
+        ChatDisplaySettings currentSettings = displaySettings;
         PluginData currentData = data;
         window = null;
         history = null;
         hotkeys = null;
         chatEvents = null;
         config = null;
+        displaySettings = null;
         data = null;
 
-        if (currentConfig != null) {
-            currentConfig.save();
-        }
-        if (currentData != null) {
-            EventManager.unregisterAll(currentData);
-            ConfigManager.unload(currentData);
-        }
-        if (currentWindow != null) {
-            AvrixUi.remove(currentWindow);
-        }
-        if (currentHistory != null) {
-            AvrixUi.remove(currentHistory);
+        try {
+            if (currentSettings != null) {
+                currentSettings.save();
+            } else if (currentConfig != null) {
+                currentConfig.save();
+            }
+        } finally {
+            if (currentHistory != null) {
+                currentHistory.dispose();
+            }
+            if (currentData != null) {
+                EventManager.unregisterAll(currentData);
+                ConfigManager.unload(currentData);
+            }
+            if (currentWindow != null) {
+                AvrixUi.remove(currentWindow);
+            }
+            if (currentHistory != null) {
+                AvrixUi.remove(currentHistory);
+            }
         }
         LOGGER.info("ChatX shut down");
     }

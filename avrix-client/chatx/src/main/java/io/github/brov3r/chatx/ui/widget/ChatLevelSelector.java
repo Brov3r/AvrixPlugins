@@ -96,6 +96,15 @@ public final class ChatLevelSelector extends Panel {
     }
 
     /**
+     * Reports whether the level menu is currently open.
+     *
+     * @return true while the option menu is visible
+     */
+    public boolean isMenuOpen() {
+        return popup.isOpen();
+    }
+
+    /**
      * Selects a chat level without playing a sound.
      *
      * @param level level to select

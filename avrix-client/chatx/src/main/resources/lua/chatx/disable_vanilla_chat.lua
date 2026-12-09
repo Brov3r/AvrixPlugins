@@ -1,5 +1,6 @@
--- ChatX: hides the vanilla ISChat interface while keeping ChatManager intact.
+-- ChatX: hides the vanilla ISChat interface in multiplayer while keeping ChatManager intact.
 -- Avrix runs this script after the game Lua files, so ISChat already exists.
+-- Vanilla has no chat window outside a client session, so single-player is left untouched.
 
 if not ISChat then
     return
@@ -23,6 +24,10 @@ local vanillaOnTick = ISChat.ontick
 local tickCounter = 0
 
 local function noop()
+end
+
+local function isMultiplayerClient()
+    return isClient and isClient()
 end
 
 local function detach(event, handler)
@@ -51,6 +56,24 @@ local function detachVanillaHandlers()
     detach(GAME_EVENTS.OnTick, vanillaOnTick)
 end
 
+local function attachVanillaHandlers()
+    if not GAME_EVENTS then
+        return
+    end
+
+    GAME_EVENTS.OnGameStart.Add(vanillaCreateChat)
+    GAME_EVENTS.OnChatWindowInit.Add(vanillaInitChat)
+    GAME_EVENTS.OnAddMessage.Add(vanillaAddLineInChat)
+    GAME_EVENTS.OnMouseDown.Add(vanillaUnfocus)
+    GAME_EVENTS.OnKeyPressed.Add(vanillaToggle)
+    GAME_EVENTS.OnKeyKeepPressed.Add(vanillaKeyKeep)
+    GAME_EVENTS.OnTabAdded.Add(vanillaTabAdded)
+    GAME_EVENTS.OnSetDefaultTab.Add(vanillaSetDefaultTab)
+    GAME_EVENTS.OnTabRemoved.Add(vanillaTabRemoved)
+    GAME_EVENTS.SwitchChatStream.Add(vanillaSwitchStream)
+    GAME_EVENTS.OnTick.Add(vanillaOnTick)
+end
+
 local function overrideVanillaFunctions()
     ISChat.createChat = noop
     ISChat.initChat = noop
@@ -63,6 +86,20 @@ local function overrideVanillaFunctions()
     ISChat.onSwitchStream = noop
     ISChat.unfocusEvent = noop
     ISChat.ontick = noop
+end
+
+local function restoreVanillaFunctions()
+    ISChat.createChat = vanillaCreateChat
+    ISChat.initChat = vanillaInitChat
+    ISChat.addLineInChat = vanillaAddLineInChat
+    ISChat.onToggleChatBox = vanillaToggle
+    ISChat.onKeyKeepPressed = vanillaKeyKeep
+    ISChat.onTabAdded = vanillaTabAdded
+    ISChat.onTabRemoved = vanillaTabRemoved
+    ISChat.onSetDefaultTab = vanillaSetDefaultTab
+    ISChat.onSwitchStream = vanillaSwitchStream
+    ISChat.unfocusEvent = vanillaUnfocus
+    ISChat.ontick = vanillaOnTick
 end
 
 local function hideVanillaChat()
@@ -80,7 +117,7 @@ local function hideVanillaChat()
 end
 
 local function ensureHiddenInstance()
-    if not isClient or not isClient() then
+    if not isMultiplayerClient() then
         return
     end
 
@@ -91,14 +128,21 @@ local function ensureHiddenInstance()
 end
 
 local function onGameStart()
+    if not isMultiplayerClient() then
+        return
+    end
+
     detachVanillaHandlers()
     overrideVanillaFunctions()
     ensureHiddenInstance()
-    detachVanillaHandlers()
     hideVanillaChat()
 end
 
 local function onTick()
+    if not isMultiplayerClient() then
+        return
+    end
+
     tickCounter = tickCounter + 1
     if tickCounter < TICK_INTERVAL then
         return
@@ -119,8 +163,17 @@ local function onTick()
     end
 end
 
-detachVanillaHandlers()
-overrideVanillaFunctions()
+local function restoreVanillaChat()
+    if GAME_EVENTS then
+        detach(GAME_EVENTS.OnGameStart, onGameStart)
+        detach(GAME_EVENTS.OnTick, onTick)
+    end
+    restoreVanillaFunctions()
+    attachVanillaHandlers()
+end
+
+-- Exposed so a future unload path can restore the vanilla interface explicitly.
+ChatXRestoreVanillaChat = restoreVanillaChat
 
 if GAME_EVENTS then
     GAME_EVENTS.OnGameStart.Add(onGameStart)

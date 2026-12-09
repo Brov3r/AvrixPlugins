@@ -22,7 +22,6 @@ chat box with a customizable interface and rich message rendering.
 
 ## ✨ Features
 
-- Custom chat window with room tabs and unread message counters
 - Per-channel message history with configurable fade and closed-chat text opacity
 - Chat levels, private messages with recipient display, and radio messages
 - Rich message markup with role icons, colors, and music note rendering

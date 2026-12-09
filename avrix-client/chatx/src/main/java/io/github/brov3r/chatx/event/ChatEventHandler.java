@@ -60,6 +60,14 @@ public final class ChatEventHandler {
     }
 
     /**
+     * Drains UI-initiated game operations on the game thread.
+     */
+    @SubscribeEvent(DefaultEvents.ON_TICK)
+    public void onTick() {
+        window.drainGameTasks();
+    }
+
+    /**
      * Stops the chat when the client returns to the main menu.
      */
     @SubscribeEvent(DefaultEvents.ON_MAIN_MENU_ENTER)
@@ -147,15 +155,14 @@ public final class ChatEventHandler {
     private static ChatEntry convert(ChatMessage message) {
         ChatBase chat = message.getChat();
         ChatType type = chat.getType();
-        String raw = message.isServerAuthor()
-                ? message.getText()
-                : message.getTextWithReplacedParentheses();
+        boolean serverMessage = isServerMessage(message.isServerAuthor(), type);
+        String raw = serverMessage ? message.getText() : message.getTextWithReplacedParentheses();
         String text = ChatText.parseChatMarkup(raw);
         if (message.isCustomColor() && message.getTextColor() != null) {
             text = ChatText.colorTag(message.getTextColor()) + " " + text;
         }
         LocalDateTime datetime = message.getDatetime() == null ? LocalDateTime.now() : message.getDatetime();
-        String author = authorFor(message);
+        String author = authorFor(message.isServerAuthor(), type, message.getAuthor());
         return new ChatEntry(roleFor(message.isServerAuthor(), type), datetime.format(TIME_FORMAT),
                 levelFor(type), "", "", author, text, whisperRecipient(message));
     }
@@ -173,15 +180,14 @@ public final class ChatEventHandler {
         return companion == null ? "" : companion;
     }
 
-    private static String authorFor(ChatMessage message) {
-        ChatType type = message.getChat().getType();
+    static String authorFor(boolean serverAuthor, ChatType type, String rawAuthor) {
         if (type == ChatType.radio) {
             return ChatLocale.tr("author.radio");
         }
-        if (message.isServerAuthor() || type == ChatType.server) {
+        String author = rawAuthor == null ? "" : rawAuthor;
+        if (serverAuthor || (type == ChatType.server && author.isBlank())) {
             return ChatLocale.tr("author.server");
         }
-        String author = message.getAuthor() == null ? "" : message.getAuthor();
         return switch (author.strip().toLowerCase(Locale.ROOT)) {
             case "server" -> ChatLocale.tr("author.server");
             case "radio" -> ChatLocale.tr("author.radio");
@@ -190,11 +196,15 @@ public final class ChatEventHandler {
         };
     }
 
+    static boolean isServerMessage(boolean serverAuthor, ChatType type) {
+        return serverAuthor || type == ChatType.server;
+    }
+
     static ChatEntry.Role roleFor(boolean serverAuthor, ChatType type) {
         if (type == ChatType.radio) {
             return ChatEntry.Role.RADIO;
         }
-        if (serverAuthor) {
+        if (isServerMessage(serverAuthor, type)) {
             return ChatEntry.Role.SERVER;
         }
         return type == ChatType.admin ? ChatEntry.Role.ADMIN : ChatEntry.Role.PLAYER;

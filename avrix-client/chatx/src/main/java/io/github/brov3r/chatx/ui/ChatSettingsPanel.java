@@ -83,20 +83,6 @@ public final class ChatSettingsPanel extends ScrollPanel {
                 () -> settings.setShowServerAuthor(ChatDisplaySettings.DEFAULT_SHOW_SERVER_AUTHOR),
                 () -> showServerAuthor.setChecked(settings.showServerAuthor())));
 
-        CheckBox showPrefixes = toggle(ChatLocale.tr("settings.showPrefixes"), settings.showPrefixes(),
-                settings::setShowPrefixes);
-        body.add(setting(ChatLocale.tr("settings.showPrefixes"), showPrefixes,
-                () -> settings.showPrefixes() == ChatDisplaySettings.DEFAULT_SHOW_PREFIXES,
-                () -> settings.setShowPrefixes(ChatDisplaySettings.DEFAULT_SHOW_PREFIXES),
-                () -> showPrefixes.setChecked(settings.showPrefixes())));
-
-        CheckBox showSuffixes = toggle(ChatLocale.tr("settings.showSuffixes"), settings.showSuffixes(),
-                settings::setShowSuffixes);
-        body.add(setting(ChatLocale.tr("settings.showSuffixes"), showSuffixes,
-                () -> settings.showSuffixes() == ChatDisplaySettings.DEFAULT_SHOW_SUFFIXES,
-                () -> settings.setShowSuffixes(ChatDisplaySettings.DEFAULT_SHOW_SUFFIXES),
-                () -> showSuffixes.setChecked(settings.showSuffixes())));
-
         CheckBox showRadio = toggle(ChatLocale.tr("settings.showRadio"), settings.showRadio(),
                 settings::setShowRadio);
         body.add(setting(ChatLocale.tr("settings.showRadio"), showRadio,
@@ -110,8 +96,8 @@ public final class ChatSettingsPanel extends ScrollPanel {
                 () -> settings.setFontSize(ChatDisplaySettings.DEFAULT_FONT_SIZE),
                 () -> fontSize.setSelectedIndex(settings.fontSize().ordinal())));
 
-        NumberStepper opacity = stepper(20, 100, 5, Math.round(settings.opacity() * 100),
-                value -> settings.setOpacity((float) value / 100f));
+        NumberStepper opacity = stepper(ChatDisplaySettings.MIN_OPACITY_PERCENT, 100, 5,
+                Math.round(settings.opacity() * 100), value -> settings.setOpacity((float) value / 100f));
         body.add(setting(ChatLocale.tr("settings.opacity"), opacity,
                 () -> Math.abs(settings.opacity() - ChatDisplaySettings.DEFAULT_OPACITY) < 0.0005f,
                 () -> settings.setOpacity(ChatDisplaySettings.DEFAULT_OPACITY),
@@ -157,18 +143,6 @@ public final class ChatSettingsPanel extends ScrollPanel {
                 () -> settings.setTimeColor(Color.hex(ChatDisplaySettings.DEFAULT_COLOR_TIME)),
                 () -> time.setColor(settings.timeColor())));
 
-        ColorPicker prefix = colorPicker(settings.prefixColor(), settings::setPrefixColor);
-        body.add(setting(ChatLocale.tr("settings.color.prefix"), prefix,
-                () -> sameColor(settings.prefixColor(), ChatDisplaySettings.DEFAULT_COLOR_PREFIX),
-                () -> settings.setPrefixColor(Color.hex(ChatDisplaySettings.DEFAULT_COLOR_PREFIX)),
-                () -> prefix.setColor(settings.prefixColor())));
-
-        ColorPicker suffix = colorPicker(settings.suffixColor(), settings::setSuffixColor);
-        body.add(setting(ChatLocale.tr("settings.color.suffix"), suffix,
-                () -> sameColor(settings.suffixColor(), ChatDisplaySettings.DEFAULT_COLOR_SUFFIX),
-                () -> settings.setSuffixColor(Color.hex(ChatDisplaySettings.DEFAULT_COLOR_SUFFIX)),
-                () -> suffix.setColor(settings.suffixColor())));
-
         ColorPicker text = colorPicker(settings.textColor(), settings::setTextColor);
         body.add(setting(ChatLocale.tr("settings.color.text"), text,
                 () -> sameColor(settings.textColor(), ChatDisplaySettings.DEFAULT_COLOR_TEXT),
@@ -188,8 +162,8 @@ public final class ChatSettingsPanel extends ScrollPanel {
         body.add(new Separator());
         body.add(section(ChatLocale.tr("settings.history")));
 
-        NumberStepper messageLimit = stepper(20, 500, 10, settings.historyLimit(),
-                value -> settings.setHistoryLimit((int) value));
+        NumberStepper messageLimit = stepper(20, ChatDisplaySettings.MAX_HISTORY_LIMIT, 10,
+                settings.historyLimit(), value -> settings.setHistoryLimit((int) value));
         body.add(setting(ChatLocale.tr("settings.messageLimit"), messageLimit,
                 () -> settings.historyLimit() == ChatDisplaySettings.DEFAULT_HISTORY_LIMIT,
                 () -> settings.setHistoryLimit(ChatDisplaySettings.DEFAULT_HISTORY_LIMIT),
@@ -202,8 +176,8 @@ public final class ChatSettingsPanel extends ScrollPanel {
                 () -> settings.setFadeSeconds(ChatDisplaySettings.DEFAULT_FADE_SECONDS),
                 () -> fade.setValue(settings.fadeSeconds())));
 
-        NumberStepper historyOpacity = stepper(30, 100, 5, Math.round(settings.historyOpacity() * 100),
-                value -> settings.setHistoryOpacity((float) value / 100f));
+        NumberStepper historyOpacity = stepper(ChatDisplaySettings.MIN_HISTORY_OPACITY_PERCENT, 100, 5,
+                Math.round(settings.historyOpacity() * 100), value -> settings.setHistoryOpacity((float) value / 100f));
         body.add(setting(ChatLocale.tr("settings.historyOpacity"), historyOpacity,
                 () -> Math.abs(settings.historyOpacity() - ChatDisplaySettings.DEFAULT_HISTORY_OPACITY) < 0.0005f,
                 () -> settings.setHistoryOpacity(ChatDisplaySettings.DEFAULT_HISTORY_OPACITY),

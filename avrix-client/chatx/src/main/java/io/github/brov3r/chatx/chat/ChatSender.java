@@ -78,13 +78,18 @@ public final class ChatSender {
                 return false;
             }
         } else if (text.startsWith("/")) {
-            String result = CommandManager.handleClientCommand(text, IsoPlayer.getInstance());
-            if (result == null) {
-                GameClient.SendCommandToServer(text);
-            } else if (!result.isBlank()) {
-                ChatManager.getInstance().showServerChatMessage(result);
+            try {
+                String result = CommandManager.handleClientCommand(text, IsoPlayer.getInstance());
+                if (result == null) {
+                    GameClient.SendCommandToServer(text);
+                } else if (!result.isBlank()) {
+                    ChatManager.getInstance().showServerChatMessage(result);
+                }
+                return true;
+            } catch (RuntimeException exception) {
+                LOGGER.warn("Failed to execute chat command {}", text, exception);
+                return false;
             }
-            return true;
         }
         return ChatLevels.forRoom(roomId).contains(level) && dispatchLevel(level, text, recipient);
     }
