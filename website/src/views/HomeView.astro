@@ -1,0 +1,345 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Button from '../components/Button.astro';
+import Dropdown from '../components/Dropdown.astro';
+import Icon from '../components/Icon.astro';
+import PluginCard from '../components/PluginCard.astro';
+import Text from '../components/Text.astro';
+import CatalogToolbar from '../components/CatalogToolbar.astro';
+import {
+    formatDownloads,
+    formatNumber,
+    getSnapshot,
+    pluginRoute,
+    versionOf
+} from '../lib/catalog';
+import { createTranslator, localePath, type Lang } from '../lib/i18n';
+import { HOME_FAQ_ITEMS } from '../lib/faq';
+import {
+    LOADER_RELEASES_URL,
+    SUGGEST_PLUGIN_URL
+} from '../lib/external-links';
+
+interface Props {
+    lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = createTranslator(lang);
+const snapshot = getSnapshot();
+const items = snapshot.items;
+const loader = snapshot.externals?.loader;
+const loaderUrl = loader?.url ?? LOADER_RELEASES_URL;
+const installUrl = localePath(lang, 'install/');
+const faqUrl = localePath(lang, 'faq/');
+const pageSizeOptions = [9, 18, 36, 72].map((value) => ({ value: String(value), label: String(value) }));
+const pageSize = 9;
+const firstPage = items.slice(0, pageSize);
+const example = items.find((item) => item.latest) ?? items[0];
+const exampleVersion = example ? versionOf(example.latest) : '';
+const pageUrl = new URL(localePath(lang, ''), Astro.site ?? Astro.url).href;
+
+const jsonLd = [
+    {
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: t('meta.siteName'),
+        url: pageUrl,
+        description: t('meta.homeDescription')
+    },
+    {
+        '@context': 'https://schema.org',
+        '@type': 'CollectionPage',
+        name: t('home.catalogTitle'),
+        url: pageUrl,
+        hasPart: items.map((item) => ({
+            '@type': 'SoftwareApplication',
+            name: item.plugin.name,
+            applicationCategory: 'GameApplication',
+            url: new URL(localePath(lang, pluginRoute(item)), Astro.site ?? Astro.url).href
+        }))
+    }
+];
+
+const quickSteps = [
+    { number: '01', icon: 'download', title: 'home.step1Title', text: 'home.step1Text' },
+    { number: '02', icon: 'folder', title: 'home.step2Title', text: 'home.step2Text' },
+    { number: '03', icon: 'play', title: 'home.step3Title', text: 'home.step3Text' }
+];
+
+const stats = [
+    { value: formatNumber(snapshot.stats.plugins, lang), label: 'home.statsPlugins', icon: 'package' },
+    { value: formatNumber(snapshot.stats.releases, lang), label: 'home.statsReleases', icon: 'list-ordered' },
+    { value: formatDownloads(snapshot.stats.downloads, lang), label: 'home.statsDownloads', icon: 'download' }
+];
+
+const features = [
+    { icon: 'download', title: 'home.why1Title', text: 'home.why1Text' },
+    { icon: 'layers', title: 'home.why2Title', text: 'home.why2Text' },
+    { icon: 'shield-check', title: 'home.why3Title', text: 'home.why3Text' }
+];
+
+---
+
+<BaseLayout
+    lang={lang}
+    title={t('meta.homeTitle')}
+    description={t('meta.homeDescription')}
+    current="home"
+    jsonLd={jsonLd}
+>
+    <section class="relative overflow-hidden border-b border-line/60">
+        <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(900px_520px_at_85%_-10%,rgba(255,92,77,0.16),transparent_65%)]"></div>
+        <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(700px_420px_at_0%_0%,rgba(125,211,252,0.07),transparent_60%)]"></div>
+
+        <div class="relative mx-auto grid w-full max-w-6xl gap-12 px-4 py-16 sm:px-6 lg:grid-cols-[1.12fr_0.88fr] lg:items-center lg:px-8 lg:py-24">
+            <div>
+                <p class="kicker flex items-center gap-2">
+                    <Icon name="gamepad" class="size-4" />
+                    <span>{t('home.kicker')}</span>
+                </p>
+                <h1 class="mt-4 max-w-2xl text-balance text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-[3.65rem]">
+                    <Text text={t('home.title')} highlightBrands />
+                </h1>
+                <p class="mt-5 max-w-xl text-lg leading-relaxed text-muted">
+                    <Text text={t('home.lead')} highlightBrands />
+                </p>
+
+                <div class="mt-8 flex flex-wrap gap-3">
+                    <Button href={loaderUrl} variant="primary" icon="download" download={Boolean(loader?.url)} class="w-full sm:w-auto">
+                        {t('home.primaryCta')}
+                        {loader?.version && <span class="text-xs font-medium opacity-75">v{loader.version}</span>}
+                    </Button>
+                    <Button href="#catalog" variant="secondary" icon="layout-grid" class="w-full sm:w-auto">
+                        {t('home.secondaryCta')}
+                    </Button>
+                </div>
+
+                <dl class="mt-8 grid max-w-md grid-cols-3 gap-4 border-t border-line pt-6">
+                    {stats.map((stat) => (
+                        <div class="text-center">
+                            <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
+                                <Icon name={stat.icon} class="size-3" />
+                                <span>{t(stat.label)}</span>
+                            </dt>
+                            <dd class="mt-1 text-2xl font-extrabold tabular-nums tracking-tight">{stat.value}</dd>
+                        </div>
+                    ))}
+                </dl>
+            </div>
+
+            <aside class="rounded-3xl border border-line bg-surface/75 p-5 shadow-2xl shadow-black/30 sm:p-6">
+                <div class="flex items-center gap-3">
+                    <span class="grid size-10 place-items-center rounded-xl border border-accent/30 bg-accent/10 text-accent">
+                        <Icon name="rocket" class="size-5" />
+                    </span>
+                    <div>
+                        <h2 class="text-base font-bold">{t('home.heroCardTitle')}</h2>
+                        <p class="text-xs text-subtle">{t('home.heroCardLead')}</p>
+                    </div>
+                </div>
+
+                <ol class="mt-5 space-y-3">
+                    {[
+                        ['home.heroCardStep1', '1'],
+                        ['home.heroCardStep2', '2'],
+                        ['home.heroCardStep3', '3']
+                    ].map(([key, number]) => (
+                        <li class="flex items-start gap-3 text-sm text-muted">
+                            <span class="grid size-6 shrink-0 place-items-center rounded-full border border-line-strong bg-surface-2 text-[0.68rem] font-bold text-fg">
+                                {number}
+                            </span>
+                            <span><Text text={t(key)} /></span>
+                        </li>
+                    ))}
+                </ol>
+
+                <pre class="mt-5 overflow-x-auto rounded-2xl border border-line bg-black/35 p-4 font-mono text-xs leading-relaxed text-muted"><code><span class="text-info">{t('home.heroCardFolder')}</span>
+├── <span class="text-accent-strong">Avrix-Loader-{loader?.version ?? 'X.Y.Z'}.jar</span>
+├── <span class="text-info">plugins/</span>
+│   └── <span class="text-muted">{example?.id ?? 'chatx'}-{exampleVersion || '1.0.0'}.jar</span>
+└── ProjectZomboid64.exe</code></pre>
+
+                <a class="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-accent transition-colors hover:text-accent-strong" href={installUrl}>
+                    <span>{t('home.step1Action')}</span>
+                    <Icon name="arrow-right" class="size-4" />
+                </a>
+            </aside>
+        </div>
+    </section>
+
+    <section class="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+            <div class="max-w-2xl">
+                <h2 class="text-2xl font-bold tracking-tight sm:text-3xl">{t('home.quickStartTitle')}</h2>
+                <p class="mt-2 text-muted">{t('home.quickStartLead')}</p>
+            </div>
+            <Button href={installUrl} variant="ghost" iconAfter="arrow-right">
+                {t('home.step1Action')}
+            </Button>
+        </div>
+
+        <div class="mt-6 grid gap-4 md:grid-cols-3">
+            {quickSteps.map((step) => (
+                <article class="rounded-3xl border border-line bg-surface/60 p-5">
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="grid size-10 place-items-center rounded-xl border border-line-strong bg-surface-2 text-accent">
+                            <Icon name={step.icon} class="size-5" />
+                        </span>
+                        <span class="text-xs font-bold tracking-widest text-subtle">{step.number}</span>
+                    </div>
+                    <h3 class="mt-4 text-base font-bold">{t(step.title)}</h3>
+                    <p class="mt-1.5 text-sm leading-relaxed text-muted"><Text text={t(step.text)} /></p>
+                </article>
+            ))}
+        </div>
+    </section>
+
+    <section id="catalog" class="scroll-mt-24 border-y border-line/60 bg-black/10 py-14 sm:py-16">
+        <div class="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
+            <div class="flex flex-wrap items-end justify-between gap-4">
+                <div class="max-w-2xl">
+                    <p class="kicker">{t('home.catalogKicker')}</p>
+                    <h2 class="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{t('home.catalogTitle')}</h2>
+                    <p class="mt-2 text-muted">{t('home.catalogLead')}</p>
+                </div>
+                <Button href={SUGGEST_PLUGIN_URL} variant="secondary" icon="lightbulb" external>
+                    {t('home.suggest')}
+                </Button>
+            </div>
+
+            <div
+                class="mt-7"
+                data-catalog
+                data-index-url={`${import.meta.env.BASE_URL}data/catalog-index.json`}
+                data-found-template={t('catalog.found')}
+                data-empty-template={t('catalog.empty')}
+                data-showing-template={t('catalog.showing')}
+                data-error-template={t('common.error')}
+            >
+                <CatalogToolbar lang={lang} items={items} />
+
+                {items.length > 0 ? (
+                    <div class="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-catalog-grid data-view="grid">
+                        {firstPage.map((item, index) => (
+                            <PluginCard item={item} lang={lang} order={index} />
+                        ))}
+                    </div>
+                ) : (
+                    <div class="mt-6 rounded-3xl border border-line bg-surface/50 p-10 text-center">
+                        <Icon name="package" class="mx-auto size-8 text-subtle" />
+                        <h3 class="mt-3 text-lg font-bold">{t('catalog.empty')}</h3>
+                        <p class="mt-1 text-sm text-muted">{t('catalog.emptyHint')}</p>
+                    </div>
+                )}
+
+                <div class="mt-6 rounded-3xl border border-line bg-surface/50 p-10 text-center" data-catalog-empty hidden>
+                    <Icon name="search" class="mx-auto size-8 text-subtle" />
+                    <h3 class="mt-3 text-lg font-bold">{t('catalog.empty')}</h3>
+                    <p class="mt-1 text-sm text-muted">{t('catalog.emptyHint')}</p>
+                </div>
+
+                <nav class="relative z-30 mt-6 flex flex-col items-center gap-3 border-t border-line pt-5 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center" data-pagination hidden>
+                    <p class="text-xs text-subtle lg:justify-self-start" data-page-status></p>
+
+                    <div class="flex flex-wrap items-center justify-center gap-2 lg:justify-self-center">
+                        <button class="icon-btn size-9 disabled:cursor-not-allowed disabled:opacity-40" type="button" data-page-prev aria-label={t('catalog.previousPage')} title={t('catalog.previousPage')}>
+                            <Icon name="chevron-right" class="size-4 rotate-180" />
+                        </button>
+
+                        <div class="flex items-center gap-1" data-page-list data-page-label={t('catalog.page')}></div>
+
+                        <button class="icon-btn size-9 disabled:cursor-not-allowed disabled:opacity-40" type="button" data-page-next aria-label={t('catalog.nextPage')} title={t('catalog.nextPage')}>
+                            <Icon name="chevron-right" class="size-4" />
+                        </button>
+                    </div>
+
+                    <div class="flex items-center gap-2 lg:justify-self-end">
+                        <span class="text-xs text-subtle">{t('catalog.perPage')}</span>
+                        <Dropdown
+                            name="pageSize"
+                            value="9"
+                            options={pageSizeOptions}
+                            ariaLabel={t('catalog.perPage')}
+                            align="right"
+                            class="min-w-[82px]"
+                        />
+                    </div>
+                </nav>
+            </div>
+
+            <noscript>
+                <p class="mt-4 text-sm text-subtle">{t('catalog.noscript')}</p>
+                <ul class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {items.map((item) => (
+                        <li>
+                            <a class="text-accent transition-colors hover:text-accent-strong" href={localePath(lang, pluginRoute(item))}>
+                                {item.plugin.name}
+                            </a>
+                        </li>
+                    ))}
+                </ul>
+            </noscript>
+        </div>
+    </section>
+
+    <section class="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
+        <div class="grid gap-10 lg:grid-cols-[0.85fr_1.15fr]">
+            <div>
+                <p class="kicker">{t('home.whyTitle')}</p>
+                <h2 class="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{t('home.whyLead')}</h2>
+
+                <div class="mt-6 space-y-4">
+                    {features.map((feature) => (
+                        <article class="flex gap-4 rounded-2xl border border-line bg-surface/50 p-4">
+                            <span class="grid size-10 shrink-0 place-items-center rounded-xl border border-accent/25 bg-accent/10 text-accent">
+                                <Icon name={feature.icon} class="size-5" />
+                            </span>
+                            <div>
+                                <h3 class="text-sm font-bold">{t(feature.title)}</h3>
+                                <p class="mt-1 text-sm leading-relaxed text-muted">{t(feature.text)}</p>
+                            </div>
+                        </article>
+                    ))}
+                </div>
+            </div>
+
+            <div>
+                <div class="flex flex-wrap items-end justify-between gap-3">
+                    <h2 class="text-2xl font-bold tracking-tight sm:text-3xl">{t('faq.title')}</h2>
+                    <Button href={faqUrl} variant="ghost" size="sm" iconAfter="arrow-right">
+                        {t('faq.all')}
+                    </Button>
+                </div>
+                <div class="mt-4 divide-y divide-line overflow-hidden rounded-3xl border border-line bg-surface/50">
+                    {HOME_FAQ_ITEMS.map((key) => (
+                        <details class="group p-5">
+                            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-semibold transition-colors hover:text-accent">
+                                <span>{t(`faq.items.${key}.q`)}</span>
+                                <Icon name="chevron-down" class="size-4 shrink-0 text-subtle transition-transform duration-200 group-open:rotate-180" />
+                            </summary>
+                            <p class="mt-2.5 text-sm leading-relaxed text-muted"><Text text={t(`faq.items.${key}.a`)} /></p>
+                        </details>
+                    ))}
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6 lg:px-8">
+        <div class="flex flex-col items-start justify-between gap-5 rounded-3xl border border-accent/25 bg-accent/[0.07] p-6 sm:flex-row sm:items-center sm:p-8">
+            <div>
+                <h2 class="text-xl font-bold tracking-tight">{t('install.nextTitle')}</h2>
+                <p class="mt-1 text-sm text-muted">{t('install.nextText')}</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <Button href={loaderUrl} variant="primary" icon="download" download={Boolean(loader?.url)}>
+                    {t('install.downloadLoader')}
+                </Button>
+                <Button href="#catalog" variant="secondary" icon="layout-grid">
+                    {t('home.browseAll')}
+                </Button>
+            </div>
+        </div>
+    </section>
+</BaseLayout>

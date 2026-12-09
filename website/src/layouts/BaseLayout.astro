@@ -1,0 +1,162 @@
+---
+import '../styles/global.css';
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+import BackToTop from '../components/BackToTop.astro';
+import Lightbox from '../components/Lightbox.astro';
+import {
+    createTranslator,
+    DEFAULT_LOCALE,
+    LOCALE_LABELS,
+    LOCALES,
+    localePath,
+    type Lang
+} from '../lib/i18n';
+
+interface Props {
+    lang: Lang;
+    title: string;
+    description: string;
+    route?: string;
+    image?: string;
+    type?: 'website' | 'article';
+    current?: 'home' | 'plugins' | 'install' | 'faq';
+    noindex?: boolean;
+    jsonLd?: Record<string, unknown> | Record<string, unknown>[];
+}
+
+const {
+    lang,
+    title,
+    description,
+    route = '',
+    image,
+    type = 'website',
+    current = 'home',
+    noindex = false,
+    jsonLd
+} = Astro.props;
+
+const t = createTranslator(lang);
+const base = import.meta.env.BASE_URL;
+const site = Astro.site ?? new URL('http://localhost:4321');
+
+function absolute(path: string): string {
+    return new URL(path, site).href;
+}
+
+const canonical = absolute(localePath(lang, route));
+const alternates = Object.fromEntries(
+    LOCALES.map((locale) => [locale, absolute(localePath(locale, route))])
+) as Record<Lang, string>;
+const imageUrl = image ? absolute(image) : absolute(`${base}favicon.svg`);
+const ogLocale = LOCALE_LABELS[lang].ogLocale;
+const alternateOgLocales = LOCALES
+    .filter((locale) => locale !== lang)
+    .map((locale) => LOCALE_LABELS[locale].ogLocale);
+const jsonLdText = jsonLd
+    ? JSON.stringify(jsonLd).replace(/</g, '\\u003c')
+    : null;
+---
+
+<!doctype html>
+<html lang={LOCALE_LABELS[lang].htmlLang} dir={LOCALE_LABELS[lang].dir ?? 'ltr'} data-lang={lang}>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="generator" content={Astro.generator} />
+        <title>{title}</title>
+        <meta name="description" content={description} />
+        {noindex && <meta name="robots" content="noindex" />}
+        <meta name="theme-color" content="#07080b" />
+        {!noindex && <link rel="canonical" href={canonical} />}
+        <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+
+        {!noindex && LOCALES.map((locale) => (
+            <link rel="alternate" hreflang={LOCALE_LABELS[locale].htmlLang} href={alternates[locale]} />
+        ))}
+        {!noindex && <link rel="alternate" hreflang="x-default" href={alternates[DEFAULT_LOCALE]} />}
+
+        <meta property="og:type" content={type} />
+        <meta property="og:site_name" content={t('meta.siteName')} />
+        <meta property="og:title" content={title} />
+        <meta property="og:description" content={description} />
+        <meta property="og:url" content={noindex ? Astro.url.href : canonical} />
+        <meta property="og:image" content={imageUrl} />
+        <meta property="og:locale" content={ogLocale} />
+        {alternateOgLocales.map((locale) => (
+            <meta property="og:locale:alternate" content={locale} />
+        ))}
+
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content={title} />
+        <meta name="twitter:description" content={description} />
+        <meta name="twitter:image" content={imageUrl} />
+
+        {jsonLdText && <script type="application/ld+json" set:html={jsonLdText} />}
+
+        <script is:inline define:vars={{ basePath: base, pageLang: lang, disableRedirect: noindex, locales: LOCALES, defaultLocale: DEFAULT_LOCALE }}>
+            (function () {
+                if (disableRedirect || pageLang !== defaultLocale) return;
+
+                var supported = {};
+                for (var i = 0; i < locales.length; i += 1) supported[locales[i]] = true;
+
+                function normalize(value) {
+                    if (!value) return null;
+                    var lower = String(value).toLowerCase();
+                    if (supported[lower]) return lower;
+                    var base = lower.split('-')[0];
+                    return supported[base] ? base : null;
+                }
+
+                var stored = null;
+                try {
+                    stored = localStorage.getItem('avrix:lang');
+                } catch (error) {
+                    // Storage may be unavailable in private mode.
+                }
+
+                var target = normalize(stored);
+
+                if (!target) {
+                    var languages = navigator.languages && navigator.languages.length
+                        ? navigator.languages
+                        : [navigator.language || ''];
+                    for (var j = 0; j < languages.length; j += 1) {
+                        target = normalize(languages[j]);
+                        if (target) break;
+                    }
+                }
+
+                if (!target || target === defaultLocale) return;
+
+                try {
+                    localStorage.setItem('avrix:lang', target);
+                } catch (error) {
+                    // The redirect still works when storage is unavailable.
+                }
+
+                var path = window.location.pathname;
+                var baseNoSlash = basePath.replace(/\/$/, '');
+                var relative = path.indexOf(basePath) === 0
+                    ? path.slice(basePath.length)
+                    : path === baseNoSlash
+                        ? ''
+                        : path.replace(/^\/+/, '');
+
+                window.location.replace(basePath + target + '/' + relative + window.location.search + window.location.hash);
+            }());
+        </script>
+    </head>
+    <body class="min-h-screen">
+        <a class="skip-link" href="#main">{t('nav.skip')}</a>
+        <Header lang={lang} route={route} current={current} />
+        <main id="main">
+            <slot />
+        </main>
+        <Footer lang={lang} />
+        <BackToTop lang={lang} />
+        <Lightbox lang={lang} />
+    </body>
+</html>

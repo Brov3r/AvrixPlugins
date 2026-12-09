@@ -1,0 +1,12 @@
+---
+import { richText } from '../lib/html';
+
+interface Props {
+    text: string;
+    highlightBrands?: boolean;
+}
+
+const { text, highlightBrands = false } = Astro.props;
+---
+
+<Fragment set:html={richText(text, { highlightBrands })} />

@@ -1,0 +1,509 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Badge from '../components/Badge.astro';
+import Button from '../components/Button.astro';
+import Icon from '../components/Icon.astro';
+import ScreenshotGallery from '../components/ScreenshotGallery.astro';
+import ShaCopy from '../components/ShaCopy.astro';
+import Text from '../components/Text.astro';
+import VideoGallery from '../components/VideoGallery.astro';
+import {
+    accentOf,
+    formatAuthors,
+    formatBytes,
+    formatConstraint,
+    formatDate,
+    formatDownloads,
+    formatRelativeDate,
+    freshnessOf,
+    getItem,
+    licenseUrl,
+    pluginRepo,
+    pluginRoute,
+    rawUrl,
+    releasesUrlFor,
+    repoLabel,
+    repoUrl,
+    sideOf,
+    sourceUrl,
+    taglineOf,
+    versionOf,
+    type CatalogItem
+} from '../lib/catalog';
+import { categoriesOf, categoryDefinition } from '../lib/categories';
+import { feedbackUrl } from '../lib/feedback';
+import { createTranslator, localePath, type Lang } from '../lib/i18n';
+import { renderMarkdown } from '../lib/markdown';
+import {
+    API_RELEASES_URL,
+    JAVA_DOWNLOAD_URL,
+    LOADER_RELEASES_URL,
+    STEAM_URL
+} from '../lib/external-links';
+
+interface Props {
+    lang: Lang;
+    item: CatalogItem;
+}
+
+const { lang, item } = Astro.props;
+const t = createTranslator(lang);
+const plugin = item.plugin;
+const metadata = plugin.metadata ?? {};
+const dependencies = metadata.dependencies ?? {};
+const authors = Array.isArray(metadata.authors) ? metadata.authors : [];
+const side = sideOf(plugin);
+const accent = accentOf(plugin);
+const version = versionOf(item.latest);
+const updated = item.latest ? formatRelativeDate(item.latest.publishedAt, lang) : null;
+const updatedTitle = item.latest ? formatDate(item.latest.publishedAt, lang) : '';
+const authorLabel = formatAuthors(authors);
+const license = String(metadata.license ?? '');
+const fresh = freshnessOf(item);
+const repository = pluginRepo(item);
+const repositoryUrl = plugin.source ? sourceUrl(repository, plugin.source) : repoUrl(repository);
+const pageUrl = new URL(localePath(lang, pluginRoute(item)), Astro.site ?? Astro.url).href;
+const fallbackImage = new URL(`${import.meta.env.BASE_URL}favicon.svg`, Astro.site ?? Astro.url).href;
+const images = (plugin.images ?? []).map((path) => rawUrl(repository, path));
+const videos = (plugin.videos ?? []).map((path) => (
+    /^https?:\/\//i.test(path) ? path : rawUrl(repository, path)
+));
+const image = images[0] ?? fallbackImage;
+const tagline = taglineOf(plugin);
+const description = plugin.info?.intro || metadata.description || plugin.description || tagline;
+const sections = plugin.info?.sections ?? [];
+const sideIcon = side === 'client' ? 'monitor' : side === 'server' ? 'server' : side === 'both' ? 'layers' : 'circle-help';
+const sideVariant = side === 'other' ? 'muted' : side;
+const categoryBadges = categoriesOf(plugin)
+    .map((key) => categoryDefinition(key))
+    .filter((definition) => Boolean(definition))
+    .map((definition) => ({
+        label: t(definition!.labelKey),
+        icon: definition!.icon
+    }));
+const iconUrl = /^https?:\/\//i.test(plugin.icon ?? '') ? plugin.icon : null;
+
+const markdownBase = `https://github.com/${repository.owner}/${repository.name}/blob/main/`;
+const markdownPrefix = plugin.source ? `${plugin.source}/` : '';
+const resolveLink = (url: string): string => {
+    if (/^(https?:|mailto:)/i.test(url) || url.startsWith('#')) return url;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return '';
+
+    const relative = url.startsWith('/') ? url.slice(1) : `${markdownPrefix}${url.replace(/^\.\//, '')}`;
+
+    try {
+        return new URL(relative, markdownBase).href;
+    } catch {
+        return '';
+    }
+};
+
+const releaseNotes = item.latest ? renderMarkdown(item.latest.body, { resolveLink }) : '';
+
+const KNOWN_DEPENDENCIES: Record<string, { label: string; href?: string; icon: string }> = {
+    'avrix-loader': { label: 'Avrix Loader', href: LOADER_RELEASES_URL, icon: 'download' },
+    'avrix-api': { label: 'Avrix API', href: API_RELEASES_URL, icon: 'package' },
+    'project-zomboid': { label: 'Project Zomboid', href: STEAM_URL, icon: 'gamepad' }
+};
+
+const dependencyRows = Object.entries(dependencies).map(([id, constraint]) => {
+    const catalogItem = getItem(id);
+    const internal = catalogItem && catalogItem.id !== item.id
+        ? localePath(lang, pluginRoute(catalogItem))
+        : '';
+    const external = KNOWN_DEPENDENCIES[id]?.href;
+
+    return {
+        id,
+        label: KNOWN_DEPENDENCIES[id]?.label ?? catalogItem?.plugin.name ?? id,
+        href: internal || external,
+        external: !internal && Boolean(external),
+        icon: KNOWN_DEPENDENCIES[id]?.icon ?? 'package',
+        value: formatConstraint(constraint, t('catalog.anyVersion'))
+    };
+});
+
+if (!dependencies['project-zomboid']) {
+    dependencyRows.unshift({
+        id: 'project-zomboid',
+        label: 'Project Zomboid',
+        href: STEAM_URL,
+        external: true,
+        icon: 'gamepad',
+        value: t('catalog.anyVersion')
+    });
+}
+
+const links = [
+    { label: t('detail.source'), href: repositoryUrl, icon: 'github' },
+    ...(item.latest ? [{ label: t('detail.openRelease'), href: item.latest.htmlUrl, icon: 'external-link' }] : []),
+    ...(item.latest ? [{ label: t('common.allReleases'), href: releasesUrlFor(item), icon: 'list-ordered' }] : []),
+    { label: 'Avrix Loader', href: LOADER_RELEASES_URL, icon: 'download' }
+];
+
+const installSteps = ['detail.installStep1', 'detail.installStep2', 'detail.installStep3'];
+const jsonLd = [
+    {
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: plugin.name,
+        applicationCategory: 'GameApplication',
+        operatingSystem: 'Windows',
+        description: tagline,
+        url: pageUrl,
+        image,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        ...(version ? { softwareVersion: version } : {}),
+        ...(item.jar ? { downloadUrl: item.jar.url } : {}),
+        license: licenseUrl(repository),
+        author: authors.map((name) => ({ '@type': 'Person', name })),
+        codeRepository: repositoryUrl
+    }
+];
+---
+
+<BaseLayout
+    lang={lang}
+    title={t('meta.pluginTitle', { name: plugin.name })}
+    description={tagline}
+    route={pluginRoute(item)}
+    current="plugins"
+    type="article"
+    image={image}
+    jsonLd={jsonLd}
+>
+    <div class="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+        <nav class="mb-5 text-sm text-muted">
+            <a class="inline-flex items-center gap-2 transition-colors hover:text-fg" href={`${localePath(lang, '')}#catalog`}>
+                <Icon name="arrow-left" class="size-4" />
+                <span>{t('detail.back')}</span>
+            </a>
+        </nav>
+
+        <section
+            class="relative overflow-hidden rounded-3xl border border-line bg-surface/70 p-5 sm:p-7"
+            style={`--accent: ${accent}`}
+        >
+            <div
+                class="pointer-events-none absolute inset-0"
+                style={`background: radial-gradient(520px 280px at 8% 0%, color-mix(in srgb, ${accent} 16%, transparent), transparent 70%)`}
+            ></div>
+
+            <div class="relative flex flex-col gap-5 sm:flex-row sm:items-start">
+                <span
+                    class="relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-3xl border text-2xl font-extrabold"
+                    style={`border-color: color-mix(in srgb, ${accent} 35%, transparent); background: color-mix(in srgb, ${accent} 14%, transparent); color: ${accent}`}
+                    aria-hidden="true"
+                >
+                    {String(plugin.glyph || plugin.name || '?').charAt(0).toUpperCase()}
+                    {iconUrl && (
+                        <img
+                            class="absolute inset-0 size-full object-cover"
+                            src={iconUrl}
+                            alt=""
+                            loading="eager"
+                            decoding="async"
+                            onerror="this.remove()"
+                        />
+                    )}
+                </span>
+
+                <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap gap-1.5">
+                        <Badge variant={sideVariant} icon={sideIcon}>{t(`side.${side}`)}</Badge>
+                        {categoryBadges.map((badge) => (
+                            <Badge variant="muted" icon={badge.icon}>{badge.label}</Badge>
+                        ))}
+                        {fresh && (
+                            <Badge variant={fresh} icon={fresh === 'new' ? 'sparkles' : 'refresh-cw'}>
+                                {t(fresh === 'new' ? 'catalog.new' : 'catalog.updated')}
+                            </Badge>
+                        )}
+                        {item.latest?.prerelease && <Badge variant="muted" icon="clock">{t('catalog.preRelease')}</Badge>}
+                    </div>
+
+                    <h1 class="mt-2 text-balance text-3xl font-extrabold tracking-tight sm:text-4xl">{plugin.name}</h1>
+                    <p class="mt-2 max-w-3xl text-base leading-relaxed text-muted">{tagline}</p>
+
+                    <a
+                        class="mt-3 inline-flex items-center gap-1.5 text-xs text-subtle transition-colors hover:text-accent"
+                        href={repoUrl(repository)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={t('detail.source')}
+                    >
+                        <Icon name="github" class="size-3.5" />
+                        <span>{repoLabel(repository)}</span>
+                    </a>
+                </div>
+            </div>
+
+            <div class="relative mt-6 flex flex-wrap items-center gap-2 border-t border-line pt-5">
+                {item.jar && item.latest ? (
+                    <Button href={item.jar.url} variant="primary" icon="download" download class="w-full sm:w-auto">
+                        {t('common.download')}
+                        {version && <span class="text-xs font-medium opacity-75">v{version}</span>}
+                    </Button>
+                ) : (
+                    <span class="btn btn-secondary w-full cursor-not-allowed opacity-60 sm:w-auto" aria-disabled="true">
+                        <Icon name="clock" class="size-4" />
+                        <span>{t('detail.noRelease')}</span>
+                    </span>
+                )}
+                <Button href={repositoryUrl} variant="secondary" icon="github" external class="w-full sm:w-auto">
+                    {t('detail.source')}
+                </Button>
+                {item.latest && (
+                    <Button href={releasesUrlFor(item)} variant="secondary" icon="list-ordered" external class="w-full sm:w-auto">
+                        {t('common.allReleases')}
+                    </Button>
+                )}
+                <Button href={feedbackUrl(item, 'bug')} variant="secondary" icon="bug" external class="w-full sm:w-auto">
+                    {t('detail.bug')}
+                </Button>
+                <Button href={feedbackUrl(item, 'feature')} variant="secondary" icon="lightbulb" external class="w-full sm:w-auto">
+                    {t('detail.feature')}
+                </Button>
+            </div>
+
+            <dl class="relative mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-line pt-5 sm:grid-cols-3 xl:grid-cols-6">
+                <div class="text-center">
+                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
+                        <Icon name="user" class="size-3" />
+                        <span>{t('common.author')}</span>
+                    </dt>
+                    <dd class="mt-0.5 truncate font-bold" title={authors.join(', ')}>{authorLabel || '—'}</dd>
+                </div>
+                <div class="text-center">
+                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
+                        <Icon name="tag" class="size-3" />
+                        <span>{t('common.version')}</span>
+                    </dt>
+                    <dd class="mt-0.5 truncate font-bold tabular-nums">{version ? `v${version}` : (item.latest?.tag ?? '—')}</dd>
+                </div>
+                <div class="text-center">
+                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
+                        <Icon name="badge-check" class="size-3" />
+                        <span>{t('common.license')}</span>
+                    </dt>
+                    <dd class="mt-0.5 truncate font-bold">
+                        {license ? (
+                            <a class="transition-colors hover:text-accent" href={licenseUrl(repository)} target="_blank" rel="noopener noreferrer">{license}</a>
+                        ) : '—'}
+                    </dd>
+                </div>
+                <div class="text-center">
+                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
+                        <Icon name="calendar" class="size-3" />
+                        <span>{t('common.updated')}</span>
+                    </dt>
+                    <dd class="mt-0.5 truncate font-bold" title={updatedTitle}>{updated ?? '—'}</dd>
+                </div>
+                <div class="text-center">
+                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
+                        <Icon name="download" class="size-3" />
+                        <span>{t('common.downloads')}</span>
+                    </dt>
+                    <dd class="mt-0.5 truncate font-bold tabular-nums" title={String(item.totalDownloads)}>{formatDownloads(item.totalDownloads, lang)}</dd>
+                </div>
+                <div class="text-center">
+                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
+                        <Icon name="list-ordered" class="size-3" />
+                        <span>{t('common.releases')}</span>
+                    </dt>
+                    <dd class="mt-0.5 font-bold tabular-nums">{item.releases.length}</dd>
+                </div>
+            </dl>
+        </section>
+
+        <div class="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+            <div class="min-w-0 space-y-10">
+                <section id="about">
+                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                        <Icon name="info" class="size-4 text-accent" />
+                        <span>{t('detail.about')}</span>
+                    </h2>
+                    <p class="mt-3 text-base leading-relaxed text-muted">{description}</p>
+                </section>
+
+                {sections.length > 0 && (
+                    <section id="documentation">
+                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                            <Icon name="book-open" class="size-4 text-accent" />
+                            <span>{t('detail.documentation')}</span>
+                        </h2>
+                        <div class="mt-4 space-y-7">
+                            {sections.map((section) => (
+                                <article>
+                                    <h3 class="text-lg font-bold tracking-tight">{section.title}</h3>
+                                    <div class="prose mt-2" set:html={renderMarkdown(section.markdown, { resolveLink })}></div>
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+                )}
+
+                {images.length > 0 && (
+                    <section id="screenshots">
+                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                            <Icon name="image" class="size-4 text-accent" />
+                            <span>{t('detail.screenshots')}</span>
+                        </h2>
+                        <div class="mt-4">
+                            <ScreenshotGallery images={images} name={plugin.name} lang={lang} />
+                        </div>
+                    </section>
+                )}
+
+                {videos.length > 0 && (
+                    <section id="videos">
+                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                            <Icon name="video" class="size-4 text-accent" />
+                            <span>{t('detail.videos')}</span>
+                        </h2>
+                        <div class="mt-4">
+                            <VideoGallery videos={videos} name={plugin.name} lang={lang} />
+                        </div>
+                    </section>
+                )}
+
+                <section id="notes">
+                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                        <Icon name="newspaper" class="size-4 text-accent" />
+                        <span>{t('detail.notes')}</span>
+                    </h2>
+                    {item.latest ? (
+                        <>
+                            <div class="mt-3 flex flex-wrap items-center gap-3 text-sm text-muted">
+                                <a class="font-semibold text-accent hover:text-accent-strong" href={item.latest.htmlUrl} target="_blank" rel="noopener noreferrer">{item.latest.tag}</a>
+                                <span>{formatDate(item.latest.publishedAt, lang)}</span>
+                            </div>
+                            <div class="prose mt-3" set:html={releaseNotes || `<p class="text-muted">${t('detail.noNotes')}</p>`}></div>
+                            {releaseNotes && <p class="mt-3 text-xs text-subtle">{t('detail.releaseNotesFromGithub')}</p>}
+                        </>
+                    ) : (
+                        <div class="mt-3 rounded-2xl border border-line bg-surface/50 p-4 text-sm text-muted">{t('detail.noRelease')}</div>
+                    )}
+                </section>
+            </div>
+
+            <aside class="space-y-4">
+                {item.jar && (
+                    <section class="rounded-3xl border border-line bg-surface/60 p-5">
+                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                            <Icon name="file-archive" class="size-4 text-accent" />
+                            <span>{t('detail.file')}</span>
+                        </h2>
+                        <a
+                            class="mt-3 block break-all font-mono text-xs text-muted transition-colors hover:text-accent"
+                            href={item.jar.url}
+                            download
+                            title={item.jar.name}
+                        >
+                            {item.jar.name}
+                            <Icon name="download" class="ml-1 inline size-3.5 align-[-2px]" />
+                        </a>
+                        <div class="mt-3 flex items-center justify-between gap-3 border-b border-dashed border-line pb-3 text-xs text-subtle">
+                            <span class="flex items-center gap-1.5"><Icon name="hard-drive" class="size-3.5" /> {t('common.size')}</span>
+                            <strong class="text-fg">{formatBytes(item.jar.size, lang)}</strong>
+                        </div>
+                        {item.jar.sha256 ? (
+                            <div class="mt-3">
+                                <ShaCopy sha={item.jar.sha256} lang={lang} />
+                                <p class="mt-2 text-xs leading-relaxed text-subtle">{t('detail.shaNote')}</p>
+                            </div>
+                        ) : (
+                            <p class="mt-3 text-xs leading-relaxed text-subtle">{t('detail.shaNote')}</p>
+                        )}
+                    </section>
+                )}
+
+                <section class="rounded-3xl border border-line bg-surface/60 p-5">
+                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                        <Icon name="shield-check" class="size-4 text-accent" />
+                        <span>{t('detail.requirements')}</span>
+                    </h2>
+                    <dl class="mt-3 space-y-2.5 text-sm">
+                        {dependencyRows.map((row) => (
+                            <div class="flex items-baseline justify-between gap-3 border-b border-dashed border-line pb-2.5 last:border-0 last:pb-0">
+                                <dt>
+                                    {row.href ? (
+                                        <a
+                                            class="inline-flex items-center gap-1.5 text-muted transition-colors hover:text-accent"
+                                            href={row.href}
+                                            target={row.external ? '_blank' : undefined}
+                                            rel={row.external ? 'noopener noreferrer' : undefined}
+                                        >
+                                            <Icon name={row.icon} class="size-3.5 shrink-0" />
+                                            <span>{row.label}</span>
+                                            <Icon name={row.external ? 'arrow-up-right' : 'arrow-right'} class="size-3" />
+                                        </a>
+                                    ) : (
+                                        <span class="inline-flex items-center gap-1.5 text-muted">
+                                            <Icon name={row.icon} class="size-3.5 shrink-0" />
+                                            <span>{row.label}</span>
+                                        </span>
+                                    )}
+                                </dt>
+                                <dd class="text-right font-semibold">{row.value}</dd>
+                            </div>
+                        ))}
+                        <div class="flex items-baseline justify-between gap-3 border-b border-dashed border-line pb-2.5 last:border-0 last:pb-0">
+                            <dt>
+                                <a class="inline-flex items-center gap-1.5 text-muted transition-colors hover:text-accent" href={JAVA_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">
+                                    <Icon name="cpu" class="size-3.5 shrink-0" />
+                                    <span>{t('common.java')}</span>
+                                    <Icon name="arrow-up-right" class="size-3" />
+                                </a>
+                            </dt>
+                            <dd class="text-right font-semibold">25+</dd>
+                        </div>
+                    </dl>
+                </section>
+
+                <section class="rounded-3xl border border-line bg-surface/60 p-5">
+                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                        <Icon name="wrench" class="size-4 text-accent" />
+                        <span>{t('detail.install')}</span>
+                    </h2>
+                    <ol class="mt-3 space-y-2.5 text-sm text-muted">
+                        {installSteps.map((key, index) => (
+                            <li class="flex gap-2.5">
+                                <span class="grid size-5 shrink-0 place-items-center rounded-full border border-line-strong bg-surface-2 text-[0.65rem] font-bold text-fg">{index + 1}</span>
+                                <span><Text text={t(key)} /></span>
+                            </li>
+                        ))}
+                    </ol>
+                    <a class="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-accent transition-colors hover:text-accent-strong" href={localePath(lang, 'install/')}>
+                        <span>{t('detail.installGuide')}</span>
+                        <Icon name="arrow-right" class="size-4" />
+                    </a>
+                </section>
+
+                <section class="rounded-3xl border border-line bg-surface/60 p-5">
+                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                        <Icon name="link" class="size-4 text-accent" />
+                        <span>{t('detail.links')}</span>
+                    </h2>
+                    <ul class="mt-2 space-y-0.5">
+                        {links.map((link) => (
+                            <li>
+                                <a
+                                    class="flex items-center gap-2 border-b border-dashed border-line py-2 text-sm text-muted transition-colors last:border-0 hover:text-accent"
+                                    href={link.href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    <Icon name={link.icon} class="size-4 shrink-0" />
+                                    <span class="min-w-0 flex-1 truncate">{link.label}</span>
+                                    <Icon name="arrow-up-right" class="size-3.5 shrink-0 opacity-60" />
+                                </a>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+
+            </aside>
+        </div>
+    </div>
+</BaseLayout>

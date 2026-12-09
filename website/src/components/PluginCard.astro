@@ -1,0 +1,16 @@
+---
+import { renderPluginCard } from '../lib/card-render';
+import type { CatalogItem } from '../lib/catalog';
+import { createTranslator, type Lang } from '../lib/i18n';
+
+interface Props {
+    item: CatalogItem;
+    lang: Lang;
+    order?: number;
+}
+
+const { item, lang, order = 0 } = Astro.props;
+const html = renderPluginCard(item, lang, order, createTranslator(lang));
+---
+
+<Fragment set:html={html} />

@@ -1,0 +1,39 @@
+---
+import Icon from './Icon.astro';
+import { createTranslator, type Lang } from '../lib/i18n';
+
+interface Props {
+    videos: string[];
+    name: string;
+    lang: Lang;
+}
+
+const { videos, name, lang } = Astro.props;
+const t = createTranslator(lang);
+---
+
+<div class="grid gap-4 sm:grid-cols-2">
+    {videos.map((url, index) => (
+        <button
+            class="group relative overflow-hidden rounded-2xl border border-line bg-black text-left transition-colors hover:border-line-strong"
+            type="button"
+            data-lightbox={url}
+            data-lightbox-type="video"
+            data-lightbox-alt={t('detail.videoAlt', { name, n: index + 1 })}
+            aria-label={t('detail.videoAlt', { name, n: index + 1 })}
+        >
+            <video
+                class="pointer-events-none aspect-video w-full bg-black object-cover"
+                preload="metadata"
+                muted
+                playsinline
+                src={url}
+            ></video>
+            <span class="pointer-events-none absolute inset-0 grid place-items-center bg-black/35 transition-colors group-hover:bg-black/15">
+                <span class="grid size-12 place-items-center rounded-full border border-white/20 bg-black/65 text-white shadow-lg">
+                    <Icon name="play" class="size-5" />
+                </span>
+            </span>
+        </button>
+    ))}
+</div>

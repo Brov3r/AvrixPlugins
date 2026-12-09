@@ -1,0 +1,57 @@
+---
+import Icon from './Icon.astro';
+import { createTranslator, type Lang } from '../lib/i18n';
+
+interface Props {
+    sha: string;
+    lang: Lang;
+}
+
+const { sha, lang } = Astro.props;
+const t = createTranslator(lang);
+---
+
+<button
+    class="file-sha"
+    type="button"
+    data-sha-copy
+    data-sha={sha}
+    data-copy-label={t('common.copy')}
+    data-copied-label={t('common.copied')}
+    aria-label={t('detail.copySha')}
+    title={t('detail.copySha')}
+>
+    <span class="file-sha__label">
+        <Icon name="fingerprint" class="size-3" />
+        <span>{t('common.sha256')}</span>
+    </span>
+    <code class="min-w-0 flex-1 break-all text-left font-mono text-[0.7rem] leading-relaxed text-muted">{sha}</code>
+    <Icon name="copy" class="size-4 shrink-0" />
+    <span class="sr-only" data-sha-label>{t('common.copy')}</span>
+</button>
+
+<script>
+    const buttons = document.querySelectorAll<HTMLButtonElement>('[data-sha-copy]');
+
+    for (const button of buttons) {
+        const label = button.querySelector<HTMLElement>('[data-sha-label]');
+
+        button.addEventListener('click', async () => {
+            const value = button.dataset.sha;
+            if (!value) return;
+
+            try {
+                await navigator.clipboard.writeText(value);
+                button.dataset.copied = 'true';
+                if (label) label.textContent = button.dataset.copiedLabel ?? 'Copied';
+
+                window.setTimeout(() => {
+                    delete button.dataset.copied;
+                    if (label) label.textContent = button.dataset.copyLabel ?? '';
+                }, 1600);
+            } catch (error) {
+                console.warn('Could not copy the SHA-256 checksum', error);
+            }
+        });
+    }
+</script>

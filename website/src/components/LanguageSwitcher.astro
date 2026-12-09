@@ -1,0 +1,79 @@
+---
+import Flag from './Flag.astro';
+import Icon from './Icon.astro';
+import {
+    LOCALES,
+    LOCALE_LABELS,
+    createTranslator,
+    localePath,
+    type Lang
+} from '../lib/i18n';
+
+interface Props {
+    lang: Lang;
+    route?: string;
+}
+
+const { lang, route = '' } = Astro.props;
+const t = createTranslator(lang);
+---
+
+<details class="relative" data-lang-menu>
+    <summary
+        class="icon-btn cursor-pointer list-none"
+        aria-label={t('nav.language')}
+        title={t('nav.language')}
+    >
+        <Flag code={LOCALE_LABELS[lang].flag} />
+        <span class="ml-0.5 text-xs font-bold leading-none">{lang.toUpperCase()}</span>
+    </summary>
+    <div class="absolute right-0 top-full z-50 mt-2 max-h-[70vh] w-52 overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-2xl shadow-black/40">
+        {LOCALES.map((locale) => (
+            <a
+                href={localePath(locale, route)}
+                hreflang={LOCALE_LABELS[locale].htmlLang}
+                lang={LOCALE_LABELS[locale].htmlLang}
+                data-locale={locale}
+                class:list={[
+                    'flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm transition-colors',
+                    locale === lang ? 'bg-surface-2 text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg'
+                ]}
+                aria-current={locale === lang ? 'true' : undefined}
+                data-lang-link
+            >
+                <span class="flex items-center gap-2">
+                    <Flag code={LOCALE_LABELS[locale].flag} />
+                    <span class="leading-none">{LOCALE_LABELS[locale].label}</span>
+                </span>
+                {locale === lang && <Icon name="check" class="size-4 text-accent" />}
+            </a>
+        ))}
+    </div>
+</details>
+
+<script>
+    const menus = document.querySelectorAll<HTMLDetailsElement>('[data-lang-menu]');
+
+    for (const menu of menus) {
+        menu.addEventListener('click', (event) => {
+            const target = event.target as HTMLElement;
+            const link = target.closest<HTMLAnchorElement>('[data-lang-link]');
+
+            if (link) {
+                try {
+                    localStorage.setItem('avrix:lang', link.dataset.locale ?? link.hreflang);
+                } catch {
+                    // The link still works when storage is unavailable.
+                }
+            }
+        });
+
+        document.addEventListener('click', (event) => {
+            if (!menu.contains(event.target as Node)) menu.open = false;
+        });
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') menu.open = false;
+        });
+    }
+</script>

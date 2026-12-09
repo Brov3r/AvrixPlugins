@@ -1,0 +1,17 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+    variant?: string;
+    icon?: string;
+    class?: string;
+    title?: string;
+}
+
+const { variant = 'muted', icon, class: className, title } = Astro.props;
+---
+
+<span class:list={['badge', `badge-${variant}`, className]} title={title}>
+    {icon && <Icon name={icon} class="size-3" />}
+    <slot />
+</span>

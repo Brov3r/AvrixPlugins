@@ -1,0 +1,181 @@
+---
+import Dropdown from './Dropdown.astro';
+import Icon from './Icon.astro';
+import {
+    uniqueAuthors,
+    uniqueVersions,
+    sideCounts,
+    type CatalogItem
+} from '../lib/catalog';
+import { availableCategories } from '../lib/categories';
+import { createTranslator, type Lang } from '../lib/i18n';
+
+interface Props {
+    lang: Lang;
+    items: CatalogItem[];
+}
+
+const { lang, items } = Astro.props;
+const t = createTranslator(lang);
+const counts = sideCounts(items);
+const authors = uniqueAuthors(items);
+const games = uniqueVersions(items, 'project-zomboid');
+const loaders = uniqueVersions(items, 'avrix-loader');
+const categories = availableCategories(items);
+
+const sides = [
+    { value: 'all', label: 'catalog.all', icon: 'layout-grid', count: counts.all },
+    { value: 'client', label: 'side.client', icon: 'monitor', count: counts.client },
+    { value: 'server', label: 'side.server', icon: 'server', count: counts.server },
+    { value: 'both', label: 'side.both', icon: 'layers', count: counts.both },
+    { value: 'other', label: 'side.other', icon: 'circle-help', count: counts.other }
+];
+
+const sortOptions = [
+    { value: 'newest', label: 'catalog.sortNewest' },
+    { value: 'name', label: 'catalog.sortName' },
+    { value: 'category', label: 'catalog.sortCategory' },
+    { value: 'downloads', label: 'catalog.sortDownloads' },
+    { value: 'releases', label: 'catalog.sortReleases' }
+];
+---
+
+<div class="relative z-30 space-y-4">
+    <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div class="chips-scroll flex max-w-full flex-wrap items-center gap-1.5 lg:flex-nowrap lg:overflow-x-auto lg:rounded-full lg:border lg:border-line lg:bg-surface/60 lg:p-1" role="group" aria-label={t('catalog.filter')}>
+            {sides.map((side) => (
+                <button
+                    type="button"
+                    class="chip chip--side"
+                    data-filter-side={side.value}
+                    aria-pressed={side.value === 'all' ? 'true' : 'false'}
+                    hidden={side.value === 'other' && side.count === 0}
+                >
+                    <Icon name={side.icon} class="size-4" />
+                    <span>{t(side.label)}</span>
+                    <span class="rounded-full bg-white/5 px-1.5 py-0.5 text-[0.68rem] font-bold tabular-nums text-subtle">{side.count}</span>
+                </button>
+            ))}
+        </div>
+
+        <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <label class="relative block min-w-0 flex-1 sm:w-64">
+                <Icon name="search" class="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
+                <input
+                    class="field w-full pl-10"
+                    type="search"
+                    data-search
+                    placeholder={t('catalog.search')}
+                    aria-label={t('catalog.search')}
+                    autocomplete="off"
+                    spellcheck="false"
+                />
+            </label>
+            <Dropdown
+                name="sort"
+                value="newest"
+                options={sortOptions.map((option) => ({ value: option.value, label: t(option.label) }))}
+                icon="arrow-up-down"
+                ariaLabel={t('catalog.sort')}
+                align="right"
+                class="min-w-[150px]"
+            />
+
+            <div class="hidden w-fit items-center gap-0.5 self-start rounded-full border border-line bg-surface-2 p-0.5 md:flex md:self-auto" role="group" aria-label={t('catalog.view')}>
+                <button class="view-toggle" type="button" data-view-btn="grid" aria-pressed="true" aria-label={t('catalog.viewGrid')} title={t('catalog.viewGrid')}>
+                    <Icon name="layout-grid" class="size-4" />
+                </button>
+                <button class="view-toggle" type="button" data-view-btn="list" aria-pressed="false" aria-label={t('catalog.viewList')} title={t('catalog.viewList')}>
+                    <Icon name="rows-3" class="size-4" />
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <details class="group rounded-2xl border border-line bg-surface/60" data-advanced>
+        <summary class="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold text-muted transition-colors hover:text-fg">
+            <Icon name="filter" class="size-4" />
+            <span>{t('catalog.filters')}</span>
+            <span class="rounded-full bg-accent/15 px-2 py-0.5 text-[0.68rem] font-bold text-accent" data-filters-count hidden>0</span>
+            <Icon name="chevron-down" class="ml-auto size-4 transition-transform duration-200 group-open:rotate-180" />
+        </summary>
+
+        <div class="grid gap-3 border-t border-line p-4 sm:grid-cols-2 lg:grid-cols-3">
+            {authors.length > 0 && (
+                <Dropdown
+                    name="author"
+                    value="all"
+                    label={t('common.author')}
+                    options={[
+                        { value: 'all', label: t('catalog.authorAll') },
+                        ...authors.map((item) => ({ value: item, label: item }))
+                    ]}
+                />
+            )}
+
+            <Dropdown
+                name="release"
+                value="all"
+                label={t('catalog.releaseLabel')}
+                options={[
+                    { value: 'all', label: t('catalog.releaseAll') },
+                    { value: 'released', label: t('catalog.released') },
+                    { value: 'unreleased', label: t('catalog.unreleased') }
+                ]}
+            />
+
+            {categories.length > 0 && (
+                <Dropdown
+                    name="category"
+                    value="all"
+                    label={t('catalog.categoryLabel')}
+                    options={[
+                        { value: 'all', label: t('catalog.categoryAll') },
+                        ...categories.map((category) => ({
+                            value: category.key,
+                            label: t(category.labelKey),
+                            count: category.count
+                        }))
+                    ]}
+                />
+            )}
+
+            {games.length > 0 && (
+                <Dropdown
+                    name="game"
+                    value="all"
+                    label={t('catalog.gameVersion')}
+                    options={[
+                        { value: 'all', label: t('catalog.anyVersion') },
+                        ...games.map((version) => ({ value: version, label: version }))
+                    ]}
+                />
+            )}
+
+            {loaders.length > 0 && (
+                <Dropdown
+                    name="loader"
+                    value="all"
+                    label={t('catalog.loaderVersion')}
+                    options={[
+                        { value: 'all', label: t('catalog.anyVersion') },
+                        ...loaders.map((version) => ({ value: version, label: version }))
+                    ]}
+                />
+            )}
+
+            <button class="btn btn-secondary h-10 w-fit self-end" type="button" data-reset hidden>
+                <Icon name="refresh-cw" class="size-4" />
+                <span>{t('catalog.reset')}</span>
+            </button>
+        </div>
+    </details>
+
+    <p class="sr-only" data-catalog-status aria-live="polite"></p>
+</div>
+
+<script>
+    import { initCatalogFilters } from '../lib/catalog-client';
+
+    initCatalogFilters();
+</script>

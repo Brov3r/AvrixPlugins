@@ -1,0 +1,50 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+    href?: string;
+    variant?: 'primary' | 'secondary' | 'ghost';
+    size?: 'md' | 'sm';
+    icon?: string;
+    iconAfter?: string;
+    external?: boolean;
+    download?: boolean;
+    class?: string;
+    ariaLabel?: string;
+    title?: string;
+    type?: 'button' | 'submit' | 'reset';
+}
+
+const {
+    href,
+    variant = 'secondary',
+    size = 'md',
+    icon,
+    iconAfter,
+    external = false,
+    download = false,
+    class: className,
+    ariaLabel,
+    title,
+    type = 'button'
+} = Astro.props;
+
+const Tag = href ? 'a' : 'button';
+const classes = ['btn', `btn-${variant}`, size === 'sm' ? 'btn-sm' : '', className]
+    .filter(Boolean)
+    .join(' ');
+const trailingIcon = iconAfter ?? (external ? 'external-link' : undefined);
+const linkAttributes = href
+    ? {
+        href,
+        ...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {}),
+        ...(download ? { download: '' } : {})
+    }
+    : { type };
+---
+
+<Tag class={classes} aria-label={ariaLabel} title={title} {...linkAttributes}>
+    {icon && <Icon name={icon} class="size-4" />}
+    <span class="inline-flex items-center gap-1.5"><slot /></span>
+    {trailingIcon && <Icon name={trailingIcon} class="size-4" />}
+</Tag>

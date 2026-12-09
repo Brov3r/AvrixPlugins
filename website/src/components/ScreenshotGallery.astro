@@ -1,0 +1,36 @@
+---
+import { createTranslator, type Lang } from '../lib/i18n';
+
+interface Props {
+    images: string[];
+    name: string;
+    lang: Lang;
+}
+
+const { images, name, lang } = Astro.props;
+const t = createTranslator(lang);
+---
+
+<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    {images.map((url, index) => (
+        <button
+            class="group relative overflow-hidden rounded-2xl border border-line bg-surface transition hover:border-line-strong"
+            type="button"
+            data-lightbox={url}
+            data-lightbox-alt={t('detail.screenshotAlt', { name, n: index + 1 })}
+            aria-label={t('detail.screenshotAlt', { name, n: index + 1 })}
+        >
+            <img
+                class="aspect-video w-full object-cover transition duration-300 group-hover:scale-[1.02]"
+                src={url}
+                alt={t('detail.screenshotAlt', { name, n: index + 1 })}
+                loading="lazy"
+                decoding="async"
+                width="1280"
+                height="720"
+            />
+        </button>
+    ))}
+</div>
+
+<p class="mt-3 text-xs text-subtle">{t('detail.screenshotsHint')}</p>

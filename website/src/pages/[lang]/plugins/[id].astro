@@ -1,0 +1,34 @@
+---
+import PluginView from '../../../views/PluginView.astro';
+import { getPluginItem, getSnapshot, type CatalogItem } from '../../../lib/catalog';
+import { DEFAULT_LOCALE, LOCALES, type Lang } from '../../../lib/i18n';
+
+export function getStaticPaths() {
+    const paths = [];
+
+    for (const lang of LOCALES) {
+        if (lang === DEFAULT_LOCALE) continue;
+
+        for (const item of getSnapshot().items) {
+            const full = getPluginItem(item.id);
+            if (!full) continue;
+
+            paths.push({
+                params: { lang, id: item.id },
+                props: { lang, item: full }
+            });
+        }
+    }
+
+    return paths;
+}
+
+interface Props {
+    lang: Lang;
+    item: CatalogItem;
+}
+
+const { lang, item } = Astro.props;
+---
+
+<PluginView lang={lang} item={item} />

@@ -1,0 +1,44 @@
+---
+import Icon from './Icon.astro';
+import { createTranslator, type Lang } from '../lib/i18n';
+
+interface Props {
+    lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = createTranslator(lang);
+---
+
+<button
+    class="fixed bottom-5 right-5 z-30 grid size-11 place-items-center rounded-full border border-line-strong bg-surface/90 text-muted opacity-0 shadow-xl shadow-black/30 backdrop-blur transition-all duration-200 hover:text-fg data-[visible=true]:opacity-100"
+    type="button"
+    data-back-to-top
+    data-visible="false"
+    aria-label={t('common.backToTop')}
+    title={t('common.backToTop')}
+    tabindex="-1"
+>
+    <Icon name="arrow-up" class="size-5" />
+</button>
+
+<script>
+    const button = document.querySelector<HTMLButtonElement>('[data-back-to-top]');
+
+    if (button) {
+        const update = () => {
+            const visible = window.scrollY > 600;
+            button.dataset.visible = String(visible);
+            button.tabIndex = visible ? 0 : -1;
+            button.setAttribute('aria-hidden', String(!visible));
+        };
+
+        button.addEventListener('click', () => {
+            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+        });
+
+        window.addEventListener('scroll', update, { passive: true });
+        update();
+    }
+</script>

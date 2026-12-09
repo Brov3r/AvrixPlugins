@@ -1,26 +1,33 @@
 /**
- * Builds the static catalog snapshot for GitHub Pages.
+ * Builds the static catalog snapshot used by the Astro site.
  *
- * Runs in GitHub Actions before deployment. Reads data/sources.json, optionally
- * discovers repositories tagged with the configured topic, downloads JARs to
- * compute SHA-256 checksums, and writes data/catalog.json, sitemap.xml and
- * robots.txt.
+ * The script reads data/sources.json, optionally discovers repositories tagged
+ * with the configured topic, downloads JARs to compute SHA-256 checksums, and
+ * writes data/catalog.json. Astro reads the snapshot at build time, so visitors
+ * never need to call the GitHub API directly.
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { loadSourceModel, mergeModels } from '../assets/js/catalog-model.js';
-import { AVRIX_API_REPO, AVRIX_REPO } from '../assets/js/config.js';
-import { fetchReleases, latestReleaseWithJar, versionOf } from '../assets/js/github.js';
-import { repoFromSlug } from '../assets/js/sources.js';
+import { CATALOG_CACHE_DIR, installFetchCache, mapLimit } from './lib/cache.js';
+import { loadSourceModel, mergeModels } from './lib/catalog-model.js';
+import { AVRIX_REPO } from './lib/config.js';
+import { fetchReleases, latestReleaseWithJar, versionOf } from './lib/github.js';
+import { repoFromSlug } from './lib/sources.js';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const websiteDir = resolve(scriptDir, '..');
 const dataDir = join(websiteDir, 'data');
 const sourcesPath = join(dataDir, 'sources.json');
+
+// Read categories.txt from the checked-out plugin modules instead of GitHub
+// when the catalog includes the current repository. External repositories are
+// still fetched over HTTP.
+process.env.AVRIX_LOCAL_REPO_ROOT = resolve(websiteDir, '..');
+process.env.AVRIX_CURRENT_REPO = process.env.GITHUB_REPOSITORY || 'Brov3r/AvrixPlugins';
 
 const token = process.env.GITHUB_TOKEN;
 if (token) {
@@ -39,6 +46,8 @@ if (token) {
         return baseFetch(input, init);
     };
 }
+
+installFetchCache(globalThis.fetch);
 
 const registry = JSON.parse(await readFile(sourcesPath, 'utf8'));
 const repositorySlugs = [...(registry.sources || [])];
@@ -63,9 +72,20 @@ async function discoverTopicRepositories(name) {
         }
 
         const data = await response.json();
+        const known = new Set((registry.sources || []).map((slug) => String(slug).toLowerCase()));
+        const allowlist = Array.isArray(registry.discoverAllowlist)
+            ? new Set(registry.discoverAllowlist.map((slug) => String(slug).toLowerCase()))
+            : null;
+
         return (data.items || [])
-            .filter((repo) => !repo.archived && !repo.disabled)
-            .map((repo) => repo.full_name);
+            .filter((repo) => !repo.archived && !repo.disabled && !repo.fork)
+            .filter((repo) => !allowlist || allowlist.has(String(repo.full_name).toLowerCase()))
+            .map((repo) => {
+                if (!known.has(String(repo.full_name).toLowerCase())) {
+                    console.log(`Discovered via topic "${name}" (review before relying on it): ${repo.full_name}`);
+                }
+                return repo.full_name;
+            });
     } catch (error) {
         console.warn('Topic discovery failed', error);
         return [];
@@ -112,8 +132,24 @@ if (!models.length) {
 
 const catalog = mergeModels(models);
 
+const shaCachePath = join(CATALOG_CACHE_DIR, 'sha256.json');
+let shaCache = {};
+
+try {
+    shaCache = JSON.parse(await readFile(shaCachePath, 'utf8'));
+} catch (error) {
+    shaCache = {};
+}
+
+function shaKey(jar) {
+    return `${jar.url}|${jar.size}`;
+}
+
 async function checksumFor(item) {
     const jar = item.jar;
+    const cached = shaCache[shaKey(jar)];
+    if (/^[0-9a-f]{64}$/i.test(cached ?? '')) return cached.toLowerCase();
+
     const sumsAsset = item.latest.assets.find((asset) => asset.name.toLowerCase() === 'sha256sums.txt');
 
     if (sumsAsset) {
@@ -143,99 +179,141 @@ async function checksumFor(item) {
     return createHash('sha256').update(buffer).digest('hex');
 }
 
-for (const item of catalog.items) {
-    if (!item.latest || !item.jar) continue;
-
+await mapLimit(catalog.items.filter((item) => item.latest && item.jar), 4, async (item) => {
     try {
         item.jar.sha256 = await checksumFor(item);
+        shaCache[shaKey(item.jar)] = item.jar.sha256;
     } catch (error) {
         console.warn(`Could not compute SHA-256 for ${item.jar.name}`, error);
     }
+});
+
+try {
+    await mkdir(CATALOG_CACHE_DIR, { recursive: true });
+    await writeFile(shaCachePath, `${JSON.stringify(shaCache, null, 2)}\n`, 'utf8');
+} catch (error) {
+    console.warn('Could not write the SHA-256 cache', error);
 }
 
 const externalRelease = async (repo) => {
-    const list = await fetchReleases(repo, { force: true });
-    const latest = latestReleaseWithJar(list);
-    return latest ? { version: versionOf(latest.release), url: latest.jar.url } : null;
-};
-
-const [loader, api] = await Promise.all([
-    externalRelease(AVRIX_REPO),
-    externalRelease(AVRIX_API_REPO)
-]);
-
-const repositoryRoot = resolve(websiteDir, '..');
-const feedbackTemplates = {};
-const templateFiles = {
-    bug: '.github/ISSUE_TEMPLATE/bug_report.md',
-    feature: '.github/ISSUE_TEMPLATE/feature_request.md'
-};
-
-for (const [kind, path] of Object.entries(templateFiles)) {
     try {
-        feedbackTemplates[kind] = await readFile(join(repositoryRoot, path), 'utf8');
+        const list = await fetchReleases(repo, { force: true });
+        const latest = latestReleaseWithJar(list);
+        return latest ? { version: versionOf(latest.release), url: latest.jar.url } : null;
     } catch (error) {
-        console.warn(`Could not read issue template ${path}`, error);
+        console.warn(`Could not resolve the latest release for ${repo.owner}/${repo.name}`, error);
+        return null;
     }
-}
-
-const snapshot = {
-    generatedAt: new Date().toISOString(),
-    repo: sources[0],
-    sources: sources.map((repo) => `${repo.owner}/${repo.name}`),
-    items: catalog.items,
-    stats: catalog.stats,
-    externals: { loader, api },
-    feedbackTemplates
 };
+
+const loader = await externalRelease(AVRIX_REPO);
+
+const deployRepo = repoFromSlug(process.env.GITHUB_REPOSITORY || '') || sources[0];
+const isJarAsset = (asset) => /\.jar$/i.test(asset.name) && !/-(sources|javadoc)\.jar$/i.test(asset.name);
+
+const snapshotItems = catalog.items.map((item) => {
+    const plugin = item.plugin || {};
+
+    // Keep only safe absolute icon URLs in the published snapshot.
+    if (plugin.icon && !/^https?:\/\//i.test(plugin.icon)) {
+        delete plugin.icon;
+    }
+
+    if (plugin.info) {
+        plugin.info = {
+            intro: plugin.info.intro || '',
+            sections: Array.isArray(plugin.info.sections) ? plugin.info.sections : []
+        };
+    }
+
+    item.releases = (item.releases || []).map((release) => {
+        const isLatest = release.tag === item.latest?.tag;
+
+        return {
+            tag: release.tag,
+            name: release.name,
+            body: isLatest ? release.body : '',
+            publishedAt: release.publishedAt,
+            prerelease: release.prerelease,
+            htmlUrl: release.htmlUrl,
+            assets: isLatest ? (release.assets || []).filter(isJarAsset) : []
+        };
+    });
+
+    return item;
+});
+
+const indexItems = snapshotItems.map((item) => ({
+    id: item.id,
+    plugin: {
+        id: item.plugin.id,
+        name: item.plugin.name,
+        side: item.plugin.side,
+        glyph: item.plugin.glyph,
+        color: item.plugin.color,
+        tagline: item.plugin.tagline,
+        description: item.plugin.description,
+        categories: item.plugin.categories,
+        icon: item.plugin.icon,
+        repo: item.plugin.repo,
+        metadata: {
+            authors: item.plugin.metadata?.authors,
+            license: item.plugin.metadata?.license,
+            dependencies: item.plugin.metadata?.dependencies,
+            environment: item.plugin.metadata?.environment
+        }
+    },
+    releases: item.releases.map((release) => ({
+        tag: release.tag,
+        name: release.name,
+        body: '',
+        publishedAt: release.publishedAt,
+        prerelease: release.prerelease,
+        htmlUrl: release.htmlUrl,
+        assets: []
+    })),
+    latest: item.latest
+        ? {
+            ...item.latest,
+            body: '',
+            assets: item.latest.assets.filter(isJarAsset)
+        }
+        : null,
+    jar: item.jar,
+    downloads: item.downloads,
+    totalDownloads: item.totalDownloads
+}));
+
+const index = {
+    generatedAt: new Date().toISOString(),
+    repo: deployRepo,
+    sources: sources.map((repo) => `${repo.owner}/${repo.name}`),
+    items: indexItems,
+    stats: catalog.stats,
+    externals: { loader }
+};
+
+const pluginsDir = join(dataDir, 'plugins');
+const publicDataDir = join(websiteDir, 'public', 'data');
 
 await mkdir(dataDir, { recursive: true });
-await writeFile(join(dataDir, 'catalog.json'), `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+await rm(pluginsDir, { recursive: true, force: true });
+await mkdir(pluginsDir, { recursive: true });
 
-const baseUrl = (() => {
-    if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '') + '/';
-    const { owner, name } = sources[0];
-    if (name.toLowerCase() === `${owner.toLowerCase()}.github.io`) {
-        return `https://${name.toLowerCase()}/`;
-    }
-    return `https://${owner.toLowerCase()}.github.io/${name}/`;
-})();
+for (const item of snapshotItems) {
+    await writeFile(
+        join(pluginsDir, `${encodeURIComponent(item.id)}.json`),
+        `${JSON.stringify(item, null, 2)}\n`,
+        'utf8'
+    );
+}
 
-const escapeXml = (value) => String(value).replace(/[<>&'"]/g, (char) => ({
-    '<': '&lt;',
-    '>': '&gt;',
-    '&': '&amp;',
-    '\'': '&apos;',
-    '"': '&quot;'
-}[char]));
+await writeFile(join(dataDir, 'catalog-index.json'), `${JSON.stringify(index, null, 2)}\n`, 'utf8');
+await rm(join(dataDir, 'catalog.json'), { force: true });
 
-const uniqueItems = [...new Map(catalog.items.map((item) => [item.id, item])).values()];
-const today = new Date().toISOString().slice(0, 10);
-const urls = [
-    { path: '', date: today },
-    { path: 'install.html', date: today },
-    ...uniqueItems.map((item) => ({
-        path: `plugin.html?id=${encodeURIComponent(item.id)}`,
-        date: item.latest?.publishedAt ? item.latest.publishedAt.slice(0, 10) : today
-    }))
-];
+await mkdir(publicDataDir, { recursive: true });
+await writeFile(join(publicDataDir, 'catalog-index.json'), `${JSON.stringify(index)}\n`, 'utf8');
 
-const sitemap = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-    ...urls.map((entry) => `  <url><loc>${escapeXml(baseUrl + entry.path)}</loc><lastmod>${entry.date}</lastmod></url>`),
-    '</urlset>',
-    ''
-].join('\n');
-
-await writeFile(join(websiteDir, 'sitemap.xml'), sitemap, 'utf8');
-await writeFile(join(websiteDir, 'robots.txt'), [
-    'User-agent: *',
-    'Allow: /',
-    '',
-    `Sitemap: ${baseUrl}sitemap.xml`,
-    ''
-].join('\n'), 'utf8');
-
-console.log(`Snapshot written: ${catalog.items.length} plugins, ${catalog.stats.releases} releases`);
-console.log(`Sitemap: ${baseUrl}sitemap.xml`);
+console.log(`Index written: ${catalog.items.length} plugins, ${catalog.stats.releases} releases`);
+console.log(`Detail files: ${join(dataDir, 'plugins')}`);
+console.log(`Loader: ${loader?.version ?? 'unavailable'}`);

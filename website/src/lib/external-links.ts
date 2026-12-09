@@ -1,0 +1,11 @@
+export const REPOSITORY_URL = 'https://github.com/Brov3r/AvrixPlugins';
+export const REPOSITORY_LICENSE_URL = `${REPOSITORY_URL}/blob/main/LICENSE`;
+export const LOADER_RELEASES_URL = 'https://github.com/Brov3r/Avrix/releases';
+export const LOADER_URL = 'https://github.com/Brov3r/Avrix';
+export const API_RELEASES_URL = 'https://github.com/Brov3r/Avrix-API/releases';
+export const API_URL = 'https://github.com/Brov3r/Avrix-API';
+export const STEAM_URL = 'https://store.steampowered.com/app/108600/Project_Zomboid/';
+export const WORKSHOP_URL = 'https://steamcommunity.com/sharedfiles/filedetails/?id=3833849848';
+export const JAVA_DOWNLOAD_URL = 'https://www.oracle.com/java/technologies/downloads/';
+export const SUGGEST_PLUGIN_URL = `${REPOSITORY_URL}/issues/new?template=plugin_request.md`;
+export const DISCORD_URL = 'https://discord.gg/PdYtyJMTZN';

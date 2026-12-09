@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Redirecting…</title>
+    <script>
+        (function () {
+            var id = (new URLSearchParams(window.location.search).get('id') || '').trim();
+            window.location.replace(id ? 'plugins/' + encodeURIComponent(id) + '/' : './');
+        }());
+    </script>
+</head>
+<body>
+    <p>This page has moved. <a href="./">Open the plugin catalog</a>.</p>
+</body>
+</html>

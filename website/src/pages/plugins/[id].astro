@@ -1,0 +1,23 @@
+---
+import PluginView from '../../views/PluginView.astro';
+import { getPluginItem, getSnapshot, type CatalogItem } from '../../lib/catalog';
+import { DEFAULT_LOCALE } from '../../lib/locales';
+
+export function getStaticPaths() {
+    return getSnapshot().items
+        .map((item) => ({ id: item.id, item: getPluginItem(item.id) }))
+        .filter((entry) => Boolean(entry.item))
+        .map((entry) => ({
+            params: { id: entry.id },
+            props: { item: entry.item as CatalogItem }
+        }));
+}
+
+interface Props {
+    item: CatalogItem;
+}
+
+const { item } = Astro.props;
+---
+
+<PluginView lang={DEFAULT_LOCALE} item={item} />

@@ -1,0 +1,60 @@
+---
+import { getSnapshot, licenseUrl, repoUrl } from '../lib/catalog';
+import { createTranslator, localePath, type Lang } from '../lib/i18n';
+import { DISCORD_URL, WORKSHOP_URL } from '../lib/external-links';
+
+interface Props {
+    lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = createTranslator(lang);
+const snapshot = getSnapshot();
+const repository = repoUrl(snapshot.repo);
+const year = new Date().getFullYear();
+---
+
+<footer class="border-t border-line bg-black/20">
+    <div class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 lg:px-8">
+        <div class="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+            <div>
+                <p class="text-sm font-bold">Avrix<span class="text-accent">Plugins</span></p>
+                <p class="mt-1 text-xs text-muted">{t('footer.tagline')}</p>
+            </div>
+
+            <nav class="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs" aria-label={t('nav.main')}>
+                <a class="text-muted transition-colors hover:text-fg" href={localePath(lang, '')}>
+                    {t('nav.plugins')}
+                </a>
+                <a class="text-muted transition-colors hover:text-fg" href={localePath(lang, 'install/')}>
+                    {t('nav.install')}
+                </a>
+                <a class="text-muted transition-colors hover:text-fg" href={localePath(lang, 'faq/')}>
+                    {t('nav.faq')}
+                </a>
+                <a class="text-muted transition-colors hover:text-fg" href={repository} target="_blank" rel="noopener noreferrer">
+                    {t('nav.github')}
+                </a>
+                <a class="text-muted transition-colors hover:text-fg" href={WORKSHOP_URL} target="_blank" rel="noopener noreferrer">
+                    {t('nav.workshop')}
+                </a>
+                <a class="text-muted transition-colors hover:text-fg" href={DISCORD_URL} target="_blank" rel="noopener noreferrer">
+                    {t('nav.discord')}
+                </a>
+            </nav>
+        </div>
+
+        <div class="border-t border-line pt-4 text-center text-[0.7rem] text-subtle">
+            <p class="flex flex-wrap items-center justify-center gap-2">
+                <span>© {year}</span>
+                <a class="transition-colors hover:text-fg" href="https://github.com/Brov3r" target="_blank" rel="noopener noreferrer">
+                    Brov3r
+                </a>
+                <span class="text-line-strong" aria-hidden="true">·</span>
+                <a class="transition-colors hover:text-fg" href={licenseUrl(snapshot.repo)} target="_blank" rel="noopener noreferrer">
+                    {t('footer.license')}
+                </a>
+            </p>
+        </div>
+    </div>
+</footer>

@@ -51,7 +51,18 @@ AGENTS.md
 /avrix-active.marker
 *.marker
 
+# Node.js
+node_modules/
+
+# Website
+website/dist/
+website/.astro/
+website/coverage/
+website/*.tsbuildinfo
+npm-debug.log*
+
 # Generated website data
-website/data/catalog.json
-website/sitemap.xml
-website/robots.txt
+website/data/catalog-index.json
+website/data/plugins/
+website/public/data/
+website/.cache/

@@ -1,0 +1,154 @@
+---
+import DiscordIcon from './DiscordIcon.astro';
+import Icon from './Icon.astro';
+import LanguageSwitcher from './LanguageSwitcher.astro';
+import { createTranslator, localePath, type Lang } from '../lib/i18n';
+import { DISCORD_URL, WORKSHOP_URL } from '../lib/external-links';
+
+interface Props {
+    lang: Lang;
+    route?: string;
+    current?: 'home' | 'plugins' | 'install' | 'faq';
+}
+
+const { lang, route = '', current = 'home' } = Astro.props;
+const t = createTranslator(lang);
+const base = import.meta.env.BASE_URL;
+const repositoryUrl = 'https://github.com/Brov3r/AvrixPlugins';
+
+const links = [
+    {
+        key: 'nav.plugins',
+        href: `${localePath(lang, '')}#catalog`,
+        icon: 'layout-grid',
+        active: current === 'home' || current === 'plugins'
+    },
+    {
+        key: 'nav.install',
+        href: localePath(lang, 'install/'),
+        icon: 'wrench',
+        active: current === 'install'
+    },
+    {
+        key: 'nav.faq',
+        href: localePath(lang, 'faq/'),
+        icon: 'circle-help',
+        active: current === 'faq'
+    }
+];
+---
+
+<header class="sticky top-0 z-40 border-b border-line/80 bg-canvas/85 backdrop-blur-xl">
+    <div class="mx-auto flex min-h-16 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <a class="flex items-center gap-2.5 text-[1.02rem] font-bold tracking-tight" href={localePath(lang, '')}>
+            <img class="size-8 rounded-lg" src={`${base}favicon.svg`} alt="" width="32" height="32" />
+            <span>Avrix<span class="text-accent">Plugins</span></span>
+        </a>
+
+        <nav class="hidden items-center gap-1 lg:flex" aria-label={t('nav.main')}>
+            {links.map((link) => (
+                <a
+                    href={link.href}
+                    class:list={[
+                        'flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold transition-colors',
+                        link.active ? 'bg-surface-2 text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg'
+                    ]}
+                    aria-current={link.active ? 'page' : undefined}
+                >
+                    <Icon name={link.icon} class="size-4" />
+                    <span>{t(link.key)}</span>
+                </a>
+            ))}
+            <a
+                class="flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                href={WORKSHOP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+            >
+                <Icon name="steam" class="size-4 text-[#66c0f4]" />
+                <span>{t('nav.workshop')}</span>
+            </a>
+            <a
+                class="flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                href={repositoryUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+            >
+                <Icon name="github" class="size-4" />
+                <span>{t('nav.github')}</span>
+            </a>
+            <a
+                class="flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                href={DISCORD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+            >
+                <DiscordIcon class="size-4 text-[#5865F2]" />
+                <span>{t('nav.discord')}</span>
+            </a>
+            <LanguageSwitcher lang={lang} route={route} />
+        </nav>
+
+        <div class="flex items-center gap-2 lg:hidden">
+            <LanguageSwitcher lang={lang} route={route} />
+            <details class="relative" data-mobile-menu>
+                <summary class="icon-btn cursor-pointer list-none" aria-label={t('nav.menu')} title={t('nav.menu')}>
+                    <Icon name="menu" class="size-5" />
+                </summary>
+                <div class="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-2xl border border-line bg-surface p-1.5 shadow-2xl shadow-black/40">
+                    {links.map((link) => (
+                        <a
+                            href={link.href}
+                            class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                            aria-current={link.active ? 'page' : undefined}
+                        >
+                            <Icon name={link.icon} class="size-4" />
+                            <span>{t(link.key)}</span>
+                        </a>
+                    ))}
+                    <a
+                        class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                        href={WORKSHOP_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        <Icon name="steam" class="size-4 text-[#66c0f4]" />
+                        <span>{t('nav.workshop')}</span>
+                    </a>
+                    <a
+                        class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                        href={repositoryUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        <Icon name="github" class="size-4" />
+                        <span>{t('nav.github')}</span>
+                    </a>
+                    <a
+                        class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                        href={DISCORD_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        <DiscordIcon class="size-4 text-[#5865F2]" />
+                        <span>{t('nav.discord')}</span>
+                    </a>
+                </div>
+            </details>
+        </div>
+    </div>
+</header>
+
+<script>
+    const menus = document.querySelectorAll<HTMLDetailsElement>('[data-mobile-menu]');
+
+    for (const menu of menus) {
+        document.addEventListener('click', (event) => {
+            if (!menu.contains(event.target as Node)) menu.open = false;
+        });
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') menu.open = false;
+        });
+    }
+</script>
