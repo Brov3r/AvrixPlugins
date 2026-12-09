@@ -193,13 +193,29 @@ class WorldMapPrivacyPolicyTest {
     }
 
     @Test
-    void modifyIsSkippedForUnknownSymbol() {
+    void modifyOfUnknownVisibleSymbolIsConvertedToAdd() {
         WorldMapPrivacyPolicy policy = policy(true, true, true, true, true, true);
 
         UpdateDecision visibleButUnknown = policy.decideUpdate(UpdateAction.MODIFY, false, true);
-        assertThat(visibleButUnknown.sendPacket()).isFalse();
+        assertThat(visibleButUnknown.sendPacket())
+                .as("a modify packet would be ignored for an unknown id")
+                .isFalse();
         assertThat(visibleButUnknown.sendRemoval()).isFalse();
-        assertThat(visibleButUnknown.known()).isFalse();
+        assertThat(visibleButUnknown.sendAdd())
+                .as("a fresh add packet is required instead")
+                .isTrue();
+        assertThat(visibleButUnknown.known()).isTrue();
+    }
+
+    @Test
+    void modifyOfUnknownInvisibleSymbolStaysSilent() {
+        WorldMapPrivacyPolicy policy = policy(true, true, true, true, true, true);
+
+        UpdateDecision decision = policy.decideUpdate(UpdateAction.MODIFY, false, false);
+        assertThat(decision.sendPacket()).isFalse();
+        assertThat(decision.sendRemoval()).isFalse();
+        assertThat(decision.sendAdd()).isFalse();
+        assertThat(decision.known()).isFalse();
     }
 
     @Test

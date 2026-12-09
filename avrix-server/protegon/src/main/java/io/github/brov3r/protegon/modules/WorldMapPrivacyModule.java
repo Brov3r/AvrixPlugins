@@ -24,9 +24,12 @@ import zombie.worldMap.symbols.WorldMapSymbols;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Prevents foreign private world map symbols from reaching a client.
@@ -52,6 +55,7 @@ public class WorldMapPrivacyModule extends Module {
     private static final int SAVE_WORLD_VERSION = 251;
     private static final int SAVE_SYMBOLS_VERSION = 2;
     private static final int REMOVAL_PACKET_SIZE = 8;
+    private static final int ADD_PACKET_SIZE = 64 * 1024;
     private static final ThreadLocal<SnapshotContext> SNAPSHOT_CONTEXT = new ThreadLocal<>();
     private static final ThreadLocal<UpdateContext> UPDATE_CONTEXT = new ThreadLocal<>();
 
@@ -141,10 +145,10 @@ public class WorldMapPrivacyModule extends Module {
     /**
      * Writes the recipient-visible part of a world map snapshot.
      *
-     * <p>The font table is written for all symbols because it contains font and layer names
-     * only. The symbol count and the symbol list contain only symbols the recipient may see.
-     * When the module is active but the recipient is unknown, or when the policy is
-     * missing, an empty but well-formed snapshot is written.</p>
+     * <p>The font table, symbol count, and symbol list are all built from the
+     * recipient-visible subset, so hidden layer identifiers are never serialized. When the
+     * module is active but the recipient is unknown, or when the policy is missing, an
+     * empty but well-formed snapshot is written.</p>
      *
      * @param output  target snapshot buffer
      * @param symbols complete server symbol collection
@@ -164,7 +168,8 @@ public class WorldMapPrivacyModule extends Module {
 
         WorldMapPrivacyPolicy current = module.policy;
         if (current == null || symbols == null) {
-            output.put((byte) 0);
+            writeFontTable(output, new SymbolSaveData(SAVE_WORLD_VERSION, SAVE_SYMBOLS_VERSION),
+                    List.of());
             output.putInt(0);
             return true;
         }
@@ -174,6 +179,8 @@ public class WorldMapPrivacyModule extends Module {
         Set<Integer> visibleIds = new HashSet<>();
 
         if (recipient != null) {
+            ViewerSession session = resolveViewer(recipient);
+            AuthorProfileCache authorProfiles = new AuthorProfileCache();
             for (int index = 0; index < symbols.getSymbolCount(); index++) {
                 WorldMapBaseSymbol symbol = symbols.getSymbolByIndex(index);
                 if (symbol == null || symbol.getNetworkInfo() == null) {
@@ -181,7 +188,7 @@ public class WorldMapPrivacyModule extends Module {
                 }
 
                 try {
-                    if (canSee(current, recipient, symbol)) {
+                    if (canSee(current, session, toSymbolView(symbol, authorProfiles))) {
                         WorldMapSymbolNetworkInfo networkInfo = symbol.getNetworkInfo();
                         visible.add(new SnapshotSymbol(symbol, networkInfo));
                         visibleIds.add(networkInfo.getID());
@@ -194,7 +201,7 @@ public class WorldMapPrivacyModule extends Module {
         }
 
         SymbolSaveData saveData = new SymbolSaveData(SAVE_WORLD_VERSION, SAVE_SYMBOLS_VERSION);
-        saveData.save(output, symbols);
+        writeFontTable(output, saveData, visible.stream().map(SnapshotSymbol::symbol).toList());
         output.putInt(visible.size());
         for (SnapshotSymbol entry : visible) {
             entry.networkInfo().save(output);
@@ -206,6 +213,32 @@ public class WorldMapPrivacyModule extends Module {
             current.replaceKnown(recipient, visibleIds);
         }
         return true;
+    }
+
+    /**
+     * Writes a font/layer table that references only the supplied symbols.
+     *
+     * <p>Vanilla derives the table from every symbol in its collection. Building it from
+     * the visible subset prevents hidden text layer identifiers from leaking to a client
+     * that received no such symbol.</p>
+     *
+     * @param output          target snapshot buffer
+     * @param saveData        symbol save context populated with the visible font indices
+     * @param visibleSymbols symbols that will be serialized for the recipient
+     * @throws IOException when the vanilla font table serializer fails
+     */
+    static void writeFontTable(
+            ByteBuffer output,
+            SymbolSaveData saveData,
+            List<? extends WorldMapBaseSymbol> visibleSymbols
+    ) throws IOException {
+        WorldMapSymbols fontSymbols = new WorldMapSymbols();
+        for (WorldMapBaseSymbol symbol : visibleSymbols) {
+            if (symbol != null) {
+                fontSymbols.addSymbol(symbol);
+            }
+        }
+        saveData.save(output, fontSymbols);
     }
 
     /**
@@ -292,6 +325,11 @@ public class WorldMapPrivacyModule extends Module {
 
         byte[] payload = copyPacket(packet);
         byte[] removal = null;
+        byte[] add = null;
+        WorldMapBaseSymbol symbol = context.symbol();
+        WorldMapPrivacyPolicy.SymbolView view = symbol == null
+                ? null
+                : toSymbolView(symbol, new AuthorProfileCache());
 
         for (UdpConnection connection : connections()) {
             if (connection == null || !connection.isFullyConnected()) {
@@ -300,8 +338,8 @@ public class WorldMapPrivacyModule extends Module {
 
             try {
                 boolean known = current.isKnown(connection, symbolId);
-                boolean visible = context.symbol() != null
-                        && canSee(current, connection, context.symbol());
+                ViewerSession session = resolveViewer(connection);
+                boolean visible = view != null && canSee(current, session, view);
                 WorldMapPrivacyPolicy.UpdateDecision decision =
                         current.decideUpdate(context.action(), known, visible);
 
@@ -312,6 +350,13 @@ public class WorldMapPrivacyModule extends Module {
                         removal = buildRemovalPacket(symbolId);
                     }
                     sendPayload(connection, removal);
+                } else if (decision.sendAdd() && symbol != null) {
+                    if (add == null) {
+                        add = buildAddPacket(symbol);
+                    }
+                    if (add != null) {
+                        sendPayload(connection, add);
+                    }
                 }
 
                 if (decision.known()) {
@@ -326,33 +371,46 @@ public class WorldMapPrivacyModule extends Module {
         }
     }
 
-    private static boolean canSee(
+    /**
+     * Checks whether a recipient may receive one symbol using a precomputed viewer.
+     *
+     * @param policy  active visibility policy
+     * @param session recipient identity and exemption state
+     * @param view    symbol sharing data
+     * @return {@code true} when the recipient may receive the shared symbol
+     */
+    static boolean canSee(
             WorldMapPrivacyPolicy policy,
-            IConnection connection,
-            WorldMapBaseSymbol symbol
+            ViewerSession session,
+            WorldMapPrivacyPolicy.SymbolView view
     ) {
-        if (policy == null || connection == null || symbol == null || !symbol.isShared()) {
+        if (policy == null || session == null || view == null || !view.shared()) {
             return false;
         }
-
-        String username = safeUserName(connection);
-        if (username.isBlank()) {
+        if (session.username().isBlank()) {
             return false;
         }
-
-        if (isExempt(connection)) {
+        if (session.exempt()) {
             return true;
         }
-
-        WorldMapPrivacyPolicy.SymbolView view = toSymbolView(symbol);
-        if (view == null) {
-            return false;
-        }
-
-        return policy.isVisible(view, toViewer(connection, username));
+        return policy.isVisible(view, session.viewer());
     }
 
-    private static WorldMapPrivacyPolicy.SymbolView toSymbolView(WorldMapBaseSymbol symbol) {
+    private static ViewerSession resolveViewer(IConnection connection) {
+        String username = safeUserName(connection);
+        if (username.isBlank()) {
+            return new ViewerSession("", null, false);
+        }
+        if (isExempt(connection)) {
+            return new ViewerSession(username, null, true);
+        }
+        return new ViewerSession(username, toViewer(connection, username), false);
+    }
+
+    private static WorldMapPrivacyPolicy.SymbolView toSymbolView(
+            WorldMapBaseSymbol symbol,
+            AuthorProfileCache authorProfiles
+    ) {
         WorldMapSymbolNetworkInfo networkInfo = symbol.getNetworkInfo();
         if (networkInfo == null) {
             return null;
@@ -367,6 +425,9 @@ public class WorldMapPrivacyModule extends Module {
             }
         }
 
+        AuthorProfile profile = authorProfiles.resolve(
+                author, WorldMapPrivacyModule::authorFaction, WorldMapPrivacyModule::authorSafehouse);
+
         return new WorldMapPrivacyPolicy.SymbolView(
                 true,
                 author,
@@ -374,8 +435,8 @@ public class WorldMapPrivacyModule extends Module {
                 networkInfo.isVisibleToFaction(),
                 networkInfo.isVisibleToSafehouse(),
                 players,
-                authorFaction(author),
-                authorSafehouse(author)
+                profile.faction(),
+                profile.safehouse()
         );
     }
 
@@ -480,6 +541,29 @@ public class WorldMapPrivacyModule extends Module {
         return copyPacket(buffer);
     }
 
+    private static byte[] buildAddPacket(WorldMapBaseSymbol symbol) {
+        if (symbol == null || symbol.getNetworkInfo() == null) {
+            return null;
+        }
+
+        try {
+            ByteBuffer buffer = ByteBuffer.allocate(ADD_PACKET_SIZE);
+            ByteBufferWriter writer = new ByteBufferWriter(buffer);
+            PacketTypes.PacketType.WorldMap.doPacket(writer);
+            writer.putByte(WorldMapServer.PACKET_AddSymbol);
+            SymbolSaveData saveData = new SymbolSaveData(SAVE_WORLD_VERSION, SAVE_SYMBOLS_VERSION);
+            saveData.save(writer.bb, symbol);
+            symbol.getNetworkInfo().save(writer.bb);
+            writer.putEnum(symbol.getType());
+            symbol.save(writer.bb, saveData);
+            return copyPacket(buffer);
+        } catch (IOException | RuntimeException exception) {
+            LOGGER.warn("World map add packet synthesis failed for symbol {}",
+                    safeSymbolId(symbol), exception);
+            return null;
+        }
+    }
+
     private static byte[] copyPacket(ByteBuffer packet) {
         ByteBuffer copy = packet.duplicate();
         copy.flip();
@@ -519,6 +603,51 @@ public class WorldMapPrivacyModule extends Module {
             return -1;
         }
         return symbol.getNetworkInfo().getID();
+    }
+
+    /**
+     * Resolves and caches the faction and safehouse of symbol authors for one snapshot or
+     * update.
+     *
+     * <p>Both lookups scan the faction and safehouse collections. A snapshot usually
+     * contains many symbols by the same few authors, so caching turns that into one lookup
+     * per author.</p>
+     */
+    static final class AuthorProfileCache {
+        private final Map<String, AuthorProfile> profiles = new HashMap<>();
+
+        AuthorProfile resolve(
+                String author,
+                Function<String, Object> factionLookup,
+                Function<String, Object> safehouseLookup
+        ) {
+            if (author == null || author.isBlank()) {
+                return AuthorProfile.EMPTY;
+            }
+
+            return profiles.computeIfAbsent(author, key ->
+                    new AuthorProfile(factionLookup.apply(key), safehouseLookup.apply(key)));
+        }
+    }
+
+    /**
+     * Cached author affiliation used by the visibility policy.
+     *
+     * @param faction   author faction identity, or {@code null}
+     * @param safehouse author safehouse identity, or {@code null}
+     */
+    record AuthorProfile(Object faction, Object safehouse) {
+        static final AuthorProfile EMPTY = new AuthorProfile(null, null);
+    }
+
+    /**
+     * Precomputed recipient identity and exemption state for one snapshot or update.
+     *
+     * @param username account username, or an empty string when unknown
+     * @param viewer   resolved viewer data, or {@code null} for an unidentified or exempt recipient
+     * @param exempt   whether the recipient bypasses the visibility policy
+     */
+    record ViewerSession(String username, WorldMapPrivacyPolicy.Viewer viewer, boolean exempt) {
     }
 
     private record SnapshotContext(IConnection recipient) {

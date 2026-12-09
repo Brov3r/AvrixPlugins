@@ -67,7 +67,11 @@ public final class ModuleManager {
         registerModule(new ClientCommandGuardModule());
         registerModule(new CombatGuardModule());
         registerModule(new PacketRateGuardModule());
-        registerModule(new JoinPrivacyGuardModule());
+
+        JoinPrivacyGuardModule joinPrivacyGuard = registerModule(new JoinPrivacyGuardModule());
+        if (joinPrivacyGuard != null) {
+            EventManager.register(LISTENER_OWNER, joinPrivacyGuard);
+        }
 
         SafehousePrivacyModule safehousePrivacy = registerModule(new SafehousePrivacyModule());
         if (safehousePrivacy != null) {

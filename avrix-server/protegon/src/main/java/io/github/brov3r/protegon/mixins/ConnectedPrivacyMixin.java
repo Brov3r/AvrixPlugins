@@ -104,7 +104,13 @@ public final class ConnectedPrivacyMixin {
             UdpConnection connection,
             Operation<Void> original
     ) {
-        sendFilteredExtraInfo(player, connection, false, original);
+        List<UdpConnection> recipients = resolveExtraInfoRecipients(player, connection, false);
+        if (recipients == null) {
+            original.call(player, connection);
+            return;
+        }
+
+        sendExtraInfo(recipients, player, false);
     }
 
     /**
@@ -123,7 +129,13 @@ public final class ConnectedPrivacyMixin {
             boolean forced,
             Operation<Void> original
     ) {
-        sendFilteredExtraInfo(player, connection, forced, original);
+        List<UdpConnection> recipients = resolveExtraInfoRecipients(player, connection, forced);
+        if (recipients == null) {
+            original.call(player, connection, forced);
+            return;
+        }
+
+        sendExtraInfo(recipients, player, forced);
     }
 
     /**
@@ -174,25 +186,20 @@ public final class ConnectedPrivacyMixin {
         }
     }
 
-    private static void sendFilteredExtraInfo(
+    private static List<UdpConnection> resolveExtraInfoRecipients(
             IsoPlayer player,
             UdpConnection connection,
-            boolean forced,
-            Operation<Void> original
+            boolean forced
     ) {
-        List<UdpConnection> recipients;
         try {
-            recipients = JoinPrivacyGuardModule.extraInfoRecipients(player, connection, forced);
+            return JoinPrivacyGuardModule.extraInfoRecipients(player, connection, forced);
         } catch (RuntimeException exception) {
             LOGGER.warn("Failed to resolve extra-info recipients; sending vanilla extra info", exception);
-            recipients = null;
+            return null;
         }
+    }
 
-        if (recipients == null) {
-            original.call(player, connection);
-            return;
-        }
-
+    private static void sendExtraInfo(List<UdpConnection> recipients, IsoPlayer player, boolean forced) {
         for (UdpConnection target : recipients) {
             INetworkPacket.send(target, PacketTypes.PacketType.ExtraInfo, player, forced);
         }

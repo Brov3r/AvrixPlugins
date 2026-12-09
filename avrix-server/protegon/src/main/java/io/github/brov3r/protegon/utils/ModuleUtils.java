@@ -1,6 +1,5 @@
 package io.github.brov3r.protegon.utils;
 
-import com.avrix.api.utils.ChatMessageUtils;
 import com.avrix.api.utils.ModerationActionUtils;
 import com.avrix.api.utils.PlayerLookupUtils;
 import io.github.brov3r.protegon.Main;
@@ -15,6 +14,9 @@ import zombie.core.raknet.UdpConnection;
  */
 public final class ModuleUtils {
     private static final Logger LOGGER = LoggerFactory.getLogger(ModuleUtils.class);
+    private static final long VIOLATION_LOG_INTERVAL_MILLIS = 5_000L;
+    private static final LogThrottle VIOLATION_LOG_THROTTLE =
+            new LogThrottle(VIOLATION_LOG_INTERVAL_MILLIS);
 
     /**
      * Prevents instantiation of the static utility class.
@@ -39,6 +41,25 @@ public final class ModuleUtils {
      *         punishment was applied
      */
     public static int punishPlayer(String moduleName, UdpConnection connection) {
+        return punishPlayer(moduleName, connection, (String) null);
+    }
+
+    /**
+     * Applies the configured punishment for a policy using the connection's account and a
+     * concrete suspicion description.
+     *
+     * <p>This overload is intended for checks that have no reliable player slot, such as
+     * client-command or packet policies. It resolves the account name reported by the
+     * connection and refuses to act unless that account is still online on the same
+     * connection. It never picks an arbitrary splitscreen character.</p>
+     *
+     * @param moduleName configuration section of the triggered policy
+     * @param connection connection that triggered the policy
+     * @param suspicion  human-readable description of the suspicious activity
+     * @return applied {@link PunishType} ordinal, or {@link PunishType#NOTHING} when no
+     *         punishment was applied
+     */
+    public static int punishPlayer(String moduleName, UdpConnection connection, String suspicion) {
         if (connection == null || !connection.isFullyConnected()) {
             return PunishType.NOTHING.ordinal();
         }
@@ -55,7 +76,7 @@ public final class ModuleUtils {
             return PunishType.NOTHING.ordinal();
         }
 
-        return punishPlayer(moduleName, connection, accountPlayer);
+        return punishPlayer(moduleName, connection, accountPlayer, suspicion);
     }
 
     /**
@@ -72,6 +93,30 @@ public final class ModuleUtils {
      *         punishment was applied
      */
     public static int punishPlayer(String moduleName, UdpConnection connection, IsoPlayer player) {
+        return punishPlayer(moduleName, connection, player, null);
+    }
+
+    /**
+     * Applies the configured punishment to a known player slot with a concrete suspicion
+     * description.
+     *
+     * <p>The player must belong to the supplied connection and must still be the current
+     * online instance for its username. This prevents stale or splitscreen players from
+     * being blamed for another slot's action.</p>
+     *
+     * @param moduleName configuration section of the triggered policy
+     * @param connection connection that triggered the policy
+     * @param player     specific player slot responsible for the action
+     * @param suspicion  human-readable description of the suspicious activity
+     * @return applied {@link PunishType} ordinal, or {@link PunishType#NOTHING} when no
+     *         punishment was applied
+     */
+    public static int punishPlayer(
+            String moduleName,
+            UdpConnection connection,
+            IsoPlayer player,
+            String suspicion
+    ) {
         if (connection == null || player == null || !connection.isFullyConnected()) {
             return PunishType.NOTHING.ordinal();
         }
@@ -97,7 +142,7 @@ public final class ModuleUtils {
             return PunishType.NOTHING.ordinal();
         }
 
-        return applyPunishment(moduleName, connection, player);
+        return applyPunishment(moduleName, connection, player, suspicion);
     }
 
     /**
@@ -149,6 +194,27 @@ public final class ModuleUtils {
      * @return {@code true} when the account must not be checked or punished by the policy
      */
     public static boolean isExempt(String moduleName, UdpConnection connection) {
+        return isExempt(moduleName, PermissionUtils.moduleBypassPermission(moduleName), connection);
+    }
+
+    /**
+     * Checks whether a connection is exempt from one anti-cheat policy with a precomputed
+     * module permission node.
+     *
+     * <p>Callers that evaluate many packets per second should precompute the node with
+     * {@link PermissionUtils#moduleBypassPermission(String)} once. The node is only used
+     * when {@code moduleName} is not blank.</p>
+     *
+     * @param moduleName       configuration section of the policy, or {@code null} for a global check
+     * @param modulePermission precomputed module bypass permission node
+     * @param connection       connection whose account is checked
+     * @return {@code true} when the account must not be checked or punished by the policy
+     */
+    public static boolean isExempt(
+            String moduleName,
+            String modulePermission,
+            UdpConnection connection
+    ) {
         if (connection == null) {
             return false;
         }
@@ -160,9 +226,9 @@ public final class ModuleUtils {
         }
 
         if (moduleName != null && !moduleName.isBlank()
-                && PermissionUtils.hasModuleBypass(connection, moduleName)) {
+                && PermissionUtils.hasConnectionPermission(connection, modulePermission)) {
             LOGGER.debug("Connection '{}' is exempt from '{}' through {}", connection.getUserName(),
-                    moduleName, PermissionUtils.moduleBypassPermission(moduleName));
+                    moduleName, modulePermission);
             return true;
         }
 
@@ -202,7 +268,12 @@ public final class ModuleUtils {
         return isExempt(null, player);
     }
 
-    private static int applyPunishment(String moduleName, UdpConnection connection, IsoPlayer player) {
+    private static int applyPunishment(
+            String moduleName,
+            UdpConnection connection,
+            IsoPlayer player,
+            String suspicion
+    ) {
         if (!Main.getConfig().node(moduleName, "isEnable").getBoolean(false)) {
             return PunishType.NOTHING.ordinal();
         }
@@ -219,19 +290,32 @@ public final class ModuleUtils {
                 .node(moduleName, "punishText")
                 .getString("Anti-cheat violation: " + moduleName);
 
-        if (punishType == PunishType.NOTHING.ordinal()) {
-            return PunishType.NOTHING.ordinal();
+        if (punishType != PunishType.NOTHING.ordinal()) {
+            String username = player.getUsername();
+            String ip = connection.getIP();
+            long steamId = connection.getSteamId();
+            String steamIdText = steamId == 0L ? "unknown" : Long.toUnsignedString(steamId);
+
+            if (VIOLATION_LOG_THROTTLE.allow(moduleName + ':' + username)) {
+                LOGGER.warn("Anti-cheat violation by player '{}' (IP: {}, SteamID: {}): {}",
+                        username, ip, steamIdText, reason);
+            } else {
+                LOGGER.debug("Anti-cheat violation by player '{}' (IP: {}, SteamID: {}): {}",
+                        username, ip, steamIdText, reason);
+            }
         }
 
-        String username = player.getUsername();
-        String ip = connection.getIP();
-        long steamId = connection.getSteamId();
-
-        LOGGER.warn("Anti-cheat violation by player '{}' (IP: {}, SteamID: {}): {}",
-                username, ip, steamId == 0L ? "unknown" : Long.toUnsignedString(steamId), reason);
-
-        if (punishType == PunishType.LOGGING.ordinal()) {
-            return PunishType.LOGGING.ordinal();
+        String alertSuspicion = suspicion == null || suspicion.isBlank() ? reason : suspicion;
+        if (punishType == PunishType.NOTHING.ordinal()
+                || punishType == PunishType.LOGGING.ordinal()) {
+            AdminAlert.send(
+                    moduleName,
+                    connection,
+                    player,
+                    alertSuspicion,
+                    AdminAlert.actionName(PunishType.values()[punishType])
+            );
+            return punishType;
         }
 
         boolean notificationEnabled = ModerationNotifier.isEnabled();
@@ -243,7 +327,7 @@ public final class ModuleUtils {
         try {
             applied = punishType == PunishType.KICK.ordinal()
                     ? ModerationActionUtils.kickPlayer(player, reason)
-                    : applyBan(username, ip, steamId, reason);
+                    : applyBan(player.getUsername(), connection.getIP(), connection.getSteamId(), reason);
         } finally {
             if (notificationEnabled) {
                 ModerationNotifier.endProtegonPunishment();
@@ -251,12 +335,25 @@ public final class ModuleUtils {
         }
 
         if (!applied) {
-            LOGGER.warn("Could not apply punishment {} to '{}'", PunishType.values()[punishType], username);
+            LOGGER.warn("Could not apply punishment {} to '{}'",
+                    PunishType.values()[punishType], player.getUsername());
+            AdminAlert.send(
+                    moduleName,
+                    connection,
+                    player,
+                    alertSuspicion + " (action failed)",
+                    AdminAlert.actionName(PunishType.NOTHING)
+            );
             return PunishType.NOTHING.ordinal();
         }
 
-        ChatMessageUtils.sendAdminMessage("[Protegon] %s: %s (%s)"
-                .formatted(punishType == PunishType.KICK.ordinal() ? "Kicked" : "Banned", username, reason));
+        AdminAlert.send(
+                moduleName,
+                connection,
+                player,
+                alertSuspicion,
+                AdminAlert.actionName(PunishType.values()[punishType])
+        );
 
         return punishType;
     }

@@ -37,14 +37,14 @@ java -jar .\Avrix-Loader-2.6.jar
 | Faction Guard | Blocks faction creation in the name of an account that did not send the request. |
 | Character Guard | Rejects unknown, duplicate, disabled, or conflicting traits and out-of-range XP/perk values. |
 | Inventory Guard | Blocks container actions beyond the configured distance from the player. |
-| Ticket Guard | Binds ticket creation and viewing to the sending account; staff capabilities are kept. |
+| Ticket Guard | Binds ticket creation and viewing to the sending account; only ticket id `-1` creates a new ticket and staff capabilities are kept. |
 | Chat Provenance | Blocks player messages that claim to come from Discord. |
 | Client Command Guard | Validates client-command arguments and distances before Lua handlers run. |
 | Combat Guard | Checks combat fields vanilla `HitWeapon` does not validate, such as equipped weapon, condition, hit count, and damage. |
-| Packet Rate Guard | Applies a token-bucket packet limit with optional drops and repeated-violation punishment. |
+| Packet Rate Guard | Applies a token-bucket packet limit with optional drops and counts one violation episode per burst or one-second flood slice, not per dropped packet. |
 | Join Privacy | Hides distant player profiles and suppresses the vehicle-request oracle. |
 | Safehouse Privacy | Hides foreign safehouse coordinates, owners, and members beyond the configured distance. |
-| WorldMap Privacy | Hides foreign private map symbols from each recipient. |
+| WorldMap Privacy | Hides foreign private map symbols from each recipient and re-sends a symbol that becomes visible again. |
 
 Player profiles, vehicle requests, safehouse data, and private map markers are filtered per receiving connection; faction data stays vanilla so tags work as usual.
 

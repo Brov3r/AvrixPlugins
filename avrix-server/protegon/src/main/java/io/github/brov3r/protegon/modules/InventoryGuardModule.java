@@ -2,6 +2,8 @@ package io.github.brov3r.protegon.modules;
 
 import io.github.brov3r.protegon.Main;
 import io.github.brov3r.protegon.enums.PunishType;
+import io.github.brov3r.protegon.utils.AdminAlert;
+import io.github.brov3r.protegon.utils.LogThrottle;
 import io.github.brov3r.protegon.utils.ModuleUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,6 +18,7 @@ import zombie.vehicles.BaseVehicle;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Enforces a server-side distance limit for item containers controlled by the world.
@@ -36,6 +39,8 @@ public class InventoryGuardModule extends Module {
             "zombie.core.Transaction$TransactionEntry";
     private static final Field SOURCE_ID_FIELD = transactionField("sourceId");
     private static final Field DESTINATION_ID_FIELD = transactionField("destinationId");
+    private static final long WARN_LOG_INTERVAL_MILLIS = 5_000L;
+    private static final LogThrottle WARN_THROTTLE = new LogThrottle(WARN_LOG_INTERVAL_MILLIS);
 
     private static volatile InventoryGuardModule active;
 
@@ -91,7 +96,9 @@ public class InventoryGuardModule extends Module {
         }
 
         if (containerId == null) {
-            LOGGER.warn("Inventory distance check received no container; rejecting the packet");
+            logWarning(connection, "missing-container",
+                    "Inventory distance check received no container; rejecting the packet");
+            alertRejection(connection, "container reference is missing");
             return true;
         }
 
@@ -102,16 +109,20 @@ public class InventoryGuardModule extends Module {
 
         List<IsoPlayer> slots = connectionPlayers(connection);
         if (slots.isEmpty()) {
-            LOGGER.warn("Inventory distance check has no player slot for {} from '{}'; rejecting the packet",
+            logWarning(connection, "missing-slot",
+                    "Inventory distance check has no player slot for {} from '{}'; rejecting the packet",
                     type, connectionName(connection));
+            alertRejection(connection, "no player slot for container type " + type);
             return true;
         }
 
         if (!containsPlayerIdentity(slots, packetPlayer)) {
-            LOGGER.warn(
+            logWarning(connection, "foreign-player",
                     "Inventory distance check rejected {} from '{}': "
                             + "packet player does not belong to the connection",
                     type, connectionName(connection));
+            alertRejection(connection,
+                    "packet player does not belong to the connection for container type " + type);
             return true;
         }
 
@@ -140,7 +151,9 @@ public class InventoryGuardModule extends Module {
         }
 
         if (containerId == null) {
-            LOGGER.warn("Inventory distance check received no container; rejecting the packet");
+            logWarning(connection, "missing-container",
+                    "Inventory distance check received no container; rejecting the packet");
+            alertRejection(connection, "container reference is missing");
             return true;
         }
 
@@ -151,8 +164,10 @@ public class InventoryGuardModule extends Module {
 
         List<IsoPlayer> slots = connectionPlayers(connection);
         if (slots.isEmpty()) {
-            LOGGER.warn("Inventory distance check has no player slot for {} from '{}'; rejecting the packet",
+            logWarning(connection, "missing-slot",
+                    "Inventory distance check has no player slot for {} from '{}'; rejecting the packet",
                     type, connectionName(connection));
+            alertRejection(connection, "no player slot for container type " + type);
             return true;
         }
 
@@ -193,7 +208,9 @@ public class InventoryGuardModule extends Module {
         }
 
         if (!hasTransactionContainerAccess(SOURCE_ID_FIELD, DESTINATION_ID_FIELD)) {
-            LOGGER.warn("Transaction container fields are unavailable; rejecting the transaction");
+            logWarning(connection, "missing-transaction-fields",
+                    "Transaction container fields are unavailable; rejecting the transaction");
+            alertRejection(connection, "transaction container fields are unavailable");
             return true;
         }
 
@@ -201,10 +218,12 @@ public class InventoryGuardModule extends Module {
         if (slots.isEmpty() || !containsPlayerIdentity(slots, packetPlayer)) {
             boolean worldContainer = module.containsWorldContainer(entries);
             if (worldContainer) {
-                LOGGER.warn(
+                logWarning(connection, "foreign-transaction-player",
                         "Transaction distance check rejected a transaction from '{}': "
                                 + "player does not belong to the connection",
                         connectionName(connection));
+                alertRejection(connection,
+                        "transaction player does not belong to the connection");
             }
             return worldContainer;
         }
@@ -635,6 +654,23 @@ public class InventoryGuardModule extends Module {
         return connection == null ? "unknown" : connection.getUserName();
     }
 
+    private static void logWarning(
+            UdpConnection connection,
+            String reason,
+            String message,
+            Object... arguments
+    ) {
+        WarningKey key = new WarningKey(connection, reason);
+        if (WARN_THROTTLE.allow(key)) {
+            LOGGER.warn(message, arguments);
+        } else {
+            LOGGER.debug(message, arguments);
+        }
+    }
+
+    private record WarningKey(UdpConnection connection, String reason) {
+    }
+
     private static BaseVehicle resolveVehicle(ContainerID containerId) {
         if (containerId.getContainerType() == ContainerID.ContainerType.Vehicle) {
             return containerId.getVehicle();
@@ -671,10 +707,25 @@ public class InventoryGuardModule extends Module {
                 containerId.getContainerType(), containerId.x, containerId.y,
                 containerId.z, limit);
 
+        String suspicion = distanceSuspicion(containerId.getContainerType(), limit);
         int punishment = actor == null
-                ? ModuleUtils.punishPlayer(getConfigName(), connection)
-                : ModuleUtils.punishPlayer(getConfigName(), connection, actor);
+                ? ModuleUtils.punishPlayer(getConfigName(), connection, suspicion)
+                : ModuleUtils.punishPlayer(getConfigName(), connection, actor, suspicion);
         return punishment >= PunishType.KICK.ordinal();
+    }
+
+    static String distanceSuspicion(ContainerID.ContainerType type, double limit) {
+        return "accessed " + type + " container beyond " + String.format(Locale.ROOT, "%.1f", limit)
+                + " tile(s)";
+    }
+
+    private static void alertRejection(UdpConnection connection, String suspicion) {
+        AdminAlert.send(
+                CONFIG_SECTION,
+                connection,
+                suspicion,
+                AdminAlert.actionName(PunishType.NOTHING)
+        );
     }
 
     private static ContainerID readContainerId(Object entry, Field field) {

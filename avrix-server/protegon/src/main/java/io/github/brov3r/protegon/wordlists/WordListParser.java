@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Parses word list text into normalized entries.
@@ -20,6 +21,7 @@ import java.util.Set;
  */
 public final class WordListParser {
     private static final char BYTE_ORDER_MARK = '\uFEFF';
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private WordListParser() {
         throw new UnsupportedOperationException("Utility class");
@@ -82,8 +84,6 @@ public final class WordListParser {
         if (value == null) {
             return "";
         }
-        return value.trim()
-                .toLowerCase(Locale.ROOT)
-                .replaceAll("\\s+", " ");
+        return WHITESPACE.matcher(value.trim().toLowerCase(Locale.ROOT)).replaceAll(" ");
     }
 }

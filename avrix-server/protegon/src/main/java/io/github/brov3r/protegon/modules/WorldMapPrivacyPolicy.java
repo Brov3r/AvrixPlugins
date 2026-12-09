@@ -108,10 +108,12 @@ public final class WorldMapPrivacyPolicy {
      * Decides how an update should be delivered to one connection.
      *
      * <p>An add is sent to a visible recipient and recorded as known. A remove is sent only
-     * to a recipient that knows the symbol. A modify is forwarded only when the symbol is
-     * both known and visible; a symbol that became invisible is removed instead. A
-     * set-private notification is sent only to a recipient that knows the symbol. An
-     * unknown update is ignored without changing the known set.</p>
+     * to a recipient that knows the symbol. A modify is forwarded when the symbol is both
+     * known and visible. A modify of a previously unknown but now visible symbol is
+     * converted to an add, because clients ignore a modify for an identifier they never
+     * received. A known symbol that became invisible is removed instead. A set-private
+     * notification is sent only to a recipient that knows the symbol. An unknown update is
+     * ignored without changing the known set.</p>
      *
      * @param action  update opcode, or {@code null}
      * @param known   whether the recipient already knows the symbol
@@ -120,28 +122,31 @@ public final class WorldMapPrivacyPolicy {
      */
     public UpdateDecision decideUpdate(UpdateAction action, boolean known, boolean visible) {
         if (action == null) {
-            return new UpdateDecision(false, false, known);
+            return new UpdateDecision(false, false, false, known);
         }
 
         return switch (action) {
             case ADD -> visible
-                    ? new UpdateDecision(true, false, true)
-                    : new UpdateDecision(false, false, false);
+                    ? new UpdateDecision(true, false, false, true)
+                    : new UpdateDecision(false, false, false, false);
             case REMOVE -> known
-                    ? new UpdateDecision(true, false, false)
-                    : new UpdateDecision(false, false, false);
+                    ? new UpdateDecision(true, false, false, false)
+                    : new UpdateDecision(false, false, false, false);
             case MODIFY -> {
                 if (known && visible) {
-                    yield new UpdateDecision(true, false, true);
+                    yield new UpdateDecision(true, false, false, true);
                 }
                 if (known) {
-                    yield new UpdateDecision(false, true, false);
+                    yield new UpdateDecision(false, true, false, false);
                 }
-                yield new UpdateDecision(false, false, false);
+                if (visible) {
+                    yield new UpdateDecision(false, false, true, true);
+                }
+                yield new UpdateDecision(false, false, false, false);
             }
             case SET_PRIVATE -> known
-                    ? new UpdateDecision(true, false, false)
-                    : new UpdateDecision(false, false, false);
+                    ? new UpdateDecision(true, false, false, false)
+                    : new UpdateDecision(false, false, false, false);
         };
     }
 
@@ -259,9 +264,10 @@ public final class WorldMapPrivacyPolicy {
      *
      * @param sendPacket  whether the prepared update packet must be sent
      * @param sendRemoval whether a removal packet must be synthesized and sent
+     * @param sendAdd     whether a fresh add packet must be synthesized and sent
      * @param known       whether the symbol must be recorded as known afterwards
      */
-    public record UpdateDecision(boolean sendPacket, boolean sendRemoval, boolean known) {
+    public record UpdateDecision(boolean sendPacket, boolean sendRemoval, boolean sendAdd, boolean known) {
     }
 
     /**

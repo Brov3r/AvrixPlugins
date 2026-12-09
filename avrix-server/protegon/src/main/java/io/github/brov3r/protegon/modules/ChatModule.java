@@ -121,7 +121,12 @@ public class ChatModule extends Module {
             return false;
         }
 
-        int punishment = ModuleUtils.punishPlayer(CONFIG_SECTION, connection, player);
+        int punishment = ModuleUtils.punishPlayer(
+                CONFIG_SECTION,
+                connection,
+                player,
+                "blocked chat word '" + forbiddenWord.get() + "'"
+        );
         if (punishment == PunishType.NOTHING.ordinal()) {
             return false;
         }

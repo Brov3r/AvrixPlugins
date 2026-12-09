@@ -110,7 +110,12 @@ public class FactionGuardModule extends Module {
         }
 
         LOGGER.debug("Faction creation for '{}' sent by '{}'", username, connection.getUserName());
-        int punishment = ModuleUtils.punishPlayer(getConfigName(), connection, player);
+        int punishment = ModuleUtils.punishPlayer(
+                getConfigName(),
+                connection,
+                player,
+                "faction creation for '" + username + "' sent by '" + connection.getUserName() + "'"
+        );
         return punishment >= PunishType.KICK.ordinal();
     }
 

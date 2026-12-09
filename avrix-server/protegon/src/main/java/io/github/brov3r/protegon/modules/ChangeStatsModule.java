@@ -89,7 +89,12 @@ public class ChangeStatsModule extends Module {
             return false;
         }
 
-        int punishment = ModuleUtils.punishPlayer(getConfigName(), connection);
+        int punishment = ModuleUtils.punishPlayer(
+                getConfigName(),
+                connection,
+                "stats update for player id " + targetId + " ('" + targetPlayer.getUsername()
+                        + "') without permission"
+        );
         return punishment >= PunishType.KICK.ordinal();
     }
 

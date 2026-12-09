@@ -291,4 +291,11 @@ class InventoryGuardModuleTest {
                 .as("both transaction fields available")
                 .isTrue();
     }
+
+    @Test
+    void distanceSuspicionIncludesTheContainerTypeAndLimit() {
+        assertThat(InventoryGuardModule.distanceSuspicion(
+                ContainerID.ContainerType.Vehicle, 7.0d))
+                .isEqualTo("accessed Vehicle container beyond 7.0 tile(s)");
+    }
 }

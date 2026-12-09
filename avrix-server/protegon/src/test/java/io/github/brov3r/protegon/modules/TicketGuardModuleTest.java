@@ -97,4 +97,34 @@ class TicketGuardModuleTest {
                 .as("ticketId 0 replies to an existing ticket")
                 .isFalse();
     }
+
+    @Test
+    void identifiersBelowMinusOneAreAlwaysRejected() {
+        assertThat(TicketGuardModule.isAddTicketAllowed("Alice", -2, "Alice", true, true))
+                .as("only exactly -1 is treated as a new ticket by vanilla")
+                .isFalse();
+        assertThat(TicketGuardModule.isAddTicketAllowed("Alice", Integer.MIN_VALUE, "Alice", true, true))
+                .as("a far negative identifier is not a new ticket")
+                .isFalse();
+    }
+
+    @Test
+    void onlyStaffCanReplyButAnyNegativeOtherThanMinusOneStaysRejected() {
+        assertThat(TicketGuardModule.isAddTicketAllowed("Alice", 0, "Alice", false, true))
+                .as("reply with ticket answering rights")
+                .isTrue();
+        assertThat(TicketGuardModule.isAddTicketAllowed("Alice", -2, "Alice", false, true))
+                .as("ticket answering rights do not make a negative id valid")
+                .isFalse();
+    }
+
+    @Test
+    void suspicionStringsIdentifyTheClaimedAuthorAndOperation() {
+        assertThat(TicketGuardModule.addTicketSuspicion("Bob", 7))
+                .isEqualTo("ticket add claimed author 'Bob' for ticket 7");
+        assertThat(TicketGuardModule.addTicketSuspicion(null, -1))
+                .isEqualTo("ticket add claimed author '<all>' for ticket -1");
+        assertThat(TicketGuardModule.viewTicketsSuspicion(" "))
+                .isEqualTo("ticket view claimed author filter '<all>'");
+    }
 }

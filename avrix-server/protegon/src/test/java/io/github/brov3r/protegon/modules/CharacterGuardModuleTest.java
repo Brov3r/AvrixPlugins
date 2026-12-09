@@ -28,4 +28,13 @@ class CharacterGuardModuleTest {
                 .as("above ten")
                 .isFalse();
     }
+
+    @Test
+    void suspicionStringsCarryTheViolationAndPerkLevels() {
+        assertThat(CharacterGuardModule.createSuspicion(
+                CharacterTraitValidator.Violation.DUPLICATE_TRAIT))
+                .isEqualTo("invalid character profile: DUPLICATE_TRAIT");
+        assertThat(CharacterGuardModule.perkSyncSuspicion(1, 11, -1))
+                .isEqualTo("invalid perk sync: sneak=1, strength=11, fitness=-1");
+    }
 }

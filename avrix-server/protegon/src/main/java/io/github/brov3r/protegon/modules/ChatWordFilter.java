@@ -34,6 +34,7 @@ import java.util.regex.PatternSyntaxException;
  */
 public final class ChatWordFilter implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(ChatWordFilter.class);
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private final Set<String> whiteListWords;
     private final Set<String> blackListWords;
@@ -216,11 +217,12 @@ public final class ChatWordFilter implements AutoCloseable {
     }
 
     /**
-     * Stops the background refresh thread.
+     * Stops the background refresh thread and releases the remote HTTP client.
      */
     @Override
     public void close() {
         executor.shutdownNow();
+        remoteLoader.close();
     }
 
     private void applyRemoteEntries(Set<String> remoteEntries) {
@@ -254,7 +256,7 @@ public final class ChatWordFilter implements AutoCloseable {
     }
 
     private static List<Token> tokenize(String message) {
-        String[] rawTokens = message.trim().split("\\s+");
+        String[] rawTokens = WHITESPACE.split(message.trim());
         List<Token> tokens = new ArrayList<>(rawTokens.length);
         for (String raw : rawTokens) {
             String lowerCase = raw.toLowerCase(Locale.ROOT);

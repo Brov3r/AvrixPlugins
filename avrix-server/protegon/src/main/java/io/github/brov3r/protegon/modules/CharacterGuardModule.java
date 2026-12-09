@@ -2,6 +2,7 @@ package io.github.brov3r.protegon.modules;
 
 import io.github.brov3r.protegon.Main;
 import io.github.brov3r.protegon.enums.PunishType;
+import io.github.brov3r.protegon.utils.AdminAlert;
 import io.github.brov3r.protegon.utils.ModuleUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -152,13 +153,20 @@ public class CharacterGuardModule extends Module {
         }
 
         int punishment;
+        String suspicion = createSuspicion(violation.get());
         if (player == null) {
             punishment = configuredPunishType();
             LOGGER.warn("Character policy violation {} for '{}' without an active player slot; "
                             + "configured punishment is {}",
                     violation.get(), connection.getUserName(), punishment);
+            AdminAlert.send(
+                    getConfigName(),
+                    connection,
+                    suspicion,
+                    AdminAlert.actionName(PunishType.values()[punishment])
+            );
         } else {
-            punishment = ModuleUtils.punishPlayer(getConfigName(), connection, player);
+            punishment = ModuleUtils.punishPlayer(getConfigName(), connection, player, suspicion);
         }
 
         return punishment >= PunishType.KICK.ordinal();
@@ -195,8 +203,23 @@ public class CharacterGuardModule extends Module {
 
         LOGGER.debug("Invalid perk sync from '{}': sneak={}, strength={}, fitness={}",
                 player.getUsername(), sneakLevel, strengthLevel, fitnessLevel);
-        int punishment = ModuleUtils.punishPlayer(getConfigName(), connection, player);
+        int punishment = ModuleUtils.punishPlayer(
+                getConfigName(),
+                connection,
+                player,
+                perkSyncSuspicion(sneakLevel, strengthLevel, fitnessLevel)
+        );
         return punishment >= PunishType.KICK.ordinal();
+    }
+
+    static String createSuspicion(CharacterTraitValidator.Violation violation) {
+        return "invalid character profile: " + violation;
+    }
+
+    static String perkSyncSuspicion(int sneakLevel, int strengthLevel, int fitnessLevel) {
+        return "invalid perk sync: sneak=" + sneakLevel
+                + ", strength=" + strengthLevel
+                + ", fitness=" + fitnessLevel;
     }
 
     private static List<CharacterTraitValidator.TraitSnapshot> snapshotTraits(

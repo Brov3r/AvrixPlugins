@@ -70,7 +70,8 @@ public class ChatProvenanceGuardModule extends Module {
 
         LOGGER.warn("Player-controlled chat message from '{}' claimed Discord provenance",
                 connection.getUserName());
-        int punishment = ModuleUtils.punishPlayer(CONFIG_SECTION, connection);
+        int punishment = ModuleUtils.punishPlayer(
+                CONFIG_SECTION, connection, "player chat claimed Discord provenance");
         return punishment >= PunishType.KICK.ordinal();
     }
 

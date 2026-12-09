@@ -117,9 +117,22 @@ public class ClientCommandGuardModule extends Module {
         LOGGER.debug("Client command '{}.{}' from '{}' rejected: {}",
                 module, command, player.getUsername(), violation.get());
         int configuredPunishment = configuredPunishType();
-        int appliedPunishment = ModuleUtils.punishPlayer(getConfigName(), connection, player);
+        int appliedPunishment = ModuleUtils.punishPlayer(
+                getConfigName(),
+                connection,
+                player,
+                commandSuspicion(module, command, violation.get())
+        );
         return ClientCommandGuardValidator.shouldCancelForPunishment(configuredPunishment)
                 || ClientCommandGuardValidator.shouldCancelForPunishment(appliedPunishment);
+    }
+
+    static String commandSuspicion(
+            String module,
+            String command,
+            ClientCommandGuardValidator.Violation violation
+    ) {
+        return "client command '" + module + "." + command + "' rejected: " + violation;
     }
 
     private Optional<ClientCommandGuardValidator.Violation> findViolation(

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -11,8 +12,10 @@ import java.util.Map;
  *
  * <p>Each key owns one global bucket and one bucket per overridden packet type. A packet
  * must pass both its global bucket and, when configured, its type bucket. Exempt packets
- * bypass the buckets entirely. Violations are counted in a sliding window and escalated
- * according to the configured threshold.</p>
+ * bypass the buckets entirely. Violation episodes, not individual dropped packets, are
+ * counted in a sliding window and escalated according to the configured threshold. One
+ * continuous burst counts once, while a flood that keeps the bucket empty counts once per
+ * {@link #VIOLATION_EPISODE_MILLIS} slice.</p>
  *
  * @param <K> key type; the packet guard uses a server connection as the key
  */
@@ -21,6 +24,12 @@ public final class PacketRateGuardPolicy<K> {
      * A connection state is discarded after this much inactivity.
      */
     static final long STALE_AFTER_MILLIS = 60_000L;
+
+    /**
+     * A continuous flood counts as one violation episode per this interval.
+     */
+    static final long VIOLATION_EPISODE_MILLIS = 1_000L;
+
     private static final long PURGE_INTERVAL_MILLIS = 10_000L;
 
     /**
@@ -152,10 +161,11 @@ public final class PacketRateGuardPolicy<K> {
         }
 
         if (!exceeded) {
+            state.endViolationEpisode();
             return Outcome.ALLOW;
         }
 
-        state.addViolation(nowMillis, violationWindowMillis);
+        state.recordViolationEpisode(nowMillis, violationWindowMillis);
         boolean punish = state.violationCount() >= violationsBeforePunish;
         if (punish) {
             state.clearViolations();
@@ -165,6 +175,24 @@ public final class PacketRateGuardPolicy<K> {
             return blockOnExceed ? Outcome.DROP_AND_PUNISH : Outcome.PUNISH;
         }
         return blockOnExceed ? Outcome.DROP : Outcome.LOG_ONLY;
+    }
+
+    /**
+     * Describes the configured per-second limit for one packet type.
+     *
+     * @param packetType packet type name
+     * @return human-readable limit, including an override when one is configured
+     */
+    String limitDescription(String packetType) {
+        Integer override = overrides.get(packetType);
+        double perSecond = override == null ? globalPerSecond : override;
+        return formatRate(perSecond) + " pkt/s";
+    }
+
+    private static String formatRate(double rate) {
+        return rate == Math.rint(rate)
+                ? String.format(Locale.ROOT, "%.0f", rate)
+                : String.format(Locale.ROOT, "%.1f", rate);
     }
 
     /**
@@ -231,6 +259,8 @@ public final class PacketRateGuardPolicy<K> {
         private final List<Long> violations = new ArrayList<>();
         private long lastSeen;
         private long lastLogAt = Long.MIN_VALUE;
+        private long lastViolationAt = Long.MIN_VALUE;
+        private boolean inViolation;
 
         private ConnectionState(long nowMillis) {
             this.lastSeen = nowMillis;
@@ -247,10 +277,22 @@ public final class PacketRateGuardPolicy<K> {
                     packetType, ignored -> new RateLimiter(perSecond, perSecond, clock));
         }
 
-        private void addViolation(long nowMillis, long windowMillis) {
+        private void endViolationEpisode() {
+            inViolation = false;
+        }
+
+        private void recordViolationEpisode(long nowMillis, long windowMillis) {
+            boolean newEpisode = !inViolation
+                    || nowMillis - lastViolationAt >= VIOLATION_EPISODE_MILLIS;
+            inViolation = true;
+            if (!newEpisode) {
+                return;
+            }
+
             long cutoff = nowMillis - windowMillis;
             violations.removeIf(timestamp -> timestamp < cutoff);
             violations.add(nowMillis);
+            lastViolationAt = nowMillis;
         }
 
         private int violationCount() {

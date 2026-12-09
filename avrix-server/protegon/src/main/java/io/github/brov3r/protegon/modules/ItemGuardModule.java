@@ -95,7 +95,12 @@ public class ItemGuardModule extends Module {
         }
 
         LOGGER.debug("Item transaction with extra '{}' from '{}'", extra, player.getUsername());
-        int punishment = ModuleUtils.punishPlayer(getConfigName(), connection, player);
+        int punishment = ModuleUtils.punishPlayer(
+                getConfigName(),
+                connection,
+                player,
+                "item transaction carried forged extra '" + extra + "'"
+        );
         return punishment >= PunishType.KICK.ordinal();
     }
 

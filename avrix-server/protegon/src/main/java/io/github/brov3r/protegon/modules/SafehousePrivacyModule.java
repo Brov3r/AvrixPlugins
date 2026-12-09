@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Hides foreign safehouse coordinates, owners, and members from server clients.
@@ -42,7 +43,7 @@ public class SafehousePrivacyModule extends Module {
     private static final String OBSERVER_ROLE = "observer";
     private static final int RESYNC_INTERVAL_TICKS = 20;
     private static final double DEFAULT_MAX_DISTANCE = 64.0d;
-    private static final ThreadLocal<IConnection> METADATA_RECIPIENT = new ThreadLocal<>();
+    private static final ThreadLocal<MetadataContext> METADATA_CONTEXT = new ThreadLocal<>();
 
     private static volatile SafehousePrivacyModule active;
     private SafehousePrivacyPolicy policy;
@@ -72,6 +73,32 @@ public class SafehousePrivacyModule extends Module {
     }
 
     /**
+     * Forgets per-connection safehouse knowledge when the network session is closed.
+     *
+     * <p>A connection that never spawned a player only produces this socket-level event,
+     * so the character disconnect handler alone would leak its known set.</p>
+     *
+     * @param connection disconnected connection
+     * @param reason     disconnect reason
+     */
+    @SubscribeEvent(custom = "OnClientDisconnect")
+    public void onClientDisconnect(UdpConnection connection, String reason) {
+        forgetConnection(policy, connection);
+    }
+
+    /**
+     * Forgets the known set of a closed connection.
+     *
+     * @param current    active policy, or {@code null}
+     * @param connection closed connection
+     */
+    static void forgetConnection(SafehousePrivacyPolicy current, Object connection) {
+        if (current != null && connection != null) {
+            current.forgetConnection(connection);
+        }
+    }
+
+    /**
      * Makes the policy unreachable and clears leftover metadata context.
      */
     @Override
@@ -80,7 +107,7 @@ public class SafehousePrivacyModule extends Module {
             active = null;
         }
         policy = null;
-        METADATA_RECIPIENT.remove();
+        METADATA_CONTEXT.remove();
     }
 
     /**
@@ -125,7 +152,7 @@ public class SafehousePrivacyModule extends Module {
      */
     public static void beginMetadata(IConnection connection) {
         if (active != null && connection != null) {
-            METADATA_RECIPIENT.set(connection);
+            METADATA_CONTEXT.set(new MetadataContext(connection));
         }
     }
 
@@ -136,20 +163,23 @@ public class SafehousePrivacyModule extends Module {
      * metadata write cannot affect later {@code getSafehouseList()} calls.</p>
      */
     public static void endMetadata() {
-        METADATA_RECIPIENT.remove();
+        METADATA_CONTEXT.remove();
     }
 
     /**
      * Filters the safehouse list used by the initial login snapshot.
      *
      * <p>Without a metadata recipient the original list is returned unchanged. During a
-     * metadata write the original list is never returned, even when recipient data is
-     * missing or an unexpected error occurs, because returning it would leak foreign
-     * safehouses. The allowed list is recorded as known so the periodic resync does not
-     * send the same snapshot twice.</p>
+     * metadata write the filter runs once and every subsequent call returns the same list
+     * instance. Vanilla calls {@code getSafehouseList()} many times while writing one
+     * snapshot, so re-filtering on each call would be quadratic and could mismatch the
+     * count and the indexed reads. The original list is never returned during a metadata
+     * write, even when recipient data is missing or an unexpected error occurs, because
+     * returning it would leak foreign safehouses. The allowed list is recorded as known so
+     * the periodic resync does not send the same snapshot twice.</p>
      *
      * @param original vanilla safehouse list
-     * @return filtered copy during metadata writes, or the original list otherwise
+     * @return filtered snapshot during metadata writes, or the original list otherwise
      */
     public static ArrayList<SafeHouse> filterSnapshot(ArrayList<SafeHouse> original) {
         if (original == null) {
@@ -161,8 +191,8 @@ public class SafehousePrivacyModule extends Module {
             return original;
         }
 
-        IConnection recipient = METADATA_RECIPIENT.get();
-        if (recipient == null) {
+        MetadataContext context = METADATA_CONTEXT.get();
+        if (context == null) {
             return original;
         }
 
@@ -171,24 +201,7 @@ public class SafehousePrivacyModule extends Module {
             return new ArrayList<>();
         }
 
-        try {
-            ViewerContext context = buildViewerContext(recipient);
-            ArrayList<SafeHouse> filtered = new ArrayList<>();
-            for (SafeHouse safehouse : original) {
-                if (safehouse != null && canSee(current, context, toView(safehouse))) {
-                    filtered.add(safehouse);
-                }
-            }
-
-            for (SafeHouse safehouse : filtered) {
-                current.markKnown(recipient, safehouse.getOnlineID());
-            }
-            return filtered;
-        } catch (RuntimeException exception) {
-            LOGGER.warn("Safehouse snapshot filter failed for '{}'; suppressing the snapshot",
-                    safeUserName(recipient), exception);
-            return new ArrayList<>();
-        }
+        return context.resolve(() -> filterSafehouses(current, context.recipient(), original));
     }
 
     /**
@@ -307,6 +320,31 @@ public class SafehousePrivacyModule extends Module {
         return true;
     }
 
+    private static ArrayList<SafeHouse> filterSafehouses(
+            SafehousePrivacyPolicy current,
+            IConnection recipient,
+            ArrayList<SafeHouse> original
+    ) {
+        try {
+            ViewerContext context = buildViewerContext(recipient);
+            ArrayList<SafeHouse> filtered = new ArrayList<>();
+            for (SafeHouse safehouse : original) {
+                if (safehouse != null && canSee(current, context, toView(safehouse))) {
+                    filtered.add(safehouse);
+                }
+            }
+
+            for (SafeHouse safehouse : filtered) {
+                current.markKnown(recipient, safehouse.getOnlineID());
+            }
+            return filtered;
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Safehouse snapshot filter failed for '{}'; suppressing the snapshot",
+                    safeUserName(recipient), exception);
+            return new ArrayList<>();
+        }
+    }
+
     private void resync() {
         if (GameServer.udpEngine == null) {
             return;
@@ -317,8 +355,13 @@ public class SafehousePrivacyModule extends Module {
             return;
         }
 
+        List<UdpConnection> targets = GameServer.udpEngine.connections;
+        if (!hasFullyConnected(targets)) {
+            return;
+        }
+
         List<SafehouseEntry> entries = snapshotEntries();
-        for (UdpConnection connection : GameServer.udpEngine.connections) {
+        for (UdpConnection connection : targets) {
             if (connection == null) {
                 continue;
             }
@@ -598,6 +641,52 @@ public class SafehousePrivacyModule extends Module {
             return List.of();
         }
         return GameServer.udpEngine.connections;
+    }
+
+    /**
+     * Checks whether at least one entry is a fully connected client.
+     *
+     * @param targets server connection list
+     * @return {@code true} when a non-null fully connected connection exists
+     */
+    static boolean hasFullyConnected(List<UdpConnection> targets) {
+        if (targets == null) {
+            return false;
+        }
+
+        for (UdpConnection connection : targets) {
+            if (connection != null && connection.isFullyConnected()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Holds the metadata recipient and the single filtered snapshot built for it.
+     *
+     * <p>Vanilla reads {@code getSafehouseList()} several times while writing one
+     * metadata packet. Caching the snapshot keeps every read consistent and avoids
+     * re-running viewer resolution and filtering for each read.</p>
+     */
+    static final class MetadataContext {
+        private final IConnection recipient;
+        private ArrayList<SafeHouse> snapshot;
+
+        MetadataContext(IConnection recipient) {
+            this.recipient = recipient;
+        }
+
+        IConnection recipient() {
+            return recipient;
+        }
+
+        ArrayList<SafeHouse> resolve(Supplier<ArrayList<SafeHouse>> loader) {
+            if (snapshot == null) {
+                snapshot = loader.get();
+            }
+            return snapshot;
+        }
     }
 
     private record SafehouseEntry(int id, SafehousePrivacyPolicy.SafehouseView view) {

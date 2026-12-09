@@ -96,6 +96,21 @@ public final class PermissionUtils {
         return hasPermission(connection, moduleBypassPermission(moduleName));
     }
 
+    /**
+     * Checks an arbitrary permission node for a connection account.
+     *
+     * <p>This overload lets callers precompute a module permission with
+     * {@link #moduleBypassPermission(String)} once instead of rebuilding it for every
+     * packet.</p>
+     *
+     * @param connection     connection whose account is checked
+     * @param permissionNode permission node to evaluate
+     * @return {@code true} when the permission is explicitly granted
+     */
+    public static boolean hasConnectionPermission(UdpConnection connection, String permissionNode) {
+        return hasPermission(connection, permissionNode);
+    }
+
     private static boolean hasPermission(IsoPlayer player, String permissionNode) {
         if (player == null || permissionNode == null || permissionNode.isBlank()) {
             return false;

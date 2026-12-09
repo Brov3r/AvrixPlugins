@@ -206,6 +206,28 @@ public final class JoinPrivacyGuardPolicy {
     }
 
     /**
+     * Removes vehicle knowledge that outlived the configured TTL.
+     *
+     * <p>Knowledge is normally expired lazily by {@link #isKnownVehicle(Object, Object,
+     * long)}. This sweep removes entries for connections that never ask again and drops
+     * empty connection maps.</p>
+     *
+     * @param nowMillis current time in milliseconds
+     * @return number of removed vehicle entries
+     */
+    public synchronized int purgeExpired(long nowMillis) {
+        int removed = 0;
+        for (Map<Object, Long> vehicles : knownVehicles.values()) {
+            int before = vehicles.size();
+            vehicles.entrySet().removeIf(entry ->
+                    nowMillis - entry.getValue() > VEHICLE_KNOWLEDGE_TTL_MILLIS);
+            removed += before - vehicles.size();
+        }
+        knownVehicles.values().removeIf(Map::isEmpty);
+        return removed;
+    }
+
+    /**
      * Forgets every player and vehicle announced to one connection.
      *
      * @param connection disconnecting connection

@@ -2,7 +2,9 @@ package io.github.brov3r.protegon.modules;
 
 import io.github.brov3r.protegon.Main;
 import io.github.brov3r.protegon.enums.PunishType;
+import io.github.brov3r.protegon.utils.AdminAlert;
 import io.github.brov3r.protegon.utils.ModuleUtils;
+import io.github.brov3r.protegon.utils.PermissionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.configurate.ConfigurationNode;
@@ -13,6 +15,8 @@ import zombie.network.PacketTypes;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 
 /**
  * Enforces a server-side token-bucket limit on incoming packets.
@@ -31,6 +35,9 @@ public class PacketRateGuardModule extends Module {
     private static final int DEFAULT_VIOLATIONS_BEFORE_PUNISH = 5;
     private static final int DEFAULT_VIOLATION_WINDOW_SECONDS = 10;
     private static final long LOG_THROTTLE_MILLIS = 1000L;
+    private static final long EXEMPTION_CACHE_MILLIS = 1000L;
+    private static final String MODULE_BYPASS_PERMISSION =
+            PermissionUtils.moduleBypassPermission(CONFIG_SECTION);
 
     private static final Set<String> EXEMPT_PACKET_TYPES = Set.of(
             "Login",
@@ -55,6 +62,7 @@ public class PacketRateGuardModule extends Module {
     );
 
     private static volatile PacketRateGuardModule active;
+    private final ExemptionCache<UdpConnection> exemptionCache = new ExemptionCache<>();
     private PacketRateGuardPolicy<UdpConnection> policy;
 
     /**
@@ -83,6 +91,7 @@ public class PacketRateGuardModule extends Module {
             active = null;
         }
         policy = null;
+        exemptionCache.clear();
     }
 
     /**
@@ -140,7 +149,12 @@ public class PacketRateGuardModule extends Module {
         }
 
         long now = System.currentTimeMillis();
-        boolean exempt = ModuleUtils.isExempt(getConfigName(), connection);
+        boolean exempt = exemptionCache.get(
+                connection,
+                now,
+                EXEMPTION_CACHE_MILLIS,
+                () -> ModuleUtils.isExempt(getConfigName(), MODULE_BYPASS_PERMISSION, connection)
+        );
         PacketRateGuardPolicy.Outcome outcome = current.evaluate(
                 connection, typeName, now, exempt);
         if (!outcome.isViolation()) {
@@ -149,12 +163,30 @@ public class PacketRateGuardModule extends Module {
 
         int punishType = configuredPunishType();
         boolean punish = outcome.isPunish() && punishType >= PunishType.KICK.ordinal();
+        String suspicion = rateSuspicion(typeName, current.limitDescription(typeName));
         logViolation(current, connection, typeName, outcome, now, punishType, punish);
         if (punish) {
-            punishPlayer(connection, typeName);
+            punishPlayer(connection, typeName, suspicion);
+        } else {
+            AdminAlert.send(
+                    getConfigName(),
+                    connection,
+                    suspicion,
+                    AdminAlert.actionName(unpunishedAction(punishType))
+            );
         }
 
         return outcome.isDrop();
+    }
+
+    static String rateSuspicion(String typeName, String limitDescription) {
+        return "packet rate on " + typeName + " exceeded " + limitDescription;
+    }
+
+    private static PunishType unpunishedAction(int punishType) {
+        return punishType == PunishType.LOGGING.ordinal()
+                ? PunishType.LOGGING
+                : PunishType.NOTHING;
     }
 
     private static void logViolation(
@@ -180,15 +212,21 @@ public class PacketRateGuardModule extends Module {
         }
     }
 
-    private void punishPlayer(UdpConnection connection, String typeName) {
+    private void punishPlayer(UdpConnection connection, String typeName, String suspicion) {
         IsoPlayer player = primaryPlayer(connection);
         if (player == null) {
             LOGGER.debug("Packet rate limit exceeded by '{}' on {}, but no player is available yet",
                     safeUserName(connection), typeName);
+            AdminAlert.send(
+                    getConfigName(),
+                    connection,
+                    suspicion,
+                    AdminAlert.actionName(PunishType.NOTHING)
+            );
             return;
         }
 
-        int applied = ModuleUtils.punishPlayer(getConfigName(), connection, player);
+        int applied = ModuleUtils.punishPlayer(getConfigName(), connection, player, suspicion);
         if (applied == PunishType.NOTHING.ordinal()) {
             LOGGER.debug("Packet rate punishment was not applied to '{}'", player.getUsername());
         }
@@ -260,5 +298,66 @@ public class PacketRateGuardModule extends Module {
                 PunishType.NOTHING.ordinal(),
                 Math.min(PunishType.BAN.ordinal(), configured)
         );
+    }
+
+    /**
+     * Short-lived per-connection cache for exemption decisions.
+     *
+     * <p>Permission lookups and bypass-list deserialization are relatively expensive and
+     * would otherwise run for every packet. Keys are held weakly so state for closed
+     * connections is released automatically.</p>
+     *
+     * @param <K> connection-like key type
+     */
+    static final class ExemptionCache<K> {
+        private final Map<K, CachedDecision> decisions = new WeakHashMap<>();
+
+        /**
+         * Returns the cached decision or evaluates and stores a new one.
+         *
+         * @param key        connection-like key
+         * @param nowMillis  current time in milliseconds
+         * @param ttlMillis  how long one decision stays valid
+         * @param evaluator  exemption resolver used on a cache miss
+         * @return cached or freshly evaluated decision
+         */
+        synchronized boolean get(
+                K key,
+                long nowMillis,
+                long ttlMillis,
+                BooleanSupplier evaluator
+        ) {
+            if (key == null) {
+                return evaluator.getAsBoolean();
+            }
+
+            CachedDecision cached = decisions.get(key);
+            if (cached != null && nowMillis < cached.expiresAt()) {
+                return cached.exempt();
+            }
+
+            boolean exempt = evaluator.getAsBoolean();
+            decisions.put(key, new CachedDecision(exempt, nowMillis + Math.max(0L, ttlMillis)));
+            return exempt;
+        }
+
+        /**
+         * Forgets every cached decision.
+         */
+        synchronized void clear() {
+            decisions.clear();
+        }
+
+        /**
+         * Returns the number of currently cached keys.
+         *
+         * @return cached key count
+         */
+        synchronized int size() {
+            return decisions.size();
+        }
+
+        private record CachedDecision(boolean exempt, long expiresAt) {
+        }
     }
 }

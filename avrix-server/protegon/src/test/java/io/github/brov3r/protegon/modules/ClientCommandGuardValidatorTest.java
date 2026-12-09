@@ -271,4 +271,13 @@ class ClientCommandGuardValidatorTest {
                 .as("ban")
                 .isTrue();
     }
+
+    @Test
+    void commandSuspicionNamesTheRejectedCommandAndReason() {
+        assertThat(ClientCommandGuardModule.commandSuspicion(
+                "vehicle", "damageWindow",
+                ClientCommandGuardValidator.Violation.VEHICLE_DAMAGE_OUT_OF_RANGE))
+                .isEqualTo("client command 'vehicle.damageWindow' rejected:"
+                        + " VEHICLE_DAMAGE_OUT_OF_RANGE");
+    }
 }

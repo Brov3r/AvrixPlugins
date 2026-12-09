@@ -25,12 +25,13 @@ import java.util.Set;
  * <p>Every request is independent. A failed request is logged and skipped, while
  * word lists that were downloaded successfully are still returned.</p>
  */
-public final class RemoteWordListLoader {
+public final class RemoteWordListLoader implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(RemoteWordListLoader.class);
     private static final String TEXT_EXTENSION = ".txt";
 
     private final ChatWordFilterSettings settings;
     private final HttpClient httpClient;
+    private volatile boolean closed;
 
     /**
      * Creates a loader whose HTTP client uses the configured request timeout.
@@ -63,6 +64,30 @@ public final class RemoteWordListLoader {
         }
 
         return Collections.unmodifiableSet(entries);
+    }
+
+    /**
+     * Releases the HTTP client owned by this loader.
+     *
+     * <p>The method is idempotent. It is safe to call after a failed refresh because the
+     * client is the only resource owned by the loader.</p>
+     */
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        httpClient.close();
+    }
+
+    /**
+     * Reports whether {@link #close()} has already been called.
+     *
+     * @return {@code true} when the owned HTTP client was released
+     */
+    boolean isClosed() {
+        return closed;
     }
 
     private List<Set<String>> fetchGitHubWordLists() {

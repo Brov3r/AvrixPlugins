@@ -211,7 +211,12 @@ public class VpnModule extends Module {
             return;
         }
 
-        ModuleUtils.punishPlayer(getConfigName(), connection, current);
+        ModuleUtils.punishPlayer(
+                getConfigName(),
+                connection,
+                current,
+                "VPN/proxy detected by iphub (block=1)"
+        );
     }
 
     private static String extract(Pattern pattern, String body) {

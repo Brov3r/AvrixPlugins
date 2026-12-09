@@ -142,7 +142,12 @@ public class CombatGuardModule extends Module {
 
         LOGGER.debug("Combat packet from '{}' rejected: {}", player.getUsername(), violation);
         int configuredPunishment = configuredPunishType();
-        int appliedPunishment = ModuleUtils.punishPlayer(getConfigName(), connection, player);
+        int appliedPunishment = ModuleUtils.punishPlayer(
+                getConfigName(),
+                connection,
+                player,
+                "combat packet rejected: " + violation
+        );
         return CombatGuardValidator.shouldCancelForPunishment(configuredPunishment)
                 || CombatGuardValidator.shouldCancelForPunishment(appliedPunishment);
     }

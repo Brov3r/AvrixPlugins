@@ -82,7 +82,8 @@ public class ThunderModule extends Module {
             return false;
         }
 
-        int punishment = ModuleUtils.punishPlayer(getConfigName(), connection, player);
+        int punishment = ModuleUtils.punishPlayer(
+                getConfigName(), connection, player, "forbidden client command event.thunder");
         return punishment >= PunishType.KICK.ordinal();
     }
 }

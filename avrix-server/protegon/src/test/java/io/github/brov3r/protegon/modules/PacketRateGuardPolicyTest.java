@@ -74,16 +74,24 @@ class PacketRateGuardPolicyTest {
                 .as("initial token")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
         assertThat(policy.evaluate("connection", "Chat", 0L, false))
-                .as("violation 1")
+                .as("violation episode 1")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
-        assertThat(policy.evaluate("connection", "Chat", 0L, false))
-                .as("violation 2")
+
+        assertThat(policy.evaluate("connection", "Chat", 1_000L, false))
+                .as("refilled token")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+        assertThat(policy.evaluate("connection", "Chat", 1_000L, false))
+                .as("violation episode 2")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
-        assertThat(policy.evaluate("connection", "Chat", 0L, false))
-                .as("violation 3 reaches the threshold")
+
+        assertThat(policy.evaluate("connection", "Chat", 2_000L, false))
+                .as("refilled token")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+        assertThat(policy.evaluate("connection", "Chat", 2_000L, false))
+                .as("violation episode 3 reaches the threshold")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.DROP_AND_PUNISH);
-        assertThat(policy.evaluate("connection", "Chat", 0L, false))
-                .as("violations restart after punishment")
+        assertThat(policy.evaluate("connection", "Chat", 2_000L, false))
+                .as("the same burst does not count another violation")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
     }
 
@@ -95,10 +103,13 @@ class PacketRateGuardPolicyTest {
         assertThat(policy.evaluate("connection", "Chat", 0L, false))
                 .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
         assertThat(policy.evaluate("connection", "Chat", 0L, false))
-                .as("violation 1 without a drop")
+                .as("violation episode 1 without a drop")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.LOG_ONLY);
-        assertThat(policy.evaluate("connection", "Chat", 0L, false))
-                .as("violation 2 without a drop")
+
+        assertThat(policy.evaluate("connection", "Chat", 1_000L, false))
+                .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+        assertThat(policy.evaluate("connection", "Chat", 1_000L, false))
+                .as("violation episode 2 without a drop")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.PUNISH);
     }
 
@@ -109,17 +120,68 @@ class PacketRateGuardPolicyTest {
 
         policy.evaluate("connection", "Chat", 0L, false);
         assertThat(policy.evaluate("connection", "Chat", 0L, false))
-                .as("violation 1 at the start")
+                .as("violation episode 1 at the start")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
 
         assertThat(policy.evaluate("connection", "Chat", 2_000L, false))
                 .as("refilled bucket admits a packet")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
         assertThat(policy.evaluate("connection", "Chat", 2_000L, false))
-                .as("the old violation expired, so this is violation 1")
+                .as("the old episode expired, so this is episode 1")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
+
+        assertThat(policy.evaluate("connection", "Chat", 3_000L, false))
+                .as("refilled bucket admits another packet")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+        assertThat(policy.evaluate("connection", "Chat", 3_000L, false))
+                .as("episode 2 inside the new window")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.DROP_AND_PUNISH);
+    }
+
+    @Test
+    void oneBurstDoesNotCountEveryDroppedPacket() {
+        PacketRateGuardPolicy<String> policy = new PacketRateGuardPolicy<>(
+                1.0d, 5.0d, true, 5, 10, Map.of());
+
+        for (int packet = 0; packet < 5; packet++) {
+            assertThat(policy.evaluate("connection", "Chat", 0L, false))
+                    .as("admitted packet %s", packet + 1)
+                    .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+        }
+
+        for (int packet = 0; packet < 20; packet++) {
+            assertThat(policy.evaluate("connection", "Chat", 0L, false))
+                    .as("dropped packet %s of one burst", packet + 1)
+                    .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
+        }
+    }
+
+    @Test
+    void continuousFloodCountsOneEpisodePerSecondSlice() {
+        PacketRateGuardPolicy<String> policy = new PacketRateGuardPolicy<>(
+                1.0d, 1.0d, true, 3, 10, Map.of());
+
+        assertThat(policy.evaluate("connection", "Chat", 0L, false))
+                .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+        assertThat(policy.evaluate("connection", "Chat", 0L, false))
+                .as("episode 1")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
+        assertThat(policy.evaluate("connection", "Chat", 500L, false))
+                .as("the same one-second slice is not a new episode")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
+
+        assertThat(policy.evaluate("connection", "Chat", 1_000L, false))
+                .as("refilled token")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+        assertThat(policy.evaluate("connection", "Chat", 1_000L, false))
+                .as("episode 2 after the slice boundary")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
+
         assertThat(policy.evaluate("connection", "Chat", 2_000L, false))
-                .as("violation 2 inside the new window")
+                .as("refilled token")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+        assertThat(policy.evaluate("connection", "Chat", 2_000L, false))
+                .as("episode 3 reaches the threshold")
                 .isEqualTo(PacketRateGuardPolicy.Outcome.DROP_AND_PUNISH);
     }
 

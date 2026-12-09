@@ -64,11 +64,12 @@ public class TicketGuardModule extends Module {
     /**
      * Checks whether an add-ticket packet must be cancelled.
      *
-     * <p>A new ticket ({@code ticketId == -1}) follows the author binding. Replying to an
-     * existing ticket ({@code ticketId >= 0}) additionally requires
+     * <p>Only {@code ticketId == -1} creates a new ticket and follows the author binding.
+     * Replying to an existing ticket ({@code ticketId >= 0}) additionally requires
      * {@link Capability#AnswerTickets}; {@link Capability#CanSeeMessageForAdmin} alone
-     * does not allow a reply. Rejected packets are punished according to the configured
-     * punishment type.</p>
+     * does not allow a reply. Identifiers below {@code -1} are never valid and are always
+     * rejected. Rejected packets are punished according to the configured punishment
+     * type.</p>
      *
      * @param author     author supplied by the client
      * @param ticketId   ticket identifier, or {@code -1} for a new ticket
@@ -92,7 +93,8 @@ public class TicketGuardModule extends Module {
 
         LOGGER.warn("Ticket packet from '{}' claimed author '{}' for ticket {}",
                 connection.getUserName(), author == null ? "<all>" : author, ticketId);
-        int punishment = ModuleUtils.punishPlayer(CONFIG_SECTION, connection);
+        int punishment = ModuleUtils.punishPlayer(
+                CONFIG_SECTION, connection, addTicketSuspicion(author, ticketId));
         return punishment >= PunishType.KICK.ordinal();
     }
 
@@ -137,8 +139,10 @@ public class TicketGuardModule extends Module {
      * Checks whether an add-ticket packet is acceptable for its sender.
      *
      * <p>The author must always match the sender unless the role can manage tickets.
-     * Replying to an existing ticket additionally requires the ability to answer
-     * tickets; the admin-message capability is not enough for a reply.</p>
+     * Exactly {@code -1} creates a new ticket. Replying to an existing, non-negative
+     * ticket additionally requires the ability to answer tickets; the admin-message
+     * capability is not enough for a reply. Any identifier below {@code -1} is rejected
+     * because vanilla does not treat it as a new ticket.</p>
      *
      * @param author          author supplied by the client, or {@code null}
      * @param ticketId        ticket identifier, or {@code -1} for a new ticket
@@ -158,7 +162,11 @@ public class TicketGuardModule extends Module {
             return false;
         }
 
-        return ticketId < 0 || canAnswerTickets;
+        if (ticketId == -1) {
+            return true;
+        }
+
+        return ticketId >= 0 && canAnswerTickets;
     }
 
     /**
@@ -205,7 +213,21 @@ public class TicketGuardModule extends Module {
 
         LOGGER.warn("Ticket packet from '{}' claimed author '{}'",
                 connection.getUserName(), author == null ? "<all>" : author);
-        int punishment = ModuleUtils.punishPlayer(CONFIG_SECTION, connection);
+        int punishment = ModuleUtils.punishPlayer(
+                CONFIG_SECTION, connection, viewTicketsSuspicion(author));
         return punishment >= PunishType.KICK.ordinal();
+    }
+
+    static String addTicketSuspicion(String author, int ticketId) {
+        return "ticket add claimed author '" + displayAuthor(author)
+                + "' for ticket " + ticketId;
+    }
+
+    static String viewTicketsSuspicion(String author) {
+        return "ticket view claimed author filter '" + displayAuthor(author) + "'";
+    }
+
+    private static String displayAuthor(String author) {
+        return author == null || author.isBlank() ? "<all>" : author;
     }
 }

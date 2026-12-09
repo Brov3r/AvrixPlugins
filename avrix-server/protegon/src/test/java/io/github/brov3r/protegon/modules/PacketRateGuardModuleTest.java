@@ -2,6 +2,8 @@ package io.github.brov3r.protegon.modules;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -49,5 +51,47 @@ class PacketRateGuardModuleTest {
         assertThat(PacketRateGuardModule.shouldCancel(null, null))
                 .as("no connection or packet type")
                 .isFalse();
+    }
+
+    @Test
+    void exemptionDecisionIsCachedUntilTheShortTtlExpires() {
+        PacketRateGuardModule.ExemptionCache<String> cache =
+                new PacketRateGuardModule.ExemptionCache<>();
+        AtomicInteger evaluations = new AtomicInteger();
+
+        assertThat(cache.get("connection", 0L, 1_000L, () -> {
+            evaluations.incrementAndGet();
+            return true;
+        })).isTrue();
+        assertThat(cache.get("connection", 500L, 1_000L, () -> {
+            evaluations.incrementAndGet();
+            return false;
+        })).as("cached decision wins inside the TTL").isTrue();
+        assertThat(evaluations).hasValue(1);
+
+        assertThat(cache.get("connection", 1_000L, 1_000L, () -> {
+            evaluations.incrementAndGet();
+            return false;
+        })).as("expired decision is recomputed").isFalse();
+        assertThat(evaluations).hasValue(2);
+
+        cache.clear();
+        assertThat(cache.size()).isZero();
+    }
+
+    @Test
+    void exemptionCacheIsPerConnection() {
+        PacketRateGuardModule.ExemptionCache<String> cache =
+                new PacketRateGuardModule.ExemptionCache<>();
+
+        assertThat(cache.get("first", 0L, 1_000L, () -> true)).isTrue();
+        assertThat(cache.get("second", 0L, 1_000L, () -> false)).isFalse();
+        assertThat(cache.size()).isEqualTo(2);
+    }
+
+    @Test
+    void rateSuspicionIncludesThePacketTypeAndConfiguredLimit() {
+        assertThat(PacketRateGuardModule.rateSuspicion("DirectoryRequest", "400 pkt/s"))
+                .isEqualTo("packet rate on DirectoryRequest exceeded 400 pkt/s");
     }
 }

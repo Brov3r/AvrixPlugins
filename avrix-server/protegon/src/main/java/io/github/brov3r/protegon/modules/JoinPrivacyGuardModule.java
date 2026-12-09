@@ -1,5 +1,7 @@
 package io.github.brov3r.protegon.modules;
 
+import com.avrix.api.events.DefaultEvents;
+import com.avrix.api.events.SubscribeEvent;
 import io.github.brov3r.protegon.Main;
 import io.github.brov3r.protegon.utils.ModuleUtils;
 import org.slf4j.Logger;
@@ -33,9 +35,11 @@ public class JoinPrivacyGuardModule extends Module {
     private static final String CONFIG_SECTION = "joinPrivacyGuard";
     private static final String ADMIN_ROLE = "admin";
     private static final String OBSERVER_ROLE = "observer";
+    private static final int PURGE_INTERVAL_TICKS = 20;
 
     private static volatile JoinPrivacyGuardModule active;
     private JoinPrivacyGuardPolicy policy;
+    private int purgeTicker;
 
     /**
      * Creates the join privacy policy descriptor.
@@ -55,7 +59,29 @@ public class JoinPrivacyGuardModule extends Module {
                 Main.getConfig().node(CONFIG_SECTION, "filterVehicleOracle").getBoolean(true),
                 Main.getConfig().node(CONFIG_SECTION, "allowPrivileged").getBoolean(true)
         );
+        purgeTicker = 0;
         active = this;
+    }
+
+    /**
+     * Periodically removes expired vehicle knowledge.
+     *
+     * <p>A lazy check already discards stale identifiers when a specific vehicle is
+     * queried again. This sweep also releases knowledge of vehicles that are never queried
+     * again, so a server with many short-lived vehicle identifiers does not grow forever.</p>
+     */
+    @SubscribeEvent(DefaultEvents.ON_TICK)
+    public void onTick() {
+        JoinPrivacyGuardPolicy current = policy;
+        if (current == null || !isEnabled()) {
+            return;
+        }
+
+        if (++purgeTicker < PURGE_INTERVAL_TICKS) {
+            return;
+        }
+        purgeTicker = 0;
+        current.purgeExpired(System.currentTimeMillis());
     }
 
     /**

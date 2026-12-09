@@ -85,8 +85,9 @@ public final class SafehousePrivacyPolicy {
      * currently see.
      *
      * <p>This method does not change the known set. Call {@link #markKnown(Object, int)}
-     * after a full sync was sent and {@link #forgetKnown(Object, int)} after a release was
-     * sent, so a failed send is retried on the next resync.</p>
+     * after dispatching a full sync and {@link #forgetKnown(Object, int)} after dispatching
+     * a release. The client protocol cannot acknowledge these one-way packets, so the
+     * known set reflects dispatch rather than confirmed delivery.</p>
      *
      * @param connection receiving connection
      * @param allowed    safehouse identifiers the connection may currently see

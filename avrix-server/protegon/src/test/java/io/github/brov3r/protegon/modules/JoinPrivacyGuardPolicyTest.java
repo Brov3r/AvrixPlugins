@@ -148,6 +148,22 @@ class JoinPrivacyGuardPolicyTest {
     }
 
     @Test
+    void purgeExpiredRemovesStaleVehicleKnowledgeAndEmptyConnections() {
+        JoinPrivacyGuardPolicy policy = new JoinPrivacyGuardPolicy(true, true, true);
+        policy.recordKnownVehicle("stale", (short) 1, 0L);
+        policy.recordKnownVehicle("fresh", (short) 2, 5_000L);
+
+        int removed = policy.purgeExpired(
+                JoinPrivacyGuardPolicy.VEHICLE_KNOWLEDGE_TTL_MILLIS + 1);
+
+        assertThat(removed).as("stale vehicle entries").isEqualTo(1);
+        assertThat(policy.knownVehicleCount()).isEqualTo(1);
+        assertThat(policy.isKnownVehicle("stale", (short) 1,
+                JoinPrivacyGuardPolicy.VEHICLE_KNOWLEDGE_TTL_MILLIS + 2)).isFalse();
+        assertThat(policy.isKnownVehicle("fresh", (short) 2, 5_001L)).isTrue();
+    }
+
+    @Test
     void playerDisconnectForgetsTheProfileOnEveryConnection() {
         JoinPrivacyGuardPolicy policy = new JoinPrivacyGuardPolicy(true, true, true);
         policy.recordKnownPlayer("first", "player");
