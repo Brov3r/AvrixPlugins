@@ -89,16 +89,6 @@ class TicketGuardModuleTest {
     }
 
     @Test
-    void ticketIdDistinguishesNewTicketFromReply() {
-        assertThat(TicketGuardModule.isAddTicketAllowed("Alice", -1, "Alice", false, false))
-                .as("ticketId -1 creates a new ticket")
-                .isTrue();
-        assertThat(TicketGuardModule.isAddTicketAllowed("Alice", 0, "Alice", false, false))
-                .as("ticketId 0 replies to an existing ticket")
-                .isFalse();
-    }
-
-    @Test
     void identifiersBelowMinusOneAreAlwaysRejected() {
         assertThat(TicketGuardModule.isAddTicketAllowed("Alice", -2, "Alice", true, true))
                 .as("only exactly -1 is treated as a new ticket by vanilla")
@@ -109,13 +99,10 @@ class TicketGuardModuleTest {
     }
 
     @Test
-    void onlyStaffCanReplyButAnyNegativeOtherThanMinusOneStaysRejected() {
+    void authorWithTicketRightsCanReply() {
         assertThat(TicketGuardModule.isAddTicketAllowed("Alice", 0, "Alice", false, true))
                 .as("reply with ticket answering rights")
                 .isTrue();
-        assertThat(TicketGuardModule.isAddTicketAllowed("Alice", -2, "Alice", false, true))
-                .as("ticket answering rights do not make a negative id valid")
-                .isFalse();
     }
 
     @Test

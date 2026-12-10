@@ -207,7 +207,7 @@ class PacketRateGuardPolicyTest {
     }
 
     @Test
-    void missingInputsFailOpen() {
+    void nullPolicyInputsFailOpen() {
         PacketRateGuardPolicy<String> policy = new PacketRateGuardPolicy<>(
                 1.0d, 1.0d, true, 1, 10, Map.of());
 

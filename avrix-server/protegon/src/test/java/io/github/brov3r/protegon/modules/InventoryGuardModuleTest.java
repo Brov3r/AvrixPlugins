@@ -275,7 +275,7 @@ class InventoryGuardModuleTest {
     }
 
     @Test
-    void transactionContainerAccessFailsClosedWithoutBothFields() throws Exception {
+    void transactionContainerAccessRequiresBothFields() throws Exception {
         Field existing = InventoryGuardModule.class.getDeclaredField("CONFIG_SECTION");
 
         assertThat(InventoryGuardModule.hasTransactionContainerAccess(null, null))

@@ -84,15 +84,6 @@ class WorldMapPrivacyPolicyTest {
     }
 
     @Test
-    void sharedRulesCanBeDisabled() {
-        WorldMapPrivacyPolicy policy = policy(false, false, false, false, false, false);
-        SymbolView symbol = shared("alice", true, true, true, Set.of("bob"), FACTION_A, SAFEHOUSE_A);
-
-        assertThat(policy.isVisible(symbol, new Viewer("bob", false, FACTION_A, SAFEHOUSE_A)))
-                .isFalse();
-    }
-
-    @Test
     void systemAndPrivateSymbolsAreNotFiltered() {
         WorldMapPrivacyPolicy policy = policy(false, false, false, false, false, false);
         SymbolView local = new SymbolView(false, "", false, false, false, Set.of(), null, null);

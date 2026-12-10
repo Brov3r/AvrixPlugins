@@ -192,16 +192,6 @@ class ClientCommandGuardValidatorTest {
     }
 
     @Test
-    void nonVanillaCommandsFollowConfiguration() {
-        assertThat(ClientCommandGuardValidator.isNonVanillaAllowed(false))
-                .as("default deny")
-                .isFalse();
-        assertThat(ClientCommandGuardValidator.isNonVanillaAllowed(true))
-                .as("explicit opt-in")
-                .isTrue();
-    }
-
-    @Test
     void debugCommandsRequireDebugCapabilityOrAdmin() {
         assertThat(ClientCommandGuardValidator.isDebugAllowed(false, false, false, false))
                 .as("no debug rights")

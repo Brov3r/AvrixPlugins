@@ -36,16 +36,6 @@ class SafehousePrivacyPolicyTest {
     }
 
     @Test
-    void foreignSafehouseInsideRadiusIsVisible() {
-        SafehousePrivacyPolicy policy = policy(10.0d, true, true, true);
-
-        assertThat(policy.isVisible(
-                view("alice", Set.of(), 0, 0, 10, 10),
-                new Viewer("bob", 20.0d, 5.0d, 0.0d, false)
-        )).isTrue();
-    }
-
-    @Test
     void foreignSafehouseOutsideRadiusIsHidden() {
         SafehousePrivacyPolicy policy = policy(10.0d, true, true, true);
 

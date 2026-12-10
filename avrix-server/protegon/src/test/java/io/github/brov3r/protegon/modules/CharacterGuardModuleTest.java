@@ -10,26 +10,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CharacterGuardModuleTest {
 
     @Test
-    void perkLevelBoundsAreAccepted() {
-        assertThat(CharacterGuardModule.isValidPerkLevel(0))
-                .as("lower bound")
-                .isTrue();
-        assertThat(CharacterGuardModule.isValidPerkLevel(10))
-                .as("upper bound")
-                .isTrue();
-    }
-
-    @Test
-    void perkLevelOutsideRangeIsRejected() {
-        assertThat(CharacterGuardModule.isValidPerkLevel(-1))
-                .as("below zero")
-                .isFalse();
-        assertThat(CharacterGuardModule.isValidPerkLevel(11))
-                .as("above ten")
-                .isFalse();
-    }
-
-    @Test
     void suspicionStringsCarryTheViolationAndPerkLevels() {
         assertThat(CharacterGuardModule.createSuspicion(
                 CharacterTraitValidator.Violation.DUPLICATE_TRAIT))

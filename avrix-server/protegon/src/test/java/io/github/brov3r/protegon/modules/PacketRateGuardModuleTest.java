@@ -21,12 +21,16 @@ class PacketRateGuardModuleTest {
                 "Checksum",
                 "GoogleAuth",
                 "GoogleAuthKey",
+                "GoogleAuthRequest",
                 "PlayerConnect",
                 "CreatePlayer",
                 "RequestData",
                 "PlayerDataRequest",
                 "PlayerUpdateReliable",
                 "PlayerUpdateUnreliable",
+                "LoadPlayerProfile",
+                "ConnectedPlayer",
+                "ConnectedCoop",
                 "Ping",
                 "TimeSync"
         };
@@ -47,7 +51,7 @@ class PacketRateGuardModuleTest {
     }
 
     @Test
-    void missingInputsFailOpen() {
+    void nullConnectionAndTypeFailOpen() {
         assertThat(PacketRateGuardModule.shouldCancel(null, null))
                 .as("no connection or packet type")
                 .isFalse();

@@ -139,11 +139,15 @@ class ModerationNotificationTest {
 
     @Test
     void kickRequiresAuditAndActualKick() {
-        assertThat(ModerationNotifier.onKick("Carol", "UI_Policy_Kick", null, "127.0.0.3", 3L))
-                .as("unrelated server kick")
-                .isFalse();
         assertThat(ModerationNotifier.onUserLog("Carol", Userlog.UserlogType.Kicked, "spam", "Admin"))
                 .as("kick audit record")
+                .isTrue();
+        assertThat(ModerationNotifier.onKick(
+                "Carol", "UI_Policy_Kick", "UI_OnConnectFailed_Ping", "127.0.0.3", 3L))
+                .as("ping limiter kick is not a moderation action")
+                .isFalse();
+        assertThat(ModerationNotifier.onUserLog("Carol", Userlog.UserlogType.Kicked, "spam", "Admin"))
+                .as("re-armed kick audit record")
                 .isTrue();
         assertThat(ModerationNotifier.onKick("Carol", "UI_Policy_KickReason", "spam", "127.0.0.3", 3L))
                 .as("audited kick")
@@ -180,14 +184,14 @@ class ModerationNotificationTest {
     }
 
     @Test
-    void ipBanIsOnlyReportedForOnlinePlayer() {
+    void ipBanAndUnbanAreSkippedWithoutRunningServer() {
         assertThat(ModerationNotifier.onIpBan(
                 "127.0.0.6", "Admin", "reason", true, "Admin banned IP 127.0.0.6"))
-                .as("IP ban without an online player")
+                .as("IP ban without a running server")
                 .isFalse();
         assertThat(ModerationNotifier.onIpBan(
                 "127.0.0.6", "Admin", "reason", false, "Admin unbanned IP 127.0.0.6"))
-                .as("IP unban")
+                .as("IP unban without a running server")
                 .isFalse();
     }
 

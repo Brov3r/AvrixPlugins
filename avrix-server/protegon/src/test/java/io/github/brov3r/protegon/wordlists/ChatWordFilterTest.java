@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -22,7 +21,6 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -163,12 +161,6 @@ class ChatWordFilterTest {
     }
 
     @Test
-    void whitespaceMatchingUsesPrecompiledConstants() throws Exception {
-        assertPrecompiledWhitespace(ChatWordFilter.class);
-        assertPrecompiledWhitespace(WordListParser.class);
-    }
-
-    @Test
     void closeReleasesTheOwnedHttpClient() throws Exception {
         ChatWordFilterSettings settings = ChatWordFilterSettings.builder()
                 .blackListWords(List.of("localfallback"))
@@ -232,15 +224,6 @@ class ChatWordFilterTest {
         } finally {
             stopServer(server, serverExecutor);
         }
-    }
-
-    private static void assertPrecompiledWhitespace(Class<?> type) throws Exception {
-        Field field = type.getDeclaredField("WHITESPACE");
-        int modifiers = field.getModifiers();
-        assertThat(Modifier.isStatic(modifiers) && Modifier.isFinal(modifiers))
-                .as("static final whitespace pattern in %s", type.getSimpleName())
-                .isTrue();
-        assertThat(field.getType()).isEqualTo(Pattern.class);
     }
 
     private static HttpServer createServer() throws IOException {

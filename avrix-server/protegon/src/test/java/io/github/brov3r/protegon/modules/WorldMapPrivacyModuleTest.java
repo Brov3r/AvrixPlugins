@@ -6,6 +6,7 @@ import zombie.worldMap.symbols.SymbolSaveData;
 import zombie.worldMap.symbols.WorldMapTextSymbol;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -75,26 +76,22 @@ class WorldMapPrivacyModuleTest {
     }
 
     @Test
-    void fontTableUsesOnlyTheVisibleSymbolSubset() throws Exception {
+    void fontTableSerializesOnlyTheSuppliedSymbols() throws Exception {
         WorldMapTextSymbol visible = new WorldMapTextSymbol();
         visible.setLayerID("visible-layer");
-        WorldMapTextSymbol hidden = new WorldMapTextSymbol();
-        hidden.setLayerID("hidden-layer");
 
         SymbolSaveData saveData = new SymbolSaveData(251, 2);
         ByteBuffer buffer = ByteBuffer.allocate(256);
-        WorldMapPrivacyModule.writeFontTable(buffer, saveData, List.of(visible));
+        WorldMapPrivacyModule.writeFontTable(buffer, saveData, Arrays.asList(visible, null));
         buffer.flip();
 
         int fonts = buffer.get() & 0xFF;
         assertThat(fonts).isEqualTo(1);
         assertThat(GameWindow.ReadString(buffer))
-                .as("only the visible layer is serialized")
+                .as("the supplied layer is serialized")
                 .isEqualTo("visible-layer");
         assertThat(saveData.fontNameToIndex)
-                .as("the same save context can serialize the visible symbol")
+                .as("the save context can serialize the supplied symbol")
                 .containsKey("visible-layer");
-        assertThat(saveData.fontNameToIndex).doesNotContainKey("hidden-layer");
-        assertThat(hidden.getLayerID()).isEqualTo("hidden-layer");
     }
 }

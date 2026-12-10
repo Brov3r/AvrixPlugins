@@ -125,18 +125,18 @@ class AdminAlertTest {
     @Test
     void throttleFirstAlertPassesAndSuppressedCountIsReportedAfterTheWindow() {
         AdminAlert.Throttle throttle = new AdminAlert.Throttle(10_000L, 60_000L);
+        String key = AdminAlert.throttleKey("module", "Nick", "suspicion");
 
-        assertThat(throttle.decide("module\u0000Nick\u0000suspicion", 0L))
+        assertThat(throttle.decide(key, 0L))
                 .isEqualTo(new AdminAlert.Throttle.Decision(true, 0));
-        assertThat(throttle.decide("module\u0000Nick\u0000suspicion", 5_000L).deliver())
+        assertThat(throttle.decide(key, 5_000L).deliver())
                 .as("repeat inside the window")
                 .isFalse();
-        assertThat(throttle.decide("module\u0000Nick\u0000suspicion", 9_000L).deliver())
+        assertThat(throttle.decide(key, 9_000L).deliver())
                 .as("another repeat inside the window")
                 .isFalse();
 
-        AdminAlert.Throttle.Decision resumed = throttle.decide(
-                "module\u0000Nick\u0000suspicion", 10_000L);
+        AdminAlert.Throttle.Decision resumed = throttle.decide(key, 10_000L);
         assertThat(resumed.deliver()).isTrue();
         assertThat(resumed.suppressed()).isEqualTo(2);
 

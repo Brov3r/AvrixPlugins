@@ -36,12 +36,12 @@ class SafehousePrivacyModuleTest {
         assertThat(first).isSameAs(snapshot);
         assertThat(second).as("subsequent metadata reads reuse the same list")
                 .isSameAs(first);
-        assertThat(builds).as("the viewer is resolved and filtered only once")
+        assertThat(builds).as("the snapshot supplier runs only once")
                 .hasValue(1);
     }
 
     @Test
-    void resyncHasNoTargetsWithoutFullyConnectedConnections() {
+    void rejectsMissingOrNullConnectionEntries() {
         assertThat(SafehousePrivacyModule.hasFullyConnected(null)).isFalse();
         assertThat(SafehousePrivacyModule.hasFullyConnected(List.of())).isFalse();
         assertThat(SafehousePrivacyModule.hasFullyConnected(
