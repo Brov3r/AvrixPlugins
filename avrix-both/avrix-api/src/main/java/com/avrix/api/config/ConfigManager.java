@@ -33,6 +33,8 @@ public final class ConfigManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(ConfigManager.class);
     private static final String DEFAULT_CONFIG_FILE = "config.yml";
     private static final String DEFAULT_PLUGINS_ROOT = "plugins";
+    // Test seam: lets unit tests keep plugin files inside their @TempDir instead of the working directory.
+    private static final String PLUGINS_ROOT_PROPERTY = "avrix.plugins.root";
     private static final Map<Path, Config<?>> CACHE = new ConcurrentHashMap<>();
 
     private ConfigManager() {
@@ -375,7 +377,10 @@ public final class ConfigManager {
     }
 
     private static Path pluginRoot(String pluginId) {
-        String pluginsRoot = Objects.requireNonNullElse(Constants.PLUGINS_FOLDER_NAME, DEFAULT_PLUGINS_ROOT);
-        return Path.of(pluginsRoot, pluginId).toAbsolutePath().normalize();
+        String override = System.getProperty(PLUGINS_ROOT_PROPERTY);
+        Path root = override == null || override.isBlank()
+                ? Path.of(Objects.requireNonNullElse(Constants.PLUGINS_FOLDER_NAME, DEFAULT_PLUGINS_ROOT))
+                : Path.of(override);
+        return root.resolve(pluginId).toAbsolutePath().normalize();
     }
 }

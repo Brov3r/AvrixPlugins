@@ -3,9 +3,11 @@ package com.avrix.api.utils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import zombie.characters.IsoPlayer;
 import zombie.network.GameServer;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -18,11 +20,17 @@ import static org.mockito.Mockito.when;
 
 class TemporaryModerationUtilsTest {
 
+    private static final String PLUGINS_ROOT_PROPERTY = "avrix.plugins.root";
+
+    @TempDir
+    Path tempDirectory;
+
     private boolean previousServer;
     private List<IsoPlayer> previousPlayers;
 
     @BeforeEach
     void setUp() {
+        System.setProperty(PLUGINS_ROOT_PROPERTY, tempDirectory.resolve("plugins").toString());
         previousServer = GameServer.server;
         previousPlayers = new ArrayList<>(GameServer.Players);
         GameServer.Players.clear();
@@ -33,6 +41,7 @@ class TemporaryModerationUtilsTest {
         GameServer.server = previousServer;
         GameServer.Players.clear();
         GameServer.Players.addAll(previousPlayers);
+        System.clearProperty(PLUGINS_ROOT_PROPERTY);
     }
 
     @Test

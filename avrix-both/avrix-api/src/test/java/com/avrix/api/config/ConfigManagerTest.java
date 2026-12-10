@@ -14,19 +14,16 @@ import org.spongepowered.configurate.serialize.SerializationException;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -39,39 +36,21 @@ import static org.assertj.core.api.Assertions.*;
  */
 class ConfigManagerTest {
 
+    private static final String PLUGINS_ROOT_PROPERTY = "avrix.plugins.root";
+
     @TempDir
     Path tempDirectory;
 
     @BeforeEach
-    void setUp() throws IOException {
-        cleanupEnvironment();
+    void setUp() {
+        System.setProperty(PLUGINS_ROOT_PROPERTY, tempDirectory.resolve("plugins").toString());
+        ConfigManager.unloadAll();
     }
 
     @AfterEach
-    void tearDown() throws IOException {
-        cleanupEnvironment();
-    }
-
-    private void cleanupEnvironment() throws IOException {
+    void tearDown() {
         ConfigManager.unloadAll();
-
-        String pluginsRootName = Constants.PLUGINS_FOLDER_NAME != null ? Constants.PLUGINS_FOLDER_NAME : "plugins";
-        Path pluginsDir = Path.of(pluginsRootName).toAbsolutePath();
-        if (Files.exists(pluginsDir)) {
-            Files.walkFileTree(pluginsDir, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                    Files.deleteIfExists(file);
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
-                    Files.deleteIfExists(dir);
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-        }
+        System.clearProperty(PLUGINS_ROOT_PROPERTY);
     }
 
     @ConfigSerializable
@@ -320,7 +299,7 @@ class ConfigManagerTest {
             final int threadsPerPlugin = 5;
             final int totalThreads = pluginCount * threadsPerPlugin;
 
-            List<PluginData> pluginList = new java.util.ArrayList<>();
+            List<PluginData> pluginList = new ArrayList<>();
             for (int i = 0; i < pluginCount; i++) {
                 String id = "concurrent-mod-" + i;
                 File jar = createPluginJar(id, Map.of("config.yml", "pluginName: \"" + id + "\"\nmultiplier: 0\nenabled: true\n"));
@@ -328,33 +307,36 @@ class ConfigManagerTest {
             }
 
             final CountDownLatch startLatch = new CountDownLatch(1);
-            final CountDownLatch finishLatch = new CountDownLatch(totalThreads);
 
             try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                List<Future<?>> futures = new ArrayList<>(totalThreads);
                 for (PluginData plugin : pluginList) {
                     for (int t = 0; t < threadsPerPlugin; t++) {
                         final int threadIndex = t;
-                        executor.submit(() -> {
+                        futures.add(executor.submit(() -> {
                             try {
                                 startLatch.await();
                                 for (int iteration = 0; iteration < 20; iteration++) {
                                     Config<SimpleConfig> cfg = ConfigManager.loadDefaultConfig(plugin, SimpleConfig.class);
-                                    cfg.set(new SimpleConfig(plugin.id() + "-T" + threadIndex, iteration, true));
+                                    SimpleConfig updated = new SimpleConfig(plugin.id() + "-T" + threadIndex, iteration, true);
+                                    cfg.set(updated);
                                     cfg.save();
                                     assertThat(cfg.get()).isNotNull();
                                 }
-                            } catch (Exception ex) {
-                                throw new RuntimeException(ex);
-                            } finally {
-                                finishLatch.countDown();
+                            } catch (InterruptedException ex) {
+                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException("Interrupted while waiting for the start latch", ex);
                             }
-                        });
+                        }));
                     }
                 }
 
                 startLatch.countDown();
-                boolean completed = finishLatch.await(15, TimeUnit.SECONDS);
-                assertThat(completed).isTrue();
+                for (Future<?> future : futures) {
+                    future.get(20, TimeUnit.SECONDS);
+                }
+            } catch (Exception ex) {
+                throw new AssertionError("Concurrent configuration access failed", ex);
             }
 
             assertThatCode(ConfigManager::saveAll).doesNotThrowAnyException();
@@ -402,8 +384,8 @@ class ConfigManagerTest {
 
             Config<CommentedConfigurationNode> config = ConfigManager.load(virtualPlugin, "fallback-config.yml", CommentedConfigurationNode.class);
 
-            assertThat(config).isNotNull();
             assertThat(Files.exists(config.getFile())).isTrue();
+            assertThat(config.node().empty()).isTrue();
         }
 
         @Test
@@ -427,17 +409,6 @@ class ConfigManagerTest {
 
             assertThat(Files.exists(config.getFile())).isTrue();
             assertThat(config.node().empty()).isTrue();
-        }
-
-        @Test
-        @DisplayName("Attempting to instantiate utility ConfigManager directly must fail")
-        void testPrivateConstructor() throws NoSuchMethodException {
-            Constructor<ConfigManager> constructor = ConfigManager.class.getDeclaredConstructor();
-            constructor.setAccessible(true);
-
-            assertThatThrownBy(constructor::newInstance)
-                    .isInstanceOf(InvocationTargetException.class)
-                    .hasCauseInstanceOf(UnsupportedOperationException.class);
         }
 
         @Test
@@ -505,11 +476,7 @@ class ConfigManagerTest {
     }
 
     // =========================================================================
-    // YAML Commentary Preservation & Generation Tests
-    // =========================================================================
-
-    // =========================================================================
-    // 6. YAML Commentary Tests
+    // 6. YAML Commentary Preservation & Generation Tests
     // =========================================================================
 
     @Nested

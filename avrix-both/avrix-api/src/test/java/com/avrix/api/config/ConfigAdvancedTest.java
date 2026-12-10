@@ -19,7 +19,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -38,17 +37,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("Advanced Config System Tests")
 class ConfigAdvancedTest {
 
+    private static final String PLUGINS_ROOT_PROPERTY = "avrix.plugins.root";
+
     @TempDir
     Path tempDirectory;
 
     @BeforeEach
-    void setUp() throws IOException {
-        cleanupEnvironment();
+    void setUp() {
+        System.setProperty(PLUGINS_ROOT_PROPERTY, tempDirectory.resolve("plugins").toString());
+        ConfigManager.unloadAll();
     }
 
     @AfterEach
-    void tearDown() throws IOException {
-        cleanupEnvironment();
+    void tearDown() {
+        ConfigManager.unloadAll();
+        System.clearProperty(PLUGINS_ROOT_PROPERTY);
     }
 
     @Test
@@ -252,25 +255,10 @@ class ConfigAdvancedTest {
     void shouldHandleMissingTypedResource() {
         PluginData plugin = createPluginData("empty-typed-plugin", createPluginJar("empty-typed-plugin", Map.of()));
 
-        assertThatCode(() -> ConfigManager.loadDefaultConfig(plugin, TestConfig.class))
-                .doesNotThrowAnyException();
-    }
+        Config<TestConfig> config = ConfigManager.loadDefaultConfig(plugin, TestConfig.class);
 
-    private void cleanupEnvironment() throws IOException {
-        ConfigManager.unloadAll();
-
-        String pluginsRootName = Constants.PLUGINS_FOLDER_NAME != null ? Constants.PLUGINS_FOLDER_NAME : "plugins";
-        Path pluginsDir = Path.of(pluginsRootName).toAbsolutePath();
-        if (!Files.exists(pluginsDir)) {
-            return;
-        }
-
-        try (var paths = Files.walk(pluginsDir)) {
-            List<Path> sorted = paths.sorted((left, right) -> right.getNameCount() - left.getNameCount()).toList();
-            for (Path path : sorted) {
-                Files.deleteIfExists(path);
-            }
-        }
+        assertThat(config.getFile()).exists();
+        assertThat(config.get()).isNotNull();
     }
 
     private File createPluginJar(String pluginId, Map<String, String> entries) {

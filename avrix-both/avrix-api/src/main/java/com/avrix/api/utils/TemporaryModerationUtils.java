@@ -44,8 +44,6 @@ import java.util.function.BiConsumer;
 public final class TemporaryModerationUtils {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TemporaryModerationUtils.class);
-    private static final Path STATE_FILE = ConfigManager.resolvePath(
-            "avrix-api", "temporary-moderation.properties");
 
     private static final Map<String, TemporaryEntry> BANS = new ConcurrentHashMap<>();
     private static final Map<String, TemporaryEntry> STEAM_BANS = new ConcurrentHashMap<>();
@@ -666,19 +664,20 @@ public final class TemporaryModerationUtils {
      * Loads persisted temporary moderation entries.
      */
     private static synchronized void loadState() {
-        if (!Files.isRegularFile(STATE_FILE)) {
+        Path stateFile = stateFile();
+        if (!Files.isRegularFile(stateFile)) {
             return;
         }
 
         Properties properties = new Properties();
-        try (InputStream input = Files.newInputStream(STATE_FILE)) {
+        try (InputStream input = Files.newInputStream(stateFile)) {
             properties.load(input);
             loadEntries(properties, "ban", BANS);
             loadEntries(properties, "steamban", STEAM_BANS);
             loadEntries(properties, "ipban", IP_BANS);
             loadEntries(properties, "mute", MUTES);
         } catch (IOException | RuntimeException ex) {
-            LOGGER.error("Failed to load temporary moderation state from '{}'", STATE_FILE, ex);
+            LOGGER.error("Failed to load temporary moderation state from '{}'", stateFile, ex);
         }
     }
 
@@ -724,8 +723,9 @@ public final class TemporaryModerationUtils {
         writeEntries(properties, "ipban", IP_BANS);
         writeEntries(properties, "mute", MUTES);
 
+        Path stateFile = stateFile();
         try {
-            Path parent = STATE_FILE.getParent();
+            Path parent = stateFile.getParent();
             if (parent != null) {
                 Files.createDirectories(parent);
             }
@@ -735,17 +735,21 @@ public final class TemporaryModerationUtils {
                     properties.store(output, "Avrix temporary moderation state");
                 }
                 try {
-                    Files.move(temporary, STATE_FILE,
+                    Files.move(temporary, stateFile,
                             StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 } catch (AtomicMoveNotSupportedException ex) {
-                    Files.move(temporary, STATE_FILE, StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(temporary, stateFile, StandardCopyOption.REPLACE_EXISTING);
                 }
             } finally {
                 Files.deleteIfExists(temporary);
             }
         } catch (IOException ex) {
-            LOGGER.error("Failed to save temporary moderation state to '{}'", STATE_FILE, ex);
+            LOGGER.error("Failed to save temporary moderation state to '{}'", stateFile, ex);
         }
+    }
+
+    private static Path stateFile() {
+        return ConfigManager.resolvePath("avrix-api", "temporary-moderation.properties");
     }
 
     /**
