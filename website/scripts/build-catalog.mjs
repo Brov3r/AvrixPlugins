@@ -52,44 +52,57 @@ installFetchCache(globalThis.fetch);
 const registry = JSON.parse(await readFile(sourcesPath, 'utf8'));
 const repositorySlugs = [...(registry.sources || [])];
 const topic = registry.discoverTopic;
+const DISCOVER_PAGE_SIZE = 100;
+const DISCOVER_MAX_PAGES = 10;
 
 async function discoverTopicRepositories(name) {
     if (!name) return [];
 
+    const known = new Set((registry.sources || []).map((slug) => String(slug).toLowerCase()));
+    const allowlist = Array.isArray(registry.discoverAllowlist)
+        ? new Set(registry.discoverAllowlist.map((slug) => String(slug).toLowerCase()))
+        : null;
+    const discovered = [];
+
     try {
-        const response = await fetch(
-            `https://api.github.com/search/repositories?q=topic:${encodeURIComponent(name)}&per_page=100`,
-            {
-                headers: {
-                    Accept: 'application/vnd.github+json',
-                    'X-GitHub-Api-Version': '2022-11-28'
+        for (let page = 1; page <= DISCOVER_MAX_PAGES; page += 1) {
+            const response = await fetch(
+                `https://api.github.com/search/repositories?q=topic:${encodeURIComponent(name)}&per_page=${DISCOVER_PAGE_SIZE}&page=${page}`,
+                {
+                    headers: {
+                        Accept: 'application/vnd.github+json',
+                        'X-GitHub-Api-Version': '2022-11-28'
+                    }
                 }
+            );
+            if (!response.ok) {
+                console.warn(`Topic discovery failed with ${response.status}`);
+                break;
             }
-        );
-        if (!response.ok) {
-            console.warn(`Topic discovery failed with ${response.status}`);
-            return [];
-        }
 
-        const data = await response.json();
-        const known = new Set((registry.sources || []).map((slug) => String(slug).toLowerCase()));
-        const allowlist = Array.isArray(registry.discoverAllowlist)
-            ? new Set(registry.discoverAllowlist.map((slug) => String(slug).toLowerCase()))
-            : null;
+            const data = await response.json();
+            const items = Array.isArray(data.items) ? data.items : [];
 
-        return (data.items || [])
-            .filter((repo) => !repo.archived && !repo.disabled && !repo.fork)
-            .filter((repo) => !allowlist || allowlist.has(String(repo.full_name).toLowerCase()))
-            .map((repo) => {
-                if (!known.has(String(repo.full_name).toLowerCase())) {
-                    console.log(`Discovered via topic "${name}" (review before relying on it): ${repo.full_name}`);
+            for (const repo of items) {
+                if (repo.archived || repo.disabled || repo.fork) continue;
+
+                const fullName = String(repo.full_name ?? '');
+                if (allowlist && !allowlist.has(fullName.toLowerCase())) continue;
+
+                if (!known.has(fullName.toLowerCase())) {
+                    console.log(`Discovered via topic "${name}" (review before relying on it): ${fullName}`);
                 }
-                return repo.full_name;
-            });
+
+                discovered.push(fullName);
+            }
+
+            if (items.length < DISCOVER_PAGE_SIZE) break;
+        }
     } catch (error) {
         console.warn('Topic discovery failed', error);
-        return [];
     }
+
+    return discovered;
 }
 
 repositorySlugs.push(...await discoverTopicRepositories(topic));
@@ -133,6 +146,8 @@ if (!models.length) {
 const catalog = mergeModels(models);
 
 const shaCachePath = join(CATALOG_CACHE_DIR, 'sha256.json');
+const MAX_ASSET_BYTES = 50 * 1024 * 1024;
+const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 let shaCache = {};
 
 try {
@@ -147,8 +162,17 @@ function shaKey(jar) {
 
 async function checksumFor(item) {
     const jar = item.jar;
+    const digest = String(jar.digest ?? '').replace(/^sha256:/i, '');
+
+    if (SHA256_PATTERN.test(digest)) return digest.toLowerCase();
+
     const cached = shaCache[shaKey(jar)];
-    if (/^[0-9a-f]{64}$/i.test(cached ?? '')) return cached.toLowerCase();
+    if (SHA256_PATTERN.test(cached ?? '')) return cached.toLowerCase();
+
+    if (jar.size > MAX_ASSET_BYTES) {
+        console.warn(`Skipping SHA-256 for ${jar.name}: asset is larger than ${MAX_ASSET_BYTES} bytes`);
+        return null;
+    }
 
     const sumsAsset = item.latest.assets.find((asset) => asset.name.toLowerCase() === 'sha256sums.txt');
 
@@ -181,8 +205,12 @@ async function checksumFor(item) {
 
 await mapLimit(catalog.items.filter((item) => item.latest && item.jar), 4, async (item) => {
     try {
-        item.jar.sha256 = await checksumFor(item);
-        shaCache[shaKey(item.jar)] = item.jar.sha256;
+        const sha256 = await checksumFor(item);
+
+        if (sha256) {
+            item.jar.sha256 = sha256;
+            shaCache[shaKey(item.jar)] = sha256;
+        }
     } catch (error) {
         console.warn(`Could not compute SHA-256 for ${item.jar.name}`, error);
     }
@@ -236,7 +264,7 @@ const snapshotItems = catalog.items.map((item) => {
             publishedAt: release.publishedAt,
             prerelease: release.prerelease,
             htmlUrl: release.htmlUrl,
-            assets: isLatest ? (release.assets || []).filter(isJarAsset) : []
+            assets: (release.assets || []).filter(isJarAsset)
         };
     });
 

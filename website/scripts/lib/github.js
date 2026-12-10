@@ -59,7 +59,8 @@ function normalizeRelease(raw, repo) {
             name: asset.name || '',
             size: asset.size || 0,
             downloads: asset.download_count || 0,
-            url: asset.browser_download_url || ''
+            url: asset.browser_download_url || '',
+            digest: asset.digest || ''
         }))
     };
 }

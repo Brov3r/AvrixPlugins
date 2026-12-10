@@ -11,12 +11,9 @@ export const API_VERSION = '2022-11-28';
 
 export const DEFAULT_REPO = { owner: 'Brov3r', name: 'AvrixPlugins' };
 export const AVRIX_REPO = { owner: 'Brov3r', name: 'Avrix' };
-export const AVRIX_API_REPO = { owner: 'Brov3r', name: 'Avrix-API' };
 
 export const AVRIX_URL = 'https://github.com/Brov3r/Avrix';
-export const AVRIX_API_URL = 'https://github.com/Brov3r/Avrix-API';
 export const LOADER_RELEASES_URL = 'https://github.com/Brov3r/Avrix/releases';
-export const API_RELEASES_URL = 'https://github.com/Brov3r/Avrix-API/releases';
 export const STEAM_URL = 'https://store.steampowered.com/app/108600/Project_Zomboid/';
 export const JAVA_DOWNLOAD_URL = 'https://www.oracle.com/java/technologies/downloads/';
 

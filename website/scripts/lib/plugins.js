@@ -2,9 +2,9 @@
  * Discovers plugin modules directly from the repository tree.
  *
  * A module is any directory with src/main/resources/metadata.yml located at
- * the repository root or inside avrix-client / avrix-server. Everything shown
- * on the site is derived from metadata.yml and README.md, so adding a module
- * requires no changes in the website sources.
+ * the repository root or inside avrix-both / avrix-client / avrix-server.
+ * Everything shown on the site is derived from metadata.yml and README.md, so
+ * adding a module requires no changes in the website sources.
  */
 
 import { mapLimit } from './cache.js';
@@ -13,7 +13,7 @@ import { PLUGINS_CACHE_PREFIX, RELEASES_CACHE_TTL } from './config.js';
 import { fetchPluginInfo, resolveImages, resolveVideos, sideFromEnvironment } from './plugin-info.js';
 import { colorForKey, titleize } from './util.js';
 
-const MODULE_METADATA = /^(?:src\/main\/resources\/metadata\.yml|(?:(?:avrix-client|avrix-server|avrix-libs)\/[^/]+|[^/]+)\/src\/main\/resources\/metadata\.yml)$/;
+const MODULE_METADATA = /^(?:src\/main\/resources\/metadata\.yml|(?:(?:avrix-both|avrix-client|avrix-server)\/[^/]+|[^/]+)\/src\/main\/resources\/metadata\.yml)$/;
 
 function sourceForPath(path) {
     return path === 'src/main/resources/metadata.yml'
@@ -101,7 +101,7 @@ async function loadPlugin(repo, source, paths) {
         name,
         source,
         side: sideFromEnvironment(metadata.environment)
-            || (source.startsWith('avrix-libs/') ? 'both' : 'other'),
+            || (source.startsWith('avrix-both/') ? 'both' : 'other'),
         glyph: name.charAt(0).toUpperCase(),
         color: colorForKey(id),
         tagline: metadata.description || info.intro || '',

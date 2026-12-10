@@ -3,8 +3,7 @@
  */
 
 export const DEFAULT_SOURCES = [
-    'Brov3r/AvrixPlugins',
-    'Brov3r/Avrix-API'
+    'Brov3r/AvrixPlugins'
 ];
 
 /**

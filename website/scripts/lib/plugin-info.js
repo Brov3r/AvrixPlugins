@@ -250,7 +250,7 @@ export function applyPluginInfo(plugin, info) {
     if (info.icon) plugin.icon = info.icon;
 
     plugin.side = sideFromEnvironment(metadata.environment)
-        || (String(info.source || plugin.source || '').startsWith('avrix-libs/') ? 'both' : '')
+        || (/^avrix-both\//.test(String(info.source || plugin.source || '')) ? 'both' : '')
         || plugin.side
         || 'other';
     plugin.glyph = String(plugin.name || '?').charAt(0).toUpperCase();
@@ -269,7 +269,7 @@ export function applyPluginInfo(plugin, info) {
 
 /**
  * Finds the module path for a plugin identifier using the repository
- * conventions (client, server or root module).
+ * conventions (client, server, both or root module).
  *
  * @param {{owner: string, name: string}} repo repository to inspect
  * @param {string} id plugin identifier
@@ -279,7 +279,7 @@ export async function findPluginSource(repo, id) {
     const key = String(id ?? '').trim();
     if (!key) return null;
 
-    const candidates = ['', `avrix-client/${key}`, `avrix-server/${key}`, `avrix-libs/${key}`, key];
+    const candidates = ['', `avrix-client/${key}`, `avrix-server/${key}`, `avrix-both/${key}`, key];
     for (const source of candidates) {
         const text = await fetchText(rawUrl(repo, metadataPathFor({ source })));
         if (text) return source;
