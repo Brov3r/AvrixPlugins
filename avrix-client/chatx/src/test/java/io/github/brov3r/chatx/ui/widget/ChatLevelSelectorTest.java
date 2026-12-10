@@ -32,4 +32,17 @@ class ChatLevelSelectorTest {
         assertThat(ChatLevelSelector.nextLevel(LEVELS, ChatEntry.Level.YELL))
                 .isEqualTo(ChatEntry.Level.ALL);
     }
+
+    @Test
+    void emptyLevelsKeepTheCurrentLevel() {
+        assertThat(ChatLevelSelector.nextLevel(List.of(), ChatEntry.Level.SAY))
+                .isEqualTo(ChatEntry.Level.SAY);
+    }
+
+    @Test
+    void unknownCurrentLevelFallsBackToTheFirstAvailableOne() {
+        assertThat(ChatLevelSelector.nextLevel(
+                List.of(ChatEntry.Level.SAY, ChatEntry.Level.ADMIN), ChatEntry.Level.WHISPER))
+                .isEqualTo(ChatEntry.Level.SAY);
+    }
 }

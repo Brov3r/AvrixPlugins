@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 class ChatHistoryTest {
     private final ChatEntry message = new ChatEntry(ChatEntry.Role.SERVER, "12:00",
@@ -34,7 +35,9 @@ class ChatHistoryTest {
         assertThat(main.bounds()).isEqualTo(area);
         var admin = panel.addIconTab("Admin", new ChatLogPanel(List.of(), settings), 1);
         panel.layout(area);
-        assertThat(main.bounds().y()).isGreaterThan(0);
+        float stripHeight = panel.children().getFirst().bounds().height();
+        assertThat(main.bounds().y()).isCloseTo(stripHeight, within(0.01f));
+        assertThat(main.bounds().height()).isCloseTo(area.height() - stripHeight, within(0.01f));
         panel.removeTab(admin);
         panel.layout(area);
         assertThat(main.bounds()).isEqualTo(area);
@@ -52,15 +55,15 @@ class ChatHistoryTest {
         bottom = log.scrollY();
         Rect smaller = new Rect(0, 0, 200, 40);
         log.layout(smaller);
-        assertThat(log.scrollY()).isEqualTo(bottom + 40);
+        assertThat(log.scrollY()).isCloseTo(bottom + 40, within(0.01f));
         log.setScroll(0, 15);
         log.addMessage(message);
         log.layout(smaller);
-        assertThat(log.scrollY()).isEqualTo(15);
+        assertThat(log.scrollY()).isCloseTo(15, within(0.01f));
     }
 
     @Test
-    void closedHistoryIsTransparentAndIncomingMessagesRestartItsTimer(@TempDir Path temp) {
+    void closedHistoryIsTransparentToInputAndIncomingMessagesRestartItsTimer(@TempDir Path temp) {
         ChatHistoryOverlay overlay = new ChatHistoryOverlay(settings(temp));
         overlay.showMessages(List.of(message), area, 2);
         assertThat(overlay.surfaceStyle()).isNull();
@@ -76,7 +79,7 @@ class ChatHistoryTest {
     }
 
     @Test
-    void appendingAtTheHistoryLimitKeepsRetainedRows(@TempDir Path temp) {
+    void incrementalUpdatesReuseRowsWithinTheHistoryLimit(@TempDir Path temp) {
         ChatDisplaySettings settings = settings(temp);
         settings.setHistoryLimit(3);
         ChatHistoryOverlay overlay = new ChatHistoryOverlay(settings);
@@ -92,6 +95,17 @@ class ChatHistoryTest {
         assertThat(after.get(0)).isSameAs(before.get(1));
         assertThat(after.get(1)).isSameAs(before.get(2));
         assertThat(after.get(2)).isNotIn(before);
+    }
+
+    @Test
+    void historyLimitDropsOldestRows(@TempDir Path temp) {
+        ChatDisplaySettings settings = settings(temp);
+        settings.setHistoryLimit(2);
+        ChatHistoryOverlay overlay = new ChatHistoryOverlay(settings);
+
+        overlay.showMessages(List.of(message("first"), message("second"), message("third")), area, 5);
+
+        assertThat(rows(overlay)).hasSize(2);
     }
 
     @Test

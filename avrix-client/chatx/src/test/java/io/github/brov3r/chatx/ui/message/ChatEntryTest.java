@@ -1,6 +1,5 @@
 package io.github.brov3r.chatx.ui.message;
 
-import com.lixui.graphics.Color;
 import com.avrix.api.localization.PluginTranslations;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -8,6 +7,7 @@ import zombie.core.Translator;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -68,21 +68,25 @@ class ChatEntryTest {
     }
 
     private static void assertEnglishLabels() {
+        assertThat(ChatEntry.Level.values()).hasSize(7);
         assertThat(ChatEntry.Level.ALL.label()).isEqualTo("ALL");
         assertThat(ChatEntry.Level.SAY.label()).isEqualTo("Say");
         assertThat(ChatEntry.Level.ADMIN.label()).isEqualTo("Admin");
         assertThat(ChatEntry.Level.SAFEHOUSE.label()).isEqualTo("Safehouse");
         assertThat(ChatEntry.Level.FACTION.label()).isEqualTo("Faction");
         assertThat(ChatEntry.Level.WHISPER.label()).isEqualTo("Whisper");
+        assertThat(ChatEntry.Level.YELL.label()).isEqualTo("Yell");
     }
 
     @Test
     void rolesExposeDistinctColorsAndIcons() {
-        assertThat(ChatEntry.Role.PLAYER.color()).isNotEqualTo(ChatEntry.Role.ADMIN.color());
-        assertThat(ChatEntry.Role.SERVER.color()).isNotEqualTo(ChatEntry.Role.PLAYER.color());
-        assertThat(ChatEntry.Role.PLAYER.iconName()).isNotBlank();
-        assertThat(ChatEntry.Role.ADMIN.iconName()).isNotBlank();
-        assertThat(ChatEntry.Role.SERVER.iconName()).isNotBlank();
-        assertThat(ChatEntry.Role.PLAYER.color()).isInstanceOf(Color.class);
+        assertThat(ChatEntry.Role.values()).allSatisfy(role -> {
+            assertThat(role.iconName()).isNotBlank();
+            assertThat(role.color()).isNotNull();
+        });
+        assertThat(Arrays.stream(ChatEntry.Role.values()).map(ChatEntry.Role::iconName).toList())
+                .doesNotHaveDuplicates();
+        assertThat(Arrays.stream(ChatEntry.Role.values()).map(role -> role.color().toRgba()).toList())
+                .doesNotHaveDuplicates();
     }
 }

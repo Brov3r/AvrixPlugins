@@ -24,9 +24,18 @@ class ChatSettingsPanelTest {
         List<NumberStepper> steppers = new ArrayList<>();
         collect(panel.content(), steppers);
 
-        assertThat(steppers).anySatisfy(stepper -> assertThat(stepper.minimum()).isEqualTo(10));
-        assertThat(steppers).anySatisfy(
-                stepper -> assertThat(stepper.maximum()).isEqualTo(ChatDisplaySettings.MAX_HISTORY_LIMIT));
+        assertThat(steppers).hasSize(5);
+        assertStepper(steppers.get(0), 10, 100, 5);
+        assertStepper(steppers.get(1), 0, 100, 5);
+        assertStepper(steppers.get(2), 20, ChatDisplaySettings.MAX_HISTORY_LIMIT, 10);
+        assertStepper(steppers.get(3), 1, 30, 1);
+        assertStepper(steppers.get(4), 10, 100, 5);
+    }
+
+    private static void assertStepper(NumberStepper stepper, double minimum, double maximum, double step) {
+        assertThat(stepper.minimum()).isEqualTo(minimum);
+        assertThat(stepper.maximum()).isEqualTo(maximum);
+        assertThat(stepper.step()).isEqualTo(step);
     }
 
     private static void collect(Widget widget, List<NumberStepper> steppers) {

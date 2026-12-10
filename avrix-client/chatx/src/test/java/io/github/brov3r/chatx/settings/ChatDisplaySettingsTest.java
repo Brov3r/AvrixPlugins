@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -17,37 +18,28 @@ class ChatDisplaySettingsTest {
     @Test
     void colorListenersObserveTheNewValue(@TempDir Path temp) {
         ChatDisplaySettings settings = settings(temp);
-        AtomicReference<Color> observed = new AtomicReference<>();
-        settings.addListener(() -> observed.set(settings.roleColor(ChatEntry.Role.PLAYER)));
 
         Color player = Color.hex("#112233");
-        settings.setPlayerColor(player);
-        assertThat(observed.get()).isEqualTo(player);
+        assertNotified(settings, () -> settings.roleColor(ChatEntry.Role.PLAYER),
+                () -> settings.setPlayerColor(player), player);
 
-        settings.addListener(() -> observed.set(settings.roleColor(ChatEntry.Role.ADMIN)));
         Color admin = Color.hex("#223344");
-        settings.setAdminColor(admin);
-        assertThat(observed.get()).isEqualTo(admin);
+        assertNotified(settings, () -> settings.roleColor(ChatEntry.Role.ADMIN),
+                () -> settings.setAdminColor(admin), admin);
 
-        settings.addListener(() -> observed.set(settings.roleColor(ChatEntry.Role.SERVER)));
         Color server = Color.hex("#334455");
-        settings.setServerColor(server);
-        assertThat(observed.get()).isEqualTo(server);
+        assertNotified(settings, () -> settings.roleColor(ChatEntry.Role.SERVER),
+                () -> settings.setServerColor(server), server);
 
-        settings.addListener(() -> observed.set(settings.timeColor()));
         Color time = Color.hex("#445566");
-        settings.setTimeColor(time);
-        assertThat(observed.get()).isEqualTo(time);
+        assertNotified(settings, settings::timeColor, () -> settings.setTimeColor(time), time);
 
-        settings.addListener(() -> observed.set(settings.textColor()));
         Color text = Color.hex("#556677");
-        settings.setTextColor(text);
-        assertThat(observed.get()).isEqualTo(text);
+        assertNotified(settings, settings::textColor, () -> settings.setTextColor(text), text);
 
-        settings.addListener(() -> observed.set(settings.levelColor(ChatEntry.Level.SAY)));
         Color level = Color.hex("#667788");
-        settings.setLevelColor(ChatEntry.Level.SAY, level);
-        assertThat(observed.get()).isEqualTo(level);
+        assertNotified(settings, () -> settings.levelColor(ChatEntry.Level.SAY),
+                () -> settings.setLevelColor(ChatEntry.Level.SAY, level), level);
     }
 
     @Test
@@ -89,8 +81,19 @@ class ChatDisplaySettingsTest {
         settings.setHistoryOpacity(0.01f);
         assertThat(settings.opacity()).isEqualTo(0.1f);
         assertThat(settings.historyOpacity()).isEqualTo(0.1f);
-        assertThat(ChatDisplaySettings.MIN_OPACITY_PERCENT).isEqualTo(10);
-        assertThat(ChatDisplaySettings.MIN_HISTORY_OPACITY_PERCENT).isEqualTo(10);
+    }
+
+    private static void assertNotified(
+            ChatDisplaySettings settings, Supplier<Color> current, Runnable change, Color expected) {
+        AtomicReference<Color> observed = new AtomicReference<>();
+        Runnable listener = () -> observed.set(current.get());
+        settings.addListener(listener);
+        try {
+            change.run();
+            assertThat(observed.get()).isEqualTo(expected);
+        } finally {
+            settings.removeListener(listener);
+        }
     }
 
     private static ChatDisplaySettings settings(Path temp) {

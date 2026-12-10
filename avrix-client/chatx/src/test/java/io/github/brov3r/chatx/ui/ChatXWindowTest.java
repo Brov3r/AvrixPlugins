@@ -21,5 +21,12 @@ class ChatXWindowTest {
                 .isTrue();
         assertThat(ChatXWindow.nextSlowModeTime(true, ChatSender.isChatMessage("hello"), now, 3_000L, next))
                 .isEqualTo(now + 3_000L);
+
+        assertThat(ChatSender.isChatMessage("/say hi")).isTrue();
+        assertThat(ChatXWindow.shouldBlockForSlowMode(true, ChatSender.isChatMessage("/say hi"), now, next))
+                .isTrue();
+        assertThat(ChatXWindow.nextSlowModeTime(
+                true, ChatSender.isChatMessage("/say hi"), now, 3_000L, next))
+                .isEqualTo(now + 3_000L);
     }
 }
