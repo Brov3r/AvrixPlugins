@@ -1,11 +1,13 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Button from '../components/Button.astro';
+import CodeBlock from '../components/CodeBlock.astro';
 import Icon from '../components/Icon.astro';
 import Text from '../components/Text.astro';
 import { getSnapshot, versionOf } from '../lib/catalog';
 import { createTranslator, localePath, type Lang } from '../lib/i18n';
 import {
+    AVRIX_DOCS_URL,
     JAVA_DOWNLOAD_URL,
     LOADER_RELEASES_URL,
     STEAM_URL,
@@ -22,11 +24,21 @@ const snapshot = getSnapshot();
 const loader = snapshot.externals?.loader;
 const loaderUrl = loader?.url ?? LOADER_RELEASES_URL;
 const items = snapshot.items;
-const byId = (id: string) => items.find((item) => item.id === id);
-const chatx = byId('chatx') ?? items.find((item) => item.plugin.side === 'client');
-const protegon = byId('protegon') ?? items.find((item) => item.plugin.side === 'server');
-const richmessages = byId('richmessages') ?? protegon;
-const version = (item: typeof chatx) => (item?.latest ? versionOf(item.latest) : '') || '1.0.0';
+const clientExamples = items.filter((item) => item.plugin.side === 'client');
+const serverExamples = items.filter((item) => item.plugin.side === 'server');
+const clientExample = clientExamples[0];
+const serverExample = serverExamples[0] ?? items.find((item) => item.plugin.side === 'both');
+const secondServerExample = serverExamples[1];
+const exampleFileName = (item: (typeof items)[number] | undefined, fallback: string) => (
+    `${item?.id ?? fallback}-${(item?.latest ? versionOf(item.latest) : '') || 'X.Y.Z'}.jar`
+);
+const launcherName = `Avrix-Loader-${loader?.version ?? 'X.Y.Z'}.jar`;
+const workshopWindows = String.raw`-pzexeconfig ..\..\workshop\content\108600\3833849848\mods\Avrix\libs\Avrix-windows.json`;
+const workshopLinux = '-pzexeconfig ../../../workshop/content/108600/3833849848/mods/Avrix/libs/Avrix-linux.json';
+const clientLaunch = `Set-Location "C:\\Program Files (x86)\\Steam\\steamapps\\common\\ProjectZomboid"\njava -jar ${launcherName}`;
+const serverLaunch = `java -jar ${launcherName} -nosteam`;
+const clientTree = `ProjectZomboid/\n├── ${launcherName}\n├── plugins/\n│   └── ${exampleFileName(clientExample, 'client-plugin')}\n└── ProjectZomboid64.exe`;
+const serverTree = `Project Zomboid Dedicated Server/\n├── ${launcherName}\n├── plugins/\n│   ├── ${exampleFileName(serverExample, 'server-plugin')}\n│   └── ${exampleFileName(secondServerExample, 'server-plugin-2')}\n└── start-server.bat`;
 const pageUrl = new URL(localePath(lang, 'install/'), Astro.site ?? Astro.url).href;
 
 const steps = [
@@ -190,43 +202,81 @@ const jsonLd = [
         </div>
     </section>
 
+    <section class="mx-auto w-full max-w-6xl px-4 pb-14 sm:px-6 lg:px-8">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+            <div class="max-w-2xl">
+                <h2 class="text-2xl font-bold tracking-tight">{t('install.launchTitle')}</h2>
+                <p class="mt-2 text-muted"><Text text={t('install.launchLead')} /></p>
+            </div>
+            <a
+                class="inline-flex items-center gap-1.5 text-sm font-semibold text-accent transition-colors hover:text-accent-strong"
+                href={AVRIX_DOCS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+            >
+                <span>{t('install.launchDocs')}</span>
+                <Icon name="arrow-up-right" class="size-4" />
+            </a>
+        </div>
+
+        <div class="mt-6 grid gap-4 lg:grid-cols-2">
+            <article class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
+                <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="flex items-center gap-2 text-lg font-bold">
+                        <Icon name="steam" class="size-5 text-accent" />
+                        <span>{t('install.launchWorkshopTitle')}</span>
+                    </h3>
+                    <span class="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[0.68rem] font-semibold text-accent">
+                        {t('install.launchWorkshopRecommended')}
+                    </span>
+                </div>
+                <p class="mt-3 text-sm leading-relaxed text-muted"><Text text={t('install.launchWorkshopText')} /></p>
+                <CodeBlock value={workshopWindows} lang={lang} language="bash" label="Windows" class="mt-4" />
+                <CodeBlock value={workshopLinux} lang={lang} language="bash" label="Linux" class="mt-3" />
+                <p class="mt-4 text-sm leading-relaxed text-muted"><Text text={t('install.launchWorkshopMods')} /></p>
+            </article>
+
+            <article class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
+                <h3 class="flex items-center gap-2 text-lg font-bold">
+                    <Icon name="terminal" class="size-5 text-accent" />
+                    <span>{t('install.launchManualTitle')}</span>
+                </h3>
+                <p class="mt-3 text-sm leading-relaxed text-muted"><Text text={t('install.launchManualText')} /></p>
+                <CodeBlock value={clientLaunch} lang={lang} language="powershell" label="PowerShell" class="mt-4" />
+                <CodeBlock value={serverLaunch} lang={lang} language="powershell" label={t('install.launchNoSteamLabel')} class="mt-3" />
+                <p class="mt-4 text-sm leading-relaxed text-muted"><Text text={t('install.launchManualHint')} /></p>
+            </article>
+        </div>
+    </section>
+
     <section class="border-y border-line/60 bg-black/10 py-14">
         <div class="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
             <h2 class="text-2xl font-bold tracking-tight">{t('install.structureTitle')}</h2>
             <p class="mt-2 max-w-2xl text-muted">{t('install.structureLead')}</p>
 
             <div class="mt-6 grid gap-4 lg:grid-cols-2">
-                <article class="flex h-full flex-col rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
+                <article class="flex h-full min-w-0 flex-col rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
                     <h3 class="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-fg">
                         <Icon name="monitor" class="size-4 text-info" />
                         {t('install.client')}
                     </h3>
                     <p class="mt-2 inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[0.68rem] text-subtle">
                         <Icon name="folder" class="size-3 shrink-0" />
-                        <code class="min-w-0 break-all">{t('install.clientPath')}</code>
+                        <code class="min-w-0 whitespace-normal break-words">{t('install.clientPath')}</code>
                     </p>
-                    <pre class="mt-4 flex-1 overflow-x-auto rounded-2xl border border-line bg-black/35 p-4 font-mono text-xs leading-relaxed text-muted"><code>ProjectZomboid/
-├── <span class="text-accent-strong">Avrix-Loader-{loader?.version ?? 'X.Y.Z'}.jar</span>
-├── <span class="text-info">plugins/</span>
-│   └── <span>{chatx?.id ?? 'chatx'}-{version(chatx)}.jar</span>
-└── ProjectZomboid64.exe</code></pre>
+                    <CodeBlock value={clientTree} lang={lang} language="text" class="mt-4 flex-1" />
                 </article>
 
-                <article class="flex h-full flex-col rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
+                <article class="flex h-full min-w-0 flex-col rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
                     <h3 class="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-fg">
                         <Icon name="server" class="size-4 text-success" />
                         {t('install.server')}
                     </h3>
                     <p class="mt-2 inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[0.68rem] text-subtle">
                         <Icon name="folder" class="size-3 shrink-0" />
-                        <code class="min-w-0 break-all">{t('install.serverPath')}</code>
+                        <code class="min-w-0 whitespace-normal break-words">{t('install.serverPath')}</code>
                     </p>
-                    <pre class="mt-4 flex-1 overflow-x-auto rounded-2xl border border-line bg-black/35 p-4 font-mono text-xs leading-relaxed text-muted"><code>Project Zomboid Dedicated Server/
-├── <span class="text-accent-strong">Avrix-Loader-{loader?.version ?? 'X.Y.Z'}.jar</span>
-├── <span class="text-info">plugins/</span>
-│   ├── <span>{protegon?.id ?? 'protegon'}-{version(protegon)}.jar</span>
-│   └── <span>{richmessages?.id ?? 'richmessages'}-{version(richmessages)}.jar</span>
-└── start-server.bat</code></pre>
+                    <CodeBlock value={serverTree} lang={lang} language="text" class="mt-4 flex-1" />
                 </article>
             </div>
         </div>
@@ -261,18 +311,6 @@ const jsonLd = [
                     </details>
                 ))}
             </div>
-        </div>
-    </section>
-
-    <section class="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6 lg:px-8">
-        <div class="flex flex-col items-start justify-between gap-5 rounded-3xl border border-line bg-surface/60 p-6 sm:flex-row sm:items-center sm:p-8">
-            <div>
-                <h2 class="text-xl font-bold tracking-tight">{t('install.nextTitle')}</h2>
-                <p class="mt-1 text-sm text-muted">{t('install.nextText')}</p>
-            </div>
-            <Button href={localePath(lang, '')} variant="primary" icon="layout-grid">
-                {t('install.backHome')}
-            </Button>
         </div>
     </section>
 </BaseLayout>

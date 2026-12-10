@@ -3,7 +3,6 @@ import {
     formatAuthors,
     formatDate,
     formatDownloads,
-    formatRelativeDate,
     freshnessOf,
     minimumVersion,
     pluginRepo,
@@ -21,6 +20,19 @@ import { localePath, type Lang, type Translator } from './locales';
 import { iconMarkup } from './icons';
 
 const MAX_VISIBLE_BADGES = 3;
+
+/**
+ * Options that control optional card content.
+ */
+export interface CardRenderOptions {
+    /**
+     * Whether freshness badges may be rendered.
+     *
+     * Static HTML passes false so cached pages never contain stale
+     * "New"/"Updated" badges. The browser render keeps the default.
+     */
+    freshness?: boolean;
+}
 
 /**
  * Builds the lowercase search corpus used by the catalog search.
@@ -56,9 +68,16 @@ export function pluginSearchText(item: CatalogItem, t: Translator): string {
  * @param lang interface language
  * @param order original item order for the entrance animation
  * @param t active translator
+ * @param options optional render flags
  * @returns safe card markup
  */
-export function renderPluginCard(item: CatalogItem, lang: Lang, order: number, t: Translator): string {
+export function renderPluginCard(
+    item: CatalogItem,
+    lang: Lang,
+    order: number,
+    t: Translator,
+    options: CardRenderOptions = {}
+): string {
     const plugin = item.plugin;
     const repository = pluginRepo(item);
     const metadata = plugin.metadata ?? {};
@@ -66,10 +85,10 @@ export function renderPluginCard(item: CatalogItem, lang: Lang, order: number, t
     const side = sideOf(plugin);
     const accent = accentOf(plugin);
     const version = versionOf(item.latest);
-    const updated = item.latest ? formatRelativeDate(item.latest.publishedAt, lang) : null;
-    const updatedTitle = item.latest ? formatDate(item.latest.publishedAt, lang) : '';
+    const updated = item.latest ? formatDate(item.latest.publishedAt, lang) : null;
+    const updatedTitle = updated ?? '';
     const license = String(metadata.license ?? '');
-    const fresh = freshnessOf(item);
+    const fresh = options.freshness === false ? null : freshnessOf(item);
     const categories = categoriesOf(plugin);
     const categoryBadges = categories
         .map((key) => categoryDefinition(key))
@@ -109,8 +128,8 @@ export function renderPluginCard(item: CatalogItem, lang: Lang, order: number, t
         `<span class="badge badge-${esc(variant)}">${iconMarkup(icon, 'size-3')}<span>${esc(label)}</span></span>`
     );
 
-    const meta = (icon: string, label: string, value: string, title: string, numeric = false): string => (
-        `<div><dt class="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">${iconMarkup(icon, 'size-3')}<span>${esc(label)}</span></dt><dd class="mt-0.5 truncate font-semibold${numeric ? ' tabular-nums' : ''}" title="${esc(title)}">${esc(value)}</dd></div>`
+    const meta = (icon: string, label: string, value: string, title: string, numeric = false, relativeDate?: string): string => (
+        `<div><dt class="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">${iconMarkup(icon, 'size-3')}<span>${esc(label)}</span></dt><dd class="mt-0.5 truncate font-semibold${numeric ? ' tabular-nums' : ''}"${relativeDate ? ` data-relative-date="${esc(relativeDate)}"` : ''} title="${esc(title)}">${esc(value)}</dd></div>`
     );
 
     const download = item.jar && item.latest
@@ -175,7 +194,7 @@ export function renderPluginCard(item: CatalogItem, lang: Lang, order: number, t
         ${meta('user', t('common.author'), formatAuthors(authors) || '—', authors.join(', '))}
         ${meta('tag', t('common.version'), version ? `v${version}` : (item.latest?.tag ?? '—'), version ? `v${version}` : (item.latest?.tag ?? ''), true)}
         ${meta('badge-check', t('common.license'), license || '—', license)}
-        ${meta('calendar', t('common.updated'), updated ?? '—', updatedTitle)}
+        ${meta('calendar', t('common.updated'), updated ?? '—', updatedTitle, false, item.latest?.publishedAt)}
         ${meta('download', t('common.downloads'), formatDownloads(item.totalDownloads, lang), String(item.totalDownloads), true)}
         ${meta('list-ordered', t('common.releases'), String(item.releases.length), String(item.releases.length), true)}
     </dl>

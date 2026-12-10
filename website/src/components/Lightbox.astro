@@ -50,6 +50,7 @@ const emptyImage = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAA
         const closeButton = root.querySelector<HTMLButtonElement>('.lightbox__close');
         const previous = root.querySelector<HTMLButtonElement>('[data-lightbox-prev]');
         const next = root.querySelector<HTMLButtonElement>('[data-lightbox-next]');
+        const divider = root.querySelector<HTMLElement>('.lightbox__divider');
         let triggers: HTMLElement[] = [];
         let index = 0;
         let lastFocus: HTMLElement | null = null;
@@ -114,6 +115,7 @@ const emptyImage = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAA
             }
             if (previous) previous.hidden = triggers.length < 2;
             if (next) next.hidden = triggers.length < 2;
+            if (divider) divider.hidden = triggers.length < 2;
         };
 
         const startSwipe = (event: TouchEvent) => {

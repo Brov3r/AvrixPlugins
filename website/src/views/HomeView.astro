@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Button from '../components/Button.astro';
+import CodeBlock from '../components/CodeBlock.astro';
 import Dropdown from '../components/Dropdown.astro';
 import Icon from '../components/Icon.astro';
 import PluginCard from '../components/PluginCard.astro';
@@ -37,6 +38,7 @@ const pageSize = 9;
 const firstPage = items.slice(0, pageSize);
 const example = items.find((item) => item.latest) ?? items[0];
 const exampleVersion = example ? versionOf(example.latest) : '';
+const heroTree = `${t('home.heroCardFolder')}\n├── Avrix-Loader-${loader?.version ?? 'X.Y.Z'}.jar\n├── plugins/\n│   └── ${example?.id ?? 'plugin'}-${exampleVersion || 'X.Y.Z'}.jar\n└── ProjectZomboid64.exe`;
 const pageUrl = new URL(localePath(lang, ''), Astro.site ?? Astro.url).href;
 
 const jsonLd = [
@@ -59,12 +61,6 @@ const jsonLd = [
             url: new URL(localePath(lang, pluginRoute(item)), Astro.site ?? Astro.url).href
         }))
     }
-];
-
-const quickSteps = [
-    { number: '01', icon: 'download', title: 'home.step1Title', text: 'home.step1Text' },
-    { number: '02', icon: 'folder', title: 'home.step2Title', text: 'home.step2Text' },
-    { number: '03', icon: 'play', title: 'home.step3Title', text: 'home.step3Text' }
 ];
 
 const stats = [
@@ -154,44 +150,13 @@ const features = [
                     ))}
                 </ol>
 
-                <pre class="mt-5 overflow-x-auto rounded-2xl border border-line bg-black/35 p-4 font-mono text-xs leading-relaxed text-muted"><code><span class="text-info">{t('home.heroCardFolder')}</span>
-├── <span class="text-accent-strong">Avrix-Loader-{loader?.version ?? 'X.Y.Z'}.jar</span>
-├── <span class="text-info">plugins/</span>
-│   └── <span class="text-muted">{example?.id ?? 'chatx'}-{exampleVersion || '1.0.0'}.jar</span>
-└── ProjectZomboid64.exe</code></pre>
+                <CodeBlock value={heroTree} lang={lang} language="text" class="mt-5" />
 
                 <a class="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-accent transition-colors hover:text-accent-strong" href={installUrl}>
                     <span>{t('home.step1Action')}</span>
                     <Icon name="arrow-right" class="size-4" />
                 </a>
             </aside>
-        </div>
-    </section>
-
-    <section class="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="max-w-2xl">
-                <h2 class="text-2xl font-bold tracking-tight sm:text-3xl">{t('home.quickStartTitle')}</h2>
-                <p class="mt-2 text-muted">{t('home.quickStartLead')}</p>
-            </div>
-            <Button href={installUrl} variant="ghost" iconAfter="arrow-right">
-                {t('home.step1Action')}
-            </Button>
-        </div>
-
-        <div class="mt-6 grid gap-4 md:grid-cols-3">
-            {quickSteps.map((step) => (
-                <article class="rounded-3xl border border-line bg-surface/60 p-5">
-                    <div class="flex items-center justify-between gap-3">
-                        <span class="grid size-10 place-items-center rounded-xl border border-line-strong bg-surface-2 text-accent">
-                            <Icon name={step.icon} class="size-5" />
-                        </span>
-                        <span class="text-xs font-bold tracking-widest text-subtle">{step.number}</span>
-                    </div>
-                    <h3 class="mt-4 text-base font-bold">{t(step.title)}</h3>
-                    <p class="mt-1.5 text-sm leading-relaxed text-muted"><Text text={t(step.text)} /></p>
-                </article>
-            ))}
         </div>
     </section>
 
@@ -322,23 +287,6 @@ const features = [
                         </details>
                     ))}
                 </div>
-            </div>
-        </div>
-    </section>
-
-    <section class="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6 lg:px-8">
-        <div class="flex flex-col items-start justify-between gap-5 rounded-3xl border border-accent/25 bg-accent/[0.07] p-6 sm:flex-row sm:items-center sm:p-8">
-            <div>
-                <h2 class="text-xl font-bold tracking-tight">{t('install.nextTitle')}</h2>
-                <p class="mt-1 text-sm text-muted">{t('install.nextText')}</p>
-            </div>
-            <div class="flex flex-wrap gap-2">
-                <Button href={loaderUrl} variant="primary" icon="download" download={Boolean(loader?.url)}>
-                    {t('install.downloadLoader')}
-                </Button>
-                <Button href="#catalog" variant="secondary" icon="layout-grid">
-                    {t('home.browseAll')}
-                </Button>
             </div>
         </div>
     </section>

@@ -11,6 +11,7 @@ export interface ReleaseAsset {
     downloads: number;
     url: string;
     sha256?: string;
+    digest?: string;
 }
 
 export interface Release {
@@ -103,7 +104,7 @@ export type Side = (typeof SIDES)[number] | 'other';
  * Returns the route of a plugin detail page relative to the locale root.
  *
  * @param item catalog item
- * @returns route such as plugins/chatx/
+ * @returns route such as plugins/example/
  */
 export function pluginRoute(item: CatalogItem): string {
     return `plugins/${encodeURIComponent(item.id)}/`;
@@ -494,22 +495,37 @@ export function sideCounts(items: CatalogItem[]): Record<'all' | Side, number> {
 }
 
 /**
+ * Returns a freshness badge kind for a release published within the last week.
+ *
+ * @param publishedAt ISO timestamp of the latest release
+ * @param releaseCount number of releases in the catalog item
+ * @param now current timestamp used for the age check
+ * @returns new, updated or null
+ */
+export function freshnessFrom(
+    publishedAt: string | null | undefined,
+    releaseCount: number,
+    now = Date.now()
+): 'new' | 'updated' | null {
+    if (!publishedAt) return null;
+
+    const date = new Date(publishedAt);
+    if (Number.isNaN(date.getTime())) return null;
+
+    const age = now - date.getTime();
+    if (age < 0 || age > 7 * 24 * 60 * 60 * 1000) return null;
+
+    return releaseCount <= 1 ? 'new' : 'updated';
+}
+
+/**
  * Returns a freshness badge kind for recently published releases.
  *
  * @param item catalog item
  * @returns new, updated or null
  */
 export function freshnessOf(item: CatalogItem): 'new' | 'updated' | null {
-    const published = item.latest?.publishedAt;
-    if (!published) return null;
-
-    const date = new Date(published);
-    if (Number.isNaN(date.getTime())) return null;
-
-    const age = Date.now() - date.getTime();
-    if (age < 0 || age > 7 * 24 * 60 * 60 * 1000) return null;
-
-    return item.releases.length <= 1 ? 'new' : 'updated';
+    return freshnessFrom(item.latest?.publishedAt, item.releases.length);
 }
 
 /**

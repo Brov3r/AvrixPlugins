@@ -1,0 +1,90 @@
+---
+import Icon from './Icon.astro';
+import { createTranslator, type Lang } from '../lib/i18n';
+
+interface Props {
+    value: string;
+    lang: Lang;
+    class?: string;
+}
+
+const { value, lang, class: className = 'size-8' } = Astro.props;
+const t = createTranslator(lang);
+---
+
+<button
+    type="button"
+    class:list={['inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface-2/90 px-2 text-subtle transition-colors duration-200 hover:text-fg', className]}
+    data-code-copy
+    data-code={value}
+    data-copy-label={t('common.copy')}
+    data-copied-label={t('common.copied')}
+    aria-label={t('common.copy')}
+    title={t('common.copy')}
+>
+    <span data-code-icon="copy"><Icon name="copy" class="size-4" /></span>
+    <span class="hidden" data-code-icon="check"><Icon name="check" class="size-4 text-success" /></span>
+    <span class="hidden whitespace-nowrap text-[0.68rem] font-bold text-success" data-code-text>{t('common.copied')}</span>
+    <span class="sr-only" data-code-label>{t('common.copy')}</span>
+</button>
+
+<style>
+    @keyframes copy-button-pop {
+        0% {
+            transform: scale(0.94);
+        }
+
+        60% {
+            transform: scale(1.03);
+        }
+
+        100% {
+            transform: scale(1);
+        }
+    }
+
+    @keyframes copy-icon-in {
+        from {
+            opacity: 0;
+            transform: scale(0.7) rotate(-12deg);
+        }
+
+        to {
+            opacity: 1;
+            transform: scale(1) rotate(0);
+        }
+    }
+
+    @keyframes copy-text-in {
+        from {
+            opacity: 0;
+            transform: translateX(-4px);
+        }
+
+        to {
+            opacity: 1;
+            transform: none;
+        }
+    }
+
+    [data-code-copy][data-copied="true"] {
+        animation: copy-button-pop 0.24s ease-out;
+    }
+
+    [data-code-copy] [data-code-icon="check"],
+    [data-code-copy] [data-code-text] {
+        animation: copy-icon-in 0.2s ease-out;
+    }
+
+    [data-code-copy] [data-code-text] {
+        animation-name: copy-text-in;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        [data-code-copy][data-copied="true"],
+        [data-code-copy] [data-code-icon="check"],
+        [data-code-copy] [data-code-text] {
+            animation: none;
+        }
+    }
+</style>

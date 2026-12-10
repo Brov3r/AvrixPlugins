@@ -10,7 +10,7 @@ interface Props {
 }
 
 const { item, lang, order = 0 } = Astro.props;
-const html = renderPluginCard(item, lang, order, createTranslator(lang));
+const html = renderPluginCard(item, lang, order, createTranslator(lang), { freshness: false });
 ---
 
 <Fragment set:html={html} />

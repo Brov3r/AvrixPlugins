@@ -124,6 +124,17 @@ const sortOptions = [
                 ]}
             />
 
+            <Dropdown
+                name="fresh"
+                value="all"
+                label={t('catalog.freshness')}
+                options={[
+                    { value: 'all', label: t('catalog.all') },
+                    { value: 'new', label: t('catalog.freshNew') },
+                    { value: 'updated', label: t('catalog.freshUpdated') }
+                ]}
+            />
+
             {categories.length > 0 && (
                 <Dropdown
                     name="category"

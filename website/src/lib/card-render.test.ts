@@ -68,6 +68,15 @@ describe('renderPluginCard', () => {
         expect(html).toContain('Brov3r/AvrixPlugins');
         expect(html).toContain('Chat');
         expect(html).toContain('MIT');
+        expect(html).toContain('data-relative-date="2026-12-08T00:00:00Z"');
+        expect(html).not.toContain('ago');
+    });
+
+    it('omits freshness badges from static markup', () => {
+        const html = renderPluginCard(item, 'en', 0, t, { freshness: false });
+
+        expect(html).not.toContain('badge-new');
+        expect(html).not.toContain('badge-updated');
     });
 
     it('builds a search corpus with names, authors and categories', () => {

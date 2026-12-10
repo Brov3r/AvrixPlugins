@@ -1,12 +1,15 @@
 import { categoryRank } from './categories';
+import { freshnessFrom } from './catalog-shared';
 
 export const SIDE_FILTERS = ['all', 'client', 'server', 'both', 'other'] as const;
 export const SORT_OPTIONS = ['newest', 'name', 'category', 'downloads', 'releases'] as const;
 export const RELEASE_FILTERS = ['all', 'released', 'unreleased'] as const;
+export const FRESH_FILTERS = ['all', 'new', 'updated'] as const;
 
 export type SideFilter = (typeof SIDE_FILTERS)[number];
 export type SortOption = (typeof SORT_OPTIONS)[number];
 export type ReleaseFilter = (typeof RELEASE_FILTERS)[number];
+export type FreshFilter = (typeof FRESH_FILTERS)[number];
 
 export interface CatalogFilters {
     query: string;
@@ -15,6 +18,7 @@ export interface CatalogFilters {
     author: string;
     category: string;
     release: ReleaseFilter;
+    fresh: FreshFilter;
     game: string;
     loader: string;
 }
@@ -41,6 +45,7 @@ export const DEFAULT_FILTERS: CatalogFilters = {
     author: 'all',
     category: 'all',
     release: 'all',
+    fresh: 'all',
     game: 'all',
     loader: 'all'
 };
@@ -94,6 +99,7 @@ export function matchesFilters(card: CatalogCardData, filters: CatalogFilters): 
     if (filters.side !== 'all' && card.side !== filters.side && card.side !== 'both') return false;
     if (filters.release === 'released' && !card.released) return false;
     if (filters.release === 'unreleased' && card.released) return false;
+    if (filters.fresh !== 'all' && freshnessFrom(card.updated, card.releases) !== filters.fresh) return false;
     if (!matchesVersion(card.gameMin, filters.game)) return false;
     if (!matchesVersion(card.loaderMin, filters.loader)) return false;
 
@@ -171,6 +177,7 @@ export function parseFilters(params: URLSearchParams): CatalogFilters {
         author: params.get('author') ?? DEFAULT_FILTERS.author,
         category: params.get('category') ?? DEFAULT_FILTERS.category,
         release: pick(params.get('release'), RELEASE_FILTERS, DEFAULT_FILTERS.release),
+        fresh: pick(params.get('fresh'), FRESH_FILTERS, DEFAULT_FILTERS.fresh),
         game: params.get('game') ?? DEFAULT_FILTERS.game,
         loader: params.get('loader') ?? DEFAULT_FILTERS.loader
     };
@@ -191,6 +198,7 @@ export function toSearchParams(filters: CatalogFilters): URLSearchParams {
     if (filters.author !== DEFAULT_FILTERS.author) params.set('author', filters.author);
     if (filters.category !== DEFAULT_FILTERS.category) params.set('category', filters.category);
     if (filters.release !== DEFAULT_FILTERS.release) params.set('release', filters.release);
+    if (filters.fresh !== DEFAULT_FILTERS.fresh) params.set('fresh', filters.fresh);
     if (filters.game !== DEFAULT_FILTERS.game) params.set('game', filters.game);
     if (filters.loader !== DEFAULT_FILTERS.loader) params.set('loader', filters.loader);
 

@@ -1,6 +1,7 @@
 import { pluginSearchText, renderPluginCard } from './card-render';
 import { categoriesOf } from './categories';
 import { minimumVersion, sideOf, type CatalogItem } from './catalog-shared';
+import { localizeRelativeDates } from './relative-date';
 import {
     DEFAULT_FILTERS,
     isDefaultFilters,
@@ -10,6 +11,7 @@ import {
     toSearchParams,
     type CatalogCardData,
     type CatalogFilters,
+    type FreshFilter,
     type ReleaseFilter,
     type SideFilter,
     type SortOption
@@ -75,6 +77,7 @@ function advancedCount(filters: CatalogFilters): number {
         filters.author,
         filters.category,
         filters.release,
+        filters.fresh,
         filters.game,
         filters.loader
     ].filter((value) => value !== 'all').length;
@@ -205,6 +208,7 @@ export function initCatalogFilters(): void {
         setDropdown('author', filters.author);
         setDropdown('category', filters.category);
         setDropdown('release', filters.release);
+        setDropdown('fresh', filters.fresh);
         setDropdown('game', filters.game);
         setDropdown('loader', filters.loader);
         setDropdown('pageSize', String(pageSize));
@@ -287,6 +291,7 @@ export function initCatalogFilters(): void {
         grid.innerHTML = visible
             .map((entry) => renderPluginCard(entry.item, lang, entry.order, t))
             .join('');
+        localizeRelativeDates(grid, lang);
 
         if (empty) empty.hidden = total > 0;
         grid.hidden = total === 0;
@@ -356,6 +361,9 @@ export function initCatalogFilters(): void {
                 break;
             case 'release':
                 filters.release = detail.value as ReleaseFilter;
+                break;
+            case 'fresh':
+                filters.fresh = detail.value as FreshFilter;
                 break;
             case 'game':
                 filters.game = detail.value;
@@ -441,6 +449,7 @@ export function initCatalogFilters(): void {
     applyView();
     normalizeFilters();
     reflect();
+    localizeRelativeDates(grid, lang);
 
     const indexUrl = root.dataset.indexUrl;
     if (!indexUrl) return;

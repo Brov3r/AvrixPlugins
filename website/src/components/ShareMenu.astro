@@ -1,0 +1,107 @@
+---
+import Icon from './Icon.astro';
+import { createTranslator, type Lang } from '../lib/i18n';
+
+interface Props {
+    lang: Lang;
+    title: string;
+    url: string;
+}
+
+const { lang, title, url } = Astro.props;
+const t = createTranslator(lang);
+const encodedTitle = encodeURIComponent(title);
+const encodedUrl = encodeURIComponent(url);
+const links = [
+    { label: 'X (Twitter)', href: `https://x.com/intent/tweet?text=${encodedTitle}&url=${encodedUrl}`, icon: 'x-twitter' },
+    { label: 'Telegram', href: `https://t.me/share/url?url=${encodedUrl}&text=${encodedTitle}`, icon: 'telegram' },
+    { label: 'Reddit', href: `https://www.reddit.com/submit?url=${encodedUrl}&title=${encodedTitle}`, icon: 'reddit' }
+];
+const itemClass = 'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-muted transition-colors hover:bg-surface-2 hover:text-fg';
+---
+
+<details class="relative" data-share-menu>
+    <summary class="btn btn-secondary btn-sm cursor-pointer list-none" aria-label={t('detail.share')} title={t('detail.share')}>
+        <Icon name="share-2" class="size-4" />
+        <span class="hidden sm:inline">{t('detail.share')}</span>
+    </summary>
+    <div class="absolute right-0 top-full z-[80] mt-2 w-60 rounded-2xl border border-line bg-surface p-1.5 shadow-2xl shadow-black/40">
+        <button class:list={[itemClass]} type="button" data-share-copy data-url={url} data-copied-label={t('common.copied')}>
+            <Icon name="link" class="size-4 shrink-0" />
+            <span data-share-copy-label>{t('detail.copyLink')}</span>
+        </button>
+
+        {links.map((link) => (
+            <a class:list={[itemClass]} href={link.href} target="_blank" rel="noopener noreferrer">
+                <Icon name={link.icon} class="size-4 shrink-0" />
+                <span>{link.label}</span>
+            </a>
+        ))}
+
+        <button class:list={[itemClass]} type="button" data-share-discord data-url={url} data-text={title} data-copied-label={t('common.copied')}>
+            <Icon name="discord" class="size-4 shrink-0" />
+            <span data-share-discord-label>{t('detail.shareDiscord')}</span>
+        </button>
+    </div>
+</details>
+
+<script>
+    const menus = document.querySelectorAll<HTMLDetailsElement>('[data-share-menu]');
+
+    const copy = async (value: string): Promise<boolean> => {
+        try {
+            await navigator.clipboard.writeText(value);
+            return true;
+        } catch (error) {
+            console.warn('Could not copy the share link', error);
+            return false;
+        }
+    };
+
+    for (const menu of menus) {
+        const close = () => {
+            menu.open = false;
+        };
+
+        document.addEventListener('click', (event) => {
+            if (!menu.contains(event.target as Node)) close();
+        });
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') close();
+        });
+
+        menu.addEventListener('click', async (event) => {
+            const target = event.target as HTMLElement;
+            const copyButton = target.closest<HTMLButtonElement>('[data-share-copy]');
+            const discordButton = target.closest<HTMLButtonElement>('[data-share-discord]');
+
+            if (copyButton) {
+                if (!await copy(copyButton.dataset.url ?? '')) return;
+
+                const label = copyButton.querySelector<HTMLElement>('[data-share-copy-label]');
+                const original = label?.textContent ?? '';
+                if (label) label.textContent = copyButton.dataset.copiedLabel ?? '';
+                window.setTimeout(() => {
+                    if (label) label.textContent = original;
+                }, 1500);
+                return;
+            }
+
+            if (discordButton) {
+                const url = discordButton.dataset.url ?? '';
+                const text = discordButton.dataset.text ?? '';
+                window.open('https://discord.com/app', '_blank', 'noopener,noreferrer');
+                await copy(`${text}\n${url}`);
+
+                const label = discordButton.querySelector<HTMLElement>('[data-share-discord-label]');
+                const original = label?.textContent ?? '';
+                if (label) label.textContent = discordButton.dataset.copiedLabel ?? '';
+                window.setTimeout(() => {
+                    if (label) label.textContent = original;
+                }, 1500);
+                close();
+            }
+        });
+    }
+</script>

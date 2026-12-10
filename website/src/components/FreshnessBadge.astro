@@ -1,0 +1,27 @@
+---
+import type { CatalogItem } from '../lib/catalog';
+import { createTranslator, type Lang } from '../lib/i18n';
+
+interface Props {
+    item: CatalogItem;
+    lang: Lang;
+}
+
+const { item, lang } = Astro.props;
+const t = createTranslator(lang);
+---
+
+<span
+    data-freshness
+    data-published={item.latest?.publishedAt ?? ''}
+    data-releases={item.releases.length}
+    data-new-label={t('catalog.new')}
+    data-updated-label={t('catalog.updated')}
+    hidden
+></span>
+
+<script>
+    import { hydrateFreshnessBadges } from '../lib/freshness-badge';
+
+    hydrateFreshnessBadges();
+</script>

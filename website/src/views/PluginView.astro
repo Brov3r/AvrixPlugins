@@ -2,9 +2,12 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Badge from '../components/Badge.astro';
 import Button from '../components/Button.astro';
+import FreshnessBadge from '../components/FreshnessBadge.astro';
 import Icon from '../components/Icon.astro';
+import PluginCard from '../components/PluginCard.astro';
 import ScreenshotGallery from '../components/ScreenshotGallery.astro';
 import ShaCopy from '../components/ShaCopy.astro';
+import ShareMenu from '../components/ShareMenu.astro';
 import Text from '../components/Text.astro';
 import VideoGallery from '../components/VideoGallery.astro';
 import {
@@ -14,9 +17,8 @@ import {
     formatConstraint,
     formatDate,
     formatDownloads,
-    formatRelativeDate,
-    freshnessOf,
     getItem,
+    getSnapshot,
     licenseUrl,
     pluginRepo,
     pluginRoute,
@@ -28,14 +30,14 @@ import {
     sourceUrl,
     taglineOf,
     versionOf,
-    type CatalogItem
+    type CatalogItem,
+    type Release
 } from '../lib/catalog';
 import { categoriesOf, categoryDefinition } from '../lib/categories';
 import { feedbackUrl } from '../lib/feedback';
 import { createTranslator, localePath, type Lang } from '../lib/i18n';
 import { renderMarkdown } from '../lib/markdown';
 import {
-    API_RELEASES_URL,
     JAVA_DOWNLOAD_URL,
     LOADER_RELEASES_URL,
     STEAM_URL
@@ -55,11 +57,9 @@ const authors = Array.isArray(metadata.authors) ? metadata.authors : [];
 const side = sideOf(plugin);
 const accent = accentOf(plugin);
 const version = versionOf(item.latest);
-const updated = item.latest ? formatRelativeDate(item.latest.publishedAt, lang) : null;
-const updatedTitle = item.latest ? formatDate(item.latest.publishedAt, lang) : '';
+const updated = item.latest ? formatDate(item.latest.publishedAt, lang) : null;
 const authorLabel = formatAuthors(authors);
 const license = String(metadata.license ?? '');
-const fresh = freshnessOf(item);
 const repository = pluginRepo(item);
 const repositoryUrl = plugin.source ? sourceUrl(repository, plugin.source) : repoUrl(repository);
 const pageUrl = new URL(localePath(lang, pluginRoute(item)), Astro.site ?? Astro.url).href;
@@ -102,7 +102,6 @@ const releaseNotes = item.latest ? renderMarkdown(item.latest.body, { resolveLin
 
 const KNOWN_DEPENDENCIES: Record<string, { label: string; href?: string; icon: string }> = {
     'avrix-loader': { label: 'Avrix Loader', href: LOADER_RELEASES_URL, icon: 'download' },
-    'avrix-api': { label: 'Avrix API', href: API_RELEASES_URL, icon: 'package' },
     'project-zomboid': { label: 'Project Zomboid', href: STEAM_URL, icon: 'gamepad' }
 };
 
@@ -142,6 +141,25 @@ const links = [
 ];
 
 const installSteps = ['detail.installStep1', 'detail.installStep2', 'detail.installStep3'];
+
+const releaseJar = (release: Release) => release.assets.find((asset) => (
+    /\.jar$/i.test(asset.name) && !/-(sources|javadoc)\.jar$/i.test(asset.name)
+));
+
+const ownCategories = new Set(categoriesOf(plugin));
+const related = getSnapshot().items
+    .filter((other) => other.id !== item.id)
+    .map((other) => ({
+        item: other,
+        overlap: categoriesOf(other.plugin).filter((category) => ownCategories.has(category)).length
+    }))
+    .filter((entry) => entry.overlap > 0)
+    .sort((left, right) => (
+        right.overlap - left.overlap
+        || String(right.item.latest?.publishedAt ?? '').localeCompare(String(left.item.latest?.publishedAt ?? ''))
+    ))
+    .slice(0, 3)
+    .map((entry) => entry.item);
 const jsonLd = [
     {
         '@context': 'https://schema.org',
@@ -170,14 +188,16 @@ const jsonLd = [
     current="plugins"
     type="article"
     image={image}
+    withLightbox
     jsonLd={jsonLd}
 >
     <div class="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-        <nav class="mb-5 text-sm text-muted">
+        <nav class="mb-5 flex items-center justify-between gap-3 text-sm text-muted">
             <a class="inline-flex items-center gap-2 transition-colors hover:text-fg" href={`${localePath(lang, '')}#catalog`}>
                 <Icon name="arrow-left" class="size-4" />
                 <span>{t('detail.back')}</span>
             </a>
+            <ShareMenu lang={lang} title={plugin.name} url={pageUrl} />
         </nav>
 
         <section
@@ -214,11 +234,7 @@ const jsonLd = [
                         {categoryBadges.map((badge) => (
                             <Badge variant="muted" icon={badge.icon}>{badge.label}</Badge>
                         ))}
-                        {fresh && (
-                            <Badge variant={fresh} icon={fresh === 'new' ? 'sparkles' : 'refresh-cw'}>
-                                {t(fresh === 'new' ? 'catalog.new' : 'catalog.updated')}
-                            </Badge>
-                        )}
+                        <FreshnessBadge item={item} lang={lang} />
                         {item.latest?.prerelease && <Badge variant="muted" icon="clock">{t('catalog.preRelease')}</Badge>}
                     </div>
 
@@ -297,7 +313,7 @@ const jsonLd = [
                         <Icon name="calendar" class="size-3" />
                         <span>{t('common.updated')}</span>
                     </dt>
-                    <dd class="mt-0.5 truncate font-bold" title={updatedTitle}>{updated ?? '—'}</dd>
+                    <dd class="mt-0.5 truncate font-bold" data-relative-date={item.latest?.publishedAt} title={updated ?? ''}>{updated ?? '—'}</dd>
                 </div>
                 <div class="text-center">
                     <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
@@ -385,6 +401,48 @@ const jsonLd = [
                         <div class="mt-3 rounded-2xl border border-line bg-surface/50 p-4 text-sm text-muted">{t('detail.noRelease')}</div>
                     )}
                 </section>
+
+                {item.releases.length > 0 && (
+                    <section id="releases">
+                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                            <Icon name="list-ordered" class="size-4 text-accent" />
+                            <span>{t('detail.releaseHistory')}</span>
+                        </h2>
+                        <ol class="mt-4 space-y-2">
+                            {item.releases.map((release) => {
+                                const jar = releaseJar(release);
+                                return (
+                                    <li class="rounded-2xl border border-line bg-surface/50 p-4">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <a class="text-sm font-semibold text-accent transition-colors hover:text-accent-strong" href={release.htmlUrl} target="_blank" rel="noopener noreferrer">
+                                                {release.tag}
+                                            </a>
+                                            {release === item.latest && (
+                                                <Badge variant="muted" icon="circle-check">{t('detail.latestRelease')}</Badge>
+                                            )}
+                                            {release.prerelease && (
+                                                <Badge variant="muted" icon="clock">{t('catalog.preRelease')}</Badge>
+                                            )}
+                                            <span class="ml-auto text-xs text-subtle">{formatDate(release.publishedAt, lang)}</span>
+                                        </div>
+                                        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-subtle">
+                                            {jar ? (
+                                                <a class="inline-flex items-center gap-1.5 font-medium text-muted transition-colors hover:text-accent" href={jar.url} download>
+                                                    <Icon name="download" class="size-3.5" />
+                                                    <span>{jar.name}</span>
+                                                </a>
+                                            ) : (
+                                                <span>{t('detail.noJar')}</span>
+                                            )}
+                                            {jar && <span>{formatBytes(jar.size, lang)}</span>}
+                                            {jar && <span>{t('detail.assetDownloads', { count: formatDownloads(jar.downloads, lang) })}</span>}
+                                        </div>
+                                    </li>
+                                );
+                            })}
+                        </ol>
+                    </section>
+                )}
             </div>
 
             <aside class="space-y-4">
@@ -505,5 +563,25 @@ const jsonLd = [
 
             </aside>
         </div>
+
+        {related.length > 0 && (
+            <section class="mt-12 border-t border-line pt-8">
+                <h2 class="flex items-center gap-2 text-lg font-bold tracking-tight">
+                    <Icon name="layers" class="size-5 text-accent" />
+                    <span>{t('detail.related')}</span>
+                </h2>
+                <div class="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                    {related.map((relatedItem, index) => (
+                        <PluginCard item={relatedItem} lang={lang} order={index} />
+                    ))}
+                </div>
+            </section>
+        )}
     </div>
 </BaseLayout>
+
+<script>
+    import { localizeRelativeDates } from '../lib/relative-date';
+
+    localizeRelativeDates(document);
+</script>

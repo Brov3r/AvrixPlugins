@@ -45,6 +45,7 @@ export default defineConfig({
     site: deployment.site,
     base: deployment.base,
     trailingSlash: 'always',
+    prefetch: true,
     i18n: {
         locales: Object.keys(localeConfig.locales),
         defaultLocale: localeConfig.defaultLocale,

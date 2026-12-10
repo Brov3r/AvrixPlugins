@@ -61,6 +61,16 @@ describe('matchesFilters', () => {
         expect(matchesFilters(card({ released: false }), filters({ release: 'unreleased' }))).toBe(true);
     });
 
+    it('filters by freshness', () => {
+        const recent = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+        const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+
+        expect(matchesFilters(card({ updated: recent, releases: 1 }), filters({ fresh: 'new' }))).toBe(true);
+        expect(matchesFilters(card({ updated: recent, releases: 3 }), filters({ fresh: 'new' }))).toBe(false);
+        expect(matchesFilters(card({ updated: recent, releases: 3 }), filters({ fresh: 'updated' }))).toBe(true);
+        expect(matchesFilters(card({ updated: old, releases: 3 }), filters({ fresh: 'updated' }))).toBe(false);
+    });
+
     it('filters by category', () => {
         expect(matchesFilters(card(), filters({ category: 'chat' }))).toBe(true);
         expect(matchesFilters(card(), filters({ category: 'security' }))).toBe(false);
@@ -114,9 +124,9 @@ describe('URL state', () => {
     });
 
     it('serializes only non-default filters', () => {
-        const params = toSearchParams(filters({ query: ' chat ', side: 'client', sort: 'downloads', category: 'chat' }));
+        const params = toSearchParams(filters({ query: ' chat ', side: 'client', sort: 'downloads', category: 'chat', fresh: 'new' }));
 
-        expect(params.toString()).toBe('q=chat&side=client&sort=downloads&category=chat');
+        expect(params.toString()).toBe('q=chat&side=client&sort=downloads&category=chat&fresh=new');
         expect(isDefaultFilters(DEFAULT_FILTERS)).toBe(true);
         expect(isDefaultFilters(filters({ side: 'client' }))).toBe(false);
     });
