@@ -46,6 +46,17 @@ bin/
 .opencode/
 AGENTS.md
 
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
 # Avrix runtime markers
 /avrix/
 /avrix-active.marker
