@@ -1,5 +1,5 @@
 ---
-import { FILLED_ICONS, ICONS } from '../lib/icons';
+import { iconMarkup } from '../lib/icons';
 
 interface Props {
     name: string;
@@ -8,18 +8,6 @@ interface Props {
 }
 
 const { name, class: className = 'size-4', strokeWidth = 2 } = Astro.props;
-const paths = ICONS[name] ?? ICONS['circle-help'];
-const filled = FILLED_ICONS.has(name);
 ---
 
-<svg
-    class={className}
-    viewBox="0 0 24 24"
-    fill={filled ? 'currentColor' : 'none'}
-    stroke={filled ? 'none' : 'currentColor'}
-    stroke-width={filled ? 0 : strokeWidth}
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-    set:html={paths}
-></svg>
+<Fragment set:html={iconMarkup(name, className, strokeWidth)} />

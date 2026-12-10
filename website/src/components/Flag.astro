@@ -1,79 +1,16 @@
 ---
+import { flagUrl } from '../lib/flags';
+
 interface Props {
     code: string;
     class?: string;
 }
 
 const { code, class: className = 'h-3.5 w-5' } = Astro.props;
+const src = flagUrl(code);
 ---
 
-<span class:list={['inline-flex shrink-0 overflow-hidden rounded-[3px] ring-1 ring-black/25', className]} aria-hidden="true">
-    {code === 'gb' ? (
-        <svg class="h-full w-full" viewBox="0 0 60 30" preserveAspectRatio="none">
-            <rect width="60" height="30" fill="#012169" />
-            <path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" stroke-width="6" />
-            <path d="M0,0 L60,30 M60,0 L0,30" stroke="#C8102E" stroke-width="4" />
-            <path d="M30,0 V30 M0,15 H60" stroke="#fff" stroke-width="10" />
-            <path d="M30,0 V30 M0,15 H60" stroke="#C8102E" stroke-width="6" />
-        </svg>
-    ) : code === 'ru' ? (
-        <svg class="h-full w-full" viewBox="0 0 3 2" preserveAspectRatio="none">
-            <rect width="3" height="2" fill="#fff" />
-            <rect y="0.6667" width="3" height="0.6667" fill="#0039A6" />
-            <rect y="1.3333" width="3" height="0.6667" fill="#D52B1E" />
-        </svg>
-    ) : code === 'cn' ? (
-        <svg class="h-full w-full" viewBox="0 0 3 2" preserveAspectRatio="none">
-            <rect width="3" height="2" fill="#DE2910" />
-            <g fill="#FFDE00">
-                <polygon transform="translate(0.5 0.5) scale(0.3)" points="0,-1 0.2245,-0.309 0.9511,-0.309 0.3633,0.118 0.5878,0.809 0,0.382 -0.5878,0.809 -0.3633,0.118 -0.9511,-0.309 -0.2245,-0.309" />
-                <polygon transform="translate(1.05 0.22) scale(0.1)" points="0,-1 0.2245,-0.309 0.9511,-0.309 0.3633,0.118 0.5878,0.809 0,0.382 -0.5878,0.809 -0.3633,0.118 -0.9511,-0.309 -0.2245,-0.309" />
-                <polygon transform="translate(1.22 0.42) scale(0.1)" points="0,-1 0.2245,-0.309 0.9511,-0.309 0.3633,0.118 0.5878,0.809 0,0.382 -0.5878,0.809 -0.3633,0.118 -0.9511,-0.309 -0.2245,-0.309" />
-                <polygon transform="translate(1.22 0.68) scale(0.1)" points="0,-1 0.2245,-0.309 0.9511,-0.309 0.3633,0.118 0.5878,0.809 0,0.382 -0.5878,0.809 -0.3633,0.118 -0.9511,-0.309 -0.2245,-0.309" />
-                <polygon transform="translate(1.05 0.88) scale(0.1)" points="0,-1 0.2245,-0.309 0.9511,-0.309 0.3633,0.118 0.5878,0.809 0,0.382 -0.5878,0.809 -0.3633,0.118 -0.9511,-0.309 -0.2245,-0.309" />
-            </g>
-        </svg>
-    ) : code === 'es' ? (
-        <svg class="h-full w-full" viewBox="0 0 3 2" preserveAspectRatio="none">
-            <rect width="3" height="2" fill="#AA151B" />
-            <rect y="0.5" width="3" height="1" fill="#F1BF00" />
-        </svg>
-    ) : code === 'de' ? (
-        <svg class="h-full w-full" viewBox="0 0 3 2" preserveAspectRatio="none">
-            <rect width="3" height="2" fill="#000" />
-            <rect y="0.6667" width="3" height="0.6667" fill="#DD0000" />
-            <rect y="1.3333" width="3" height="0.6667" fill="#FFCE00" />
-        </svg>
-    ) : code === 'fr' ? (
-        <svg class="h-full w-full" viewBox="0 0 3 2" preserveAspectRatio="none">
-            <rect width="1" height="2" fill="#002395" />
-            <rect x="1" width="1" height="2" fill="#fff" />
-            <rect x="2" width="1" height="2" fill="#ED2939" />
-        </svg>
-    ) : code === 'br' ? (
-        <svg class="h-full w-full" viewBox="0 0 3 2" preserveAspectRatio="none">
-            <rect width="3" height="2" fill="#009C3B" />
-            <polygon points="1.5,0.25 2.75,1 1.5,1.75 0.25,1" fill="#FFDF00" />
-            <circle cx="1.5" cy="1" r="0.42" fill="#002776" />
-            <path d="M1.16 0.84c0.24-0.06 0.44 0.26 0.68 0.2" stroke="#fff" stroke-width="0.09" fill="none" />
-        </svg>
-    ) : code === 'pl' ? (
-        <svg class="h-full w-full" viewBox="0 0 3 2" preserveAspectRatio="none">
-            <rect width="3" height="1" fill="#fff" />
-            <rect y="1" width="3" height="1" fill="#DC143C" />
-        </svg>
-    ) : code === 'jp' ? (
-        <svg class="h-full w-full" viewBox="0 0 3 2" preserveAspectRatio="none">
-            <rect width="3" height="2" fill="#fff" />
-            <circle cx="1.5" cy="1" r="0.55" fill="#BC002D" />
-        </svg>
-    ) : code === 'kr' ? (
-        <svg class="h-full w-full" viewBox="0 0 3 2" preserveAspectRatio="none">
-            <rect width="3" height="2" fill="#fff" />
-            <circle cx="1.5" cy="1" r="0.5" fill="#0047A0" />
-            <path d="M1.5 0.5a0.5 0.5 0 0 1 0 1z" fill="#CD2E3A" />
-        </svg>
-    ) : (
-        <span class="grid h-full w-full place-items-center bg-surface-3 text-[0.5rem] font-bold uppercase text-subtle">{code}</span>
-    )}
+<span class:list={['relative grid shrink-0 place-items-center overflow-hidden rounded-[3px] bg-surface-3 text-[0.5rem] font-bold uppercase text-subtle ring-1 ring-black/25', className]} aria-hidden="true">
+    <span>{code}</span>
+    {src && <img class="absolute inset-0 h-full w-full object-cover" src={src} alt="" loading="lazy" decoding="async" onerror="this.remove()" />}
 </span>

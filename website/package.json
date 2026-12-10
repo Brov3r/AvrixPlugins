@@ -11,7 +11,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "astro": "^7.4.14"
+    "astro": "^7.4.14",
+    "flag-icons": "^7.8.0",
+    "lucide": "^1.89.0",
+    "shiki": "^4.6.1",
+    "simple-icons": "^16.40.0"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
