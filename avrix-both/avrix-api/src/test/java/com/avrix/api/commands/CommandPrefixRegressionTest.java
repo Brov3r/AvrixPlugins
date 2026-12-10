@@ -110,8 +110,8 @@ class CommandPrefixRegressionTest {
     }
 
     @Test
-    @DisplayName("Should reject command aliases containing whitespace")
-    void shouldRejectCommandAliasesWithWhitespace() {
+    @DisplayName("Should drop command aliases containing whitespace")
+    void shouldDropCommandAliasesWithWhitespace() {
         CommandManager.register(owner, new TestCommand("ok"), CommandMetadata.builder()
                 .name("aliases")
                 .prefix("!")
@@ -127,8 +127,8 @@ class CommandPrefixRegressionTest {
     }
 
     @Test
-    @DisplayName("Should reject subcommand aliases containing whitespace")
-    void shouldRejectSubcommandAliasesWithWhitespace() {
+    @DisplayName("Should drop subcommand aliases containing whitespace")
+    void shouldDropSubcommandAliasesWithWhitespace() {
         CommandManager.register(owner, new SubcommandCommand(), CommandMetadata.builder()
                 .name("subalias")
                 .prefix("!")
@@ -195,7 +195,7 @@ class CommandPrefixRegressionTest {
         assertThat(CommandManager.getDescriptor("!literal")).isNotNull();
         assertThat(CommandManager.getDescriptor("!literal").prefix()).isEqualTo("/");
         assertThat(CommandManager.handleCommand("!literal", null)).isEqualTo("literal");
-        assertThat(CommandManager.isCommandRegistered("!literal")).isFalse();
+        assertThat(CommandManager.isCommandRegistered("!literal")).isTrue();
 
         CommandManager.unregister("!literal");
 

@@ -102,7 +102,15 @@ public final class CommandManager {
         }
 
         String triggerName = firstTriggerName(commandInput);
-        return !triggerName.isEmpty() && COMMAND_REGISTRY.containsKey(triggerKey(prefix, triggerName));
+        if (triggerName.isEmpty()) {
+            return false;
+        }
+        if (COMMAND_REGISTRY.containsKey(triggerKey(prefix, triggerName))) {
+            return true;
+        }
+        return !CommandPrefixes.isDefault(prefix)
+                && COMMAND_REGISTRY.containsKey(
+                        triggerKey(DEFAULT_PREFIX, normalize(prefix + triggerName)));
     }
 
     /**
