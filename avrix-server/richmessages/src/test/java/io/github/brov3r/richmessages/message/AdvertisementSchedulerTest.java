@@ -10,33 +10,37 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 
 class AdvertisementSchedulerTest {
     private static final long SECOND = 1_000_000_000L;
 
     @Test
-    void disabledSchedulerSkipsTicks() {
-        AdvertisementScheduler scheduler = new AdvertisementScheduler(
-                AdvertisementSettings.disabled(),
-                null
-        );
+    void disabledSchedulerDoesNotBroadcast() {
+        Fixture fixture = new Fixture(AdvertisementSettings.disabled());
+        fixture.players.set(1);
+        fixture.now.set(10 * SECOND);
 
-        assertThatCode(() -> scheduler.onTick(1L)).doesNotThrowAnyException();
+        fixture.scheduler.onTick(1L);
+
+        assertThat(fixture.broadcasts).hasValue(0);
+        assertThat(fixture.playerReads).hasValue(0);
     }
 
     @Test
-    void schedulerWithoutMessagesSkipsTicks() {
-        AdvertisementSettings settings = new AdvertisementSettings(
+    void schedulerWithoutMessagesDoesNotBroadcast() {
+        Fixture fixture = new Fixture(new AdvertisementSettings(
                 true,
                 10,
                 5,
                 "random",
                 List.of()
-        );
-        AdvertisementScheduler scheduler = new AdvertisementScheduler(settings, null);
+        ));
+        fixture.players.set(1);
+        fixture.now.set(10 * SECOND);
 
-        assertThatCode(() -> scheduler.onTick(1L)).doesNotThrowAnyException();
+        fixture.scheduler.onTick(1L);
+
+        assertThat(fixture.broadcasts).hasValue(0);
     }
 
     @Test
@@ -67,6 +71,22 @@ class AdvertisementSchedulerTest {
 
     @Test
     void emptyServerDoesNotPostponeTheTimer() {
+        Fixture fixture = new Fixture(10, 5);
+        fixture.players.set(0);
+
+        fixture.now.set(5 * SECOND);
+        fixture.scheduler.onTick(1L);
+        assertThat(fixture.broadcasts).hasValue(0);
+
+        fixture.now.set(6 * SECOND);
+        fixture.players.set(1);
+        fixture.scheduler.onTick(2L);
+
+        assertThat(fixture.broadcasts).hasValue(1);
+    }
+
+    @Test
+    void playerConnectRestartsTheInitialDelay() {
         Fixture fixture = new Fixture(10, 5);
         fixture.players.set(0);
 
@@ -126,13 +146,16 @@ class AdvertisementSchedulerTest {
         private final AdvertisementScheduler scheduler;
 
         private Fixture(int intervalSeconds, int initialDelaySeconds) {
-            AdvertisementSettings settings = new AdvertisementSettings(
+            this(new AdvertisementSettings(
                     true,
                     intervalSeconds,
                     initialDelaySeconds,
                     "random",
                     List.of(new MessageTemplate("advertisement", ""))
-            );
+            ));
+        }
+
+        private Fixture(AdvertisementSettings settings) {
             scheduler = new AdvertisementScheduler(
                     settings,
                     broadcasts::incrementAndGet,

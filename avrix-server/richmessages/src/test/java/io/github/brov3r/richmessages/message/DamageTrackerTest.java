@@ -40,9 +40,11 @@ class DamageTrackerTest {
     void clearForgetsEverythingForOnePlayer() {
         DamageTracker<String> tracker = new DamageTracker<>();
         tracker.recordWeaponHit(PLAYER_ID, "Alice", 1_000L);
+        tracker.recordDamage(PLAYER_ID, "FIRE", 1_000L);
 
         tracker.clear(PLAYER_ID);
 
         assertThat(tracker.attacker(PLAYER_ID, 1_000L, 5_000L)).isEmpty();
+        assertThat(tracker.lastDamageType(PLAYER_ID, 1_000L, 5_000L)).isEmpty();
     }
 }

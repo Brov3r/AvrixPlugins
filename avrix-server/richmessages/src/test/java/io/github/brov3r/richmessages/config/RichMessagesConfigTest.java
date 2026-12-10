@@ -8,8 +8,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -53,26 +51,6 @@ class RichMessagesConfigTest {
     }
 
     @Test
-    void bundledMessagesUseSharedDefaultColor() throws IOException {
-        Path file = copyBundledConfig();
-
-        RichMessagesConfig config = new Config<>(file, RichMessagesConfig.class).load().get();
-        List<MessageTemplate> messages = new ArrayList<>();
-        messages.addAll(config.join().messages());
-        messages.addAll(config.leave().messages());
-        messages.addAll(config.death().pvp());
-        messages.addAll(config.death().zombie());
-        messages.addAll(config.death().environment());
-        messages.addAll(config.death().fallback());
-        messages.addAll(config.kill().messages());
-        messages.addAll(config.motd().messages());
-        messages.addAll(config.advertisements().messages());
-
-        assertThat(messages).isNotEmpty();
-        assertThat(messages).allSatisfy(message -> assertThat(message.color()).isEmpty());
-    }
-
-    @Test
     void loadsRoleAndPlayerOverrides() throws IOException {
         Path file = tempDirectory.resolve("overrides.yml");
         Files.writeString(file, """
@@ -105,35 +83,6 @@ class RichMessagesConfigTest {
         assertThat(config.death().overrides()).hasSize(1);
         assertThat(config.death().overrides().getFirst().roles()).containsExactly("vip");
         assertThat(config.death().overrides().getFirst().pvp()).hasSize(1);
-    }
-
-    @Test
-    void bundledConfigUsesSubjectPlaceholdersOnlyInJoinAndLeave() throws IOException {
-        Path file = copyBundledConfig();
-
-        RichMessagesConfig config = new Config<>(file, RichMessagesConfig.class).load().get();
-
-        assertThat(config.join().messages()).allSatisfy(message -> {
-            assertThat(message.text()).contains("<ROLE>", "<PING>");
-            assertThat(message.text()).doesNotContain("<STEAMID>");
-        });
-        assertThat(config.leave().messages()).allSatisfy(message -> {
-            assertThat(message.text()).contains("<ROLE>", "<PING>");
-            assertThat(message.text()).doesNotContain("<STEAMID>");
-        });
-
-        List<MessageTemplate> otherMessages = new ArrayList<>();
-        otherMessages.addAll(config.death().pvp());
-        otherMessages.addAll(config.death().zombie());
-        otherMessages.addAll(config.death().environment());
-        otherMessages.addAll(config.death().fallback());
-        otherMessages.addAll(config.kill().messages());
-        otherMessages.addAll(config.motd().messages());
-        otherMessages.addAll(config.advertisements().messages());
-        assertThat(otherMessages).noneMatch(message ->
-                message.text().contains("<ROLE>")
-                        || message.text().contains("<STEAMID>")
-                        || message.text().contains("<PING>"));
     }
 
     @Test

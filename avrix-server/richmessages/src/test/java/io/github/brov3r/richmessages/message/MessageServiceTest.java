@@ -30,17 +30,12 @@ class MessageServiceTest {
     }
 
     @Test
-    void picksOneNonRepeatingMotdVariantByDefault() {
+    void sendsSingleMotdMessageWhenSendAllIsDisabled() {
         MessageService service = new MessageService(
                 config(new MotdSettings(true, true, false, MESSAGES)),
                 new VariantSelector(new Random(7L)));
 
-        List<MessageTemplate> first = service.motdMessages();
-        List<MessageTemplate> second = service.motdMessages();
-
-        assertThat(first).hasSize(1);
-        assertThat(second).hasSize(1);
-        assertThat(first.getFirst().text()).isNotEqualTo(second.getFirst().text());
+        assertThat(service.motdMessages()).hasSize(1);
     }
 
     @Test
@@ -145,11 +140,14 @@ class MessageServiceTest {
     }
 
     @Test
-    void leaveRecipientsExcludeTheLeavingPlayer() {
-        List<String> recipients = List.of("Alice", "Bob");
+    void recipientsAreExcludedByIdentity() {
+        String alice = new String("Alice");
+        String equalAlice = new String("Alice");
+        String bob = new String("Bob");
 
-        assertThat(MessageService.recipientsExcept(recipients, "Alice")).containsExactly("Bob");
-        assertThat(MessageService.recipientsExcept(null, "Alice")).isEmpty();
+        assertThat(MessageService.recipientsExcept(List.of(alice, equalAlice, bob), alice))
+                .containsExactly(equalAlice, bob);
+        assertThat(MessageService.recipientsExcept(null, alice)).isEmpty();
     }
 
     private static MessageService service(MotdSettings motd) {

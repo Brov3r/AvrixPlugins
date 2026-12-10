@@ -33,21 +33,13 @@ class ConfigModelsTest {
     }
 
     @Test
-    void readsSequentialOrderCaseInsensitively() {
-        AdvertisementSettings settings = new AdvertisementSettings(
-                true, 10, 5, "SEQUENTIAL", List.of(new MessageTemplate("message", "")));
-
-        assertThat(settings.sequential()).isTrue();
-        assertThat(settings.initialDelaySeconds()).isEqualTo(5);
-    }
-
-    @Test
     void trimsAndLowercasesAdvertisementOrder() {
         AdvertisementSettings settings = new AdvertisementSettings(
-                true, 10, 5, " Sequential ", List.of(new MessageTemplate("message", "")));
+                true, 10, 5, " SEQUENTIAL ", List.of(new MessageTemplate("message", "")));
 
         assertThat(settings.order()).isEqualTo("sequential");
         assertThat(settings.sequential()).isTrue();
+        assertThat(settings.initialDelaySeconds()).isEqualTo(5);
     }
 
     @Test

@@ -47,7 +47,6 @@ class TemplateRendererTest {
     void neutralisesLineBreaksAndControlCharactersInsideValues() {
         String rendered = TemplateRenderer.render("<PLAYER>", Map.of("PLAYER", "a\r\nb\tc"));
 
-        assertThat(rendered).doesNotContain("\r", "\n", "\t");
         assertThat(rendered).isEqualTo("a  b c");
     }
 

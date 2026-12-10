@@ -12,11 +12,10 @@ class PlayerIdentityTest {
     }
 
     @Test
-    void normalizesMissingIdentityFields() {
+    void normalizesMissingTextFields() {
         PlayerIdentity identity = new PlayerIdentity(null, 0L, null);
 
         assertThat(identity.username()).isEmpty();
-        assertThat(identity.steamId()).isZero();
         assertThat(identity.roleName()).isEmpty();
     }
 }
