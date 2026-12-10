@@ -47,4 +47,8 @@ libs/
 
 ## ⚖️ License
 
-This project is licensed under the [MIT License](./LICENSE).
+This repository itself and the official website are licensed under the [MIT License](./LICENSE).
+
+Each plugin (module) is licensed separately: a module may also use the MIT License or have its own license. Refer to the
+module's `LICENSE` file and README for the exact terms. When a module ships its own license, that license takes
+precedence over this repository-wide notice for that module.
