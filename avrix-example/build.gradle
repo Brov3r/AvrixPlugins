@@ -1,15 +1,50 @@
+plugins {
+    id 'java'
+    id 'com.gradleup.shadow' version '9.6.1'
+}
+
+group = 'io.github.brov3r'
 version = '1.0.0'
 
 def pluginVersion = version.toString()
 
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+
+    withSourcesJar()
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Provided by the game and loader at runtime, so they are not shaded.
+    compileOnly fileTree(dir: 'libs', include: '*.jar')
+    // Mixin and MixinExtras are bundled with Avrix Loader, so they need no separate dependency.
+
+    testImplementation platform('org.junit:junit-bom:6.2.0-M1')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+}
+
 processResources {
     filteringCharset = 'UTF-8'
+    inputs.property('pluginVersion', pluginVersion)
+
     filesMatching('**/metadata.yml') {
         filter { String line -> line.replace('%PLUGIN_VERSION%', pluginVersion) }
     }
 }
 
 tasks.named('shadowJar') {
+    archiveBaseName = 'avrix-example'
     archiveClassifier = ''
     mergeServiceFiles()
 

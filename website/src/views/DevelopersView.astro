@@ -1,0 +1,397 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Button from '../components/Button.astro';
+import CodeBlock from '../components/CodeBlock.astro';
+import Icon from '../components/Icon.astro';
+import Text from '../components/Text.astro';
+import { createTranslator, localePath, type Lang } from '../lib/i18n';
+import { AVRIX_DOCS_URL, LOADER_RELEASES_URL, PLUGIN_TEMPLATE_URL, SUGGEST_PLUGIN_URL } from '../lib/external-links';
+
+interface Props {
+    lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = createTranslator(lang);
+const pageUrl = new URL(localePath(lang, 'developers/'), Astro.site ?? Astro.url).href;
+
+const requirements = [
+    ['developers.requirementJava', 'cpu'],
+    ['developers.requirementGradle', 'terminal'],
+    ['developers.requirementGame', 'gamepad'],
+    ['developers.requirementLoader', 'download']
+];
+
+const releaseSteps = [
+    'developers.releaseStep1',
+    'developers.releaseStep2',
+    'developers.releaseStep3'
+];
+
+const catalogSteps = [
+    'developers.catalogStep3',
+    'developers.catalogStep4'
+];
+
+const structure = `MyPlugin/
+├── .gitignore
+├── README.md
+├── build.gradle
+├── settings.gradle
+├── gradlew
+├── gradlew.bat
+├── gradle/
+│   └── wrapper/
+│       ├── gradle-wrapper.jar
+│       └── gradle-wrapper.properties
+├── libs/
+│   ├── projectzomboid.jar
+│   └── Avrix-Loader-X.Y.Z.jar
+└── src/
+    ├── main/
+    │   ├── java/io/github/brov3r/myplugin/
+    │   │   ├── MyPlugin.java
+    │   │   └── mixin/MyMixin.java
+    │   └── resources/metadata.yml
+    └── test/java/io/github/brov3r/myplugin/MyPluginTest.java`;
+const buildGradle = `plugins {
+    id 'java'
+    id 'com.gradleup.shadow' version '9.6.1'
+}
+
+group = 'io.github.brov3r'
+version = '1.0.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+
+    withSourcesJar()
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Provided by the game and loader at runtime, so they are not shaded.
+    compileOnly fileTree(dir: 'libs', include: '*.jar')
+    // Mixin and MixinExtras are bundled with Avrix Loader, so they need no separate dependency.
+
+    testImplementation platform('org.junit:junit-bom:6.2.0-M1')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+processResources {
+    filteringCharset = 'UTF-8'
+    filesMatching('**/metadata.yml') {
+        filter { String line -> line.replace('%PLUGIN_VERSION%', project.version.toString()) }
+    }
+}
+
+shadowJar {
+    archiveBaseName.set('MyPlugin')
+    archiveClassifier.set('')
+    mergeServiceFiles()
+}
+
+tasks.named('jar') {
+    enabled = false
+}`;
+const settingsGradle = `rootProject.name = 'my-plugin'`;
+const metadataFile = `schema: 2
+id: "my-plugin"
+name: "My Plugin"
+version: "%PLUGIN_VERSION%"
+description: "Example Avrix plugin for Project Zomboid"
+environment: "both"
+license: "MIT"
+authors:
+  - "YourName"
+contacts:
+  - "https://github.com/YourName/my-plugin"
+dependencies:
+  avrix-loader: ">=2.6.0"
+  project-zomboid: "*"
+loadBefore:
+  - "ui-framework"
+loadAfter:
+  - "core-plugin"
+conflicts:
+  - "legacy-plugin"
+entrypoints:
+  main:
+    - "io.github.brov3r.myplugin.MyPlugin"
+  client:
+    - "io.github.brov3r.myplugin.client.MyClientPlugin"
+  server:
+    - "io.github.brov3r.myplugin.server.MyServerPlugin"
+mixins:
+  common:
+    - "io.github.brov3r.myplugin.mixin.CommonMixin"
+  client:
+    - "io.github.brov3r.myplugin.mixin.client.ClientMixin"
+  server:
+    - "io.github.brov3r.myplugin.mixin.server.ServerMixin"`;
+const metadataFields = [
+    { name: 'schema', required: true, key: 'developers.metadataFieldSchema' },
+    { name: 'id', required: true, key: 'developers.metadataFieldId' },
+    { name: 'name', required: true, key: 'developers.metadataFieldName' },
+    { name: 'version', required: true, key: 'developers.metadataFieldVersion' },
+    { name: 'description', required: false, key: 'developers.metadataFieldDescription' },
+    { name: 'environment', required: false, key: 'developers.metadataFieldEnvironment' },
+    { name: 'license', required: false, key: 'developers.metadataFieldLicense' },
+    { name: 'authors', required: false, key: 'developers.metadataFieldAuthors' },
+    { name: 'contacts', required: false, key: 'developers.metadataFieldContacts' },
+    { name: 'dependencies', required: false, key: 'developers.metadataFieldDependencies' },
+    { name: 'entrypoints', required: false, key: 'developers.metadataFieldEntrypoints' },
+    { name: 'mixins', required: false, key: 'developers.metadataFieldMixins' },
+    { name: 'loadBefore', required: false, key: 'developers.metadataFieldLoadBefore' },
+    { name: 'loadAfter', required: false, key: 'developers.metadataFieldLoadAfter' },
+    { name: 'conflicts', required: false, key: 'developers.metadataFieldConflicts' }
+];
+const entrypoint = `package io.github.brov3r.myplugin;
+
+import com.avrix.plugins.Plugin;
+import com.avrix.plugins.PluginData;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Main entrypoint for the example Avrix plugin.
+ */
+public final class MyPlugin implements Plugin {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MyPlugin.class);
+
+    /**
+     * Initializes the plugin after all mixins are registered and before the game starts.
+     *
+     * @param pluginData plugin metadata, archive access, and handler snapshot
+     */
+    @Override
+    public void onInitialize(PluginData pluginData) {
+        LOGGER.info("Plugin [{}] v{} initialized", pluginData.id(), pluginData.metadata().version());
+    }
+
+    /**
+     * Releases resources owned by the plugin.
+     */
+    @Override
+    public void onShutdown() {
+        LOGGER.debug("Plugin shut down");
+    }
+}`;
+const buildCommand = `# build the plugin
+.\\gradlew.bat build
+
+# or build only the shaded JAR
+.\\gradlew.bat shadowJar`;
+
+const jsonLd = [
+    {
+        '@context': 'https://schema.org',
+        '@type': 'TechArticle',
+        name: t('developers.title'),
+        description: t('developers.lead'),
+        url: pageUrl
+    }
+];
+---
+
+<BaseLayout
+    lang={lang}
+    title={t('meta.developersTitle')}
+    description={t('meta.developersDescription')}
+    route="developers/"
+    current="developers"
+    type="article"
+    jsonLd={jsonLd}
+>
+    <section class="relative overflow-hidden border-b border-line/60">
+        <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(760px_460px_at_85%_-10%,rgba(255,92,77,0.14),transparent_65%)]"></div>
+        <div class="relative mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
+            <p class="kicker">{t('developers.kicker')}</p>
+            <h1 class="mt-3 max-w-3xl text-balance text-4xl font-extrabold tracking-tight sm:text-5xl">
+                {t('developers.title')}
+            </h1>
+            <p class="mt-4 max-w-2xl text-lg leading-relaxed text-muted"><Text text={t('developers.lead')} /></p>
+            <div class="mt-7 flex flex-wrap gap-3">
+                <Button href={AVRIX_DOCS_URL} variant="primary" icon="book-open" external class="w-full sm:w-auto">
+                    {t('developers.docsAction')}
+                </Button>
+                <Button href={LOADER_RELEASES_URL} variant="secondary" icon="download" external class="w-full sm:w-auto">
+                    {t('install.downloadLoader')}
+                </Button>
+            </div>
+        </div>
+    </section>
+
+    <section class="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
+        <h2 class="text-lg font-bold">{t('developers.requirementsTitle')}</h2>
+        <ul class="mt-4 grid gap-3 sm:grid-cols-2">
+            {requirements.map(([key, icon]) => (
+                <li class="flex items-start gap-2.5 rounded-2xl border border-line bg-surface/60 p-4 text-sm text-muted">
+                    <Icon name={icon} class="mt-0.5 size-4 shrink-0 text-accent" />
+                    <span><Text text={t(key)} /></span>
+                </li>
+            ))}
+        </ul>
+    </section>
+
+    <section class="border-y border-line/60 bg-black/10 py-12">
+        <div class="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
+            <h2 class="text-2xl font-bold tracking-tight">{t('developers.structureTitle')}</h2>
+            <p class="mt-2 max-w-2xl text-muted"><Text text={t('developers.structureLead')} /></p>
+            <CodeBlock value={structure} lang={lang} language="text" class="mt-5" />
+        </div>
+    </section>
+
+    <section class="mx-auto w-full max-w-6xl space-y-10 px-4 py-12 sm:px-6 lg:px-8">
+        <article>
+            <h2 class="text-2xl font-bold tracking-tight">{t('developers.buildTitle')}</h2>
+            <p class="mt-2 max-w-3xl text-muted"><Text text={t('developers.buildLead')} /></p>
+            <CodeBlock
+                value={buildGradle}
+                lang={lang}
+                language="groovy"
+                label="build.gradle"
+                class="mt-5"
+            />
+            <CodeBlock
+                value={settingsGradle}
+                lang={lang}
+                language="groovy"
+                label="settings.gradle"
+                class="mt-4"
+            />
+        </article>
+
+        <article>
+            <h2 class="text-2xl font-bold tracking-tight">{t('developers.metadataTitle')}</h2>
+            <p class="mt-2 max-w-3xl text-muted"><Text text={t('developers.metadataLead')} /></p>
+            <CodeBlock
+                value={metadataFile}
+                lang={lang}
+                language="yaml"
+                label="src/main/resources/metadata.yml"
+                class="mt-5"
+            />
+            <h3 class="mt-8 text-lg font-bold text-fg">{t('developers.metadataFieldsTitle')}</h3>
+            <div class="mt-3 overflow-x-auto rounded-2xl border border-line bg-surface/60">
+                <table class="w-full min-w-[36rem] text-left text-sm">
+                    <thead class="border-b border-line/60 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
+                        <tr>
+                            <th scope="col" class="w-40 px-4 py-2.5">{t('developers.metadataTableField')}</th>
+                            <th scope="col" class="px-4 py-2.5">{t('developers.metadataTableStatus')}</th>
+                            <th scope="col" class="px-4 py-2.5">{t('developers.metadataTableDescription')}</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-line/60">
+                        {metadataFields.map((field) => (
+                            <tr>
+                                <th scope="row" class="w-40 whitespace-nowrap px-4 py-3 text-left align-top font-normal">
+                                    <code class="inline-code metadata-field-name">{field.name}</code>
+                                </th>
+                                <td class="whitespace-nowrap px-4 py-3 align-top text-xs font-medium text-subtle">
+                                    {t(field.required ? 'common.required' : 'common.optional')}
+                                </td>
+                                <td class="px-4 py-3 align-top leading-relaxed text-muted">
+                                    <Text text={t(field.key)} />
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </article>
+
+        <article>
+            <h2 class="text-2xl font-bold tracking-tight">{t('developers.entrypointTitle')}</h2>
+            <p class="mt-2 max-w-3xl text-muted"><Text text={t('developers.entrypointLead')} /></p>
+            <CodeBlock
+                value={entrypoint}
+                lang={lang}
+                language="java"
+                label="src/main/java/io/github/brov3r/myplugin/MyPlugin.java"
+                class="mt-5"
+            />
+            <p class="mt-3 max-w-3xl text-sm text-muted"><Text text={t('developers.lifecycleNote')} /></p>
+        </article>
+    </section>
+
+    <section class="border-t border-line/60 bg-black/10 py-12">
+        <div class="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
+            <div class="grid gap-4 lg:grid-cols-2">
+                <article class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
+                    <h2 class="text-2xl font-bold tracking-tight">{t('developers.releaseTitle')}</h2>
+                    <p class="mt-2 text-muted"><Text text={t('developers.releaseLead')} /></p>
+                    <CodeBlock value={buildCommand} lang={lang} language="powershell" label="PowerShell" class="mt-5" />
+                    <ol class="mt-6 space-y-3">
+                        {releaseSteps.map((key, index) => (
+                            <li class="flex gap-3 text-sm text-muted">
+                                <span class="grid size-6 shrink-0 place-items-center rounded-full border border-line-strong bg-surface-2 text-[0.68rem] font-bold text-fg">{index + 1}</span>
+                                <span><Text text={t(key)} /></span>
+                            </li>
+                        ))}
+                    </ol>
+                </article>
+
+                <article class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
+                    <h2 class="text-2xl font-bold tracking-tight">{t('developers.catalogTitle')}</h2>
+                    <p class="mt-2 text-muted"><Text text={t('developers.catalogLead')} /></p>
+                    <div class="mt-5 space-y-3">
+                        <article class="rounded-2xl border border-line bg-surface-2/40 p-4">
+                            <h3 class="flex items-center gap-2 text-sm font-bold text-fg">
+                                <Icon name="code" class="size-4 text-accent" />
+                                <span>{t('developers.catalogOption1Title')}</span>
+                            </h3>
+                            <p class="mt-1.5 text-sm leading-relaxed text-muted"><Text text={t('developers.catalogStep1')} /></p>
+                        </article>
+                        <article class="rounded-2xl border border-line bg-surface-2/40 p-4">
+                            <h3 class="flex items-center gap-2 text-sm font-bold text-fg">
+                                <Icon name="github" class="size-4 text-accent" />
+                                <span>{t('developers.catalogOption2Title')}</span>
+                            </h3>
+                            <p class="mt-1.5 text-sm leading-relaxed text-muted"><Text text={t('developers.catalogStep2')} /></p>
+                        </article>
+                    </div>
+                    <ul class="mt-4 space-y-2 text-xs leading-relaxed text-subtle">
+                        {catalogSteps.map((key, index) => (
+                            <li class="flex gap-2">
+                                <Icon name={index === 0 ? 'check' : 'refresh-cw'} class="mt-0.5 size-3.5 shrink-0 text-accent" />
+                                <span><Text text={t(key)} /></span>
+                            </li>
+                        ))}
+                    </ul>
+                    <Button href={SUGGEST_PLUGIN_URL} variant="secondary" icon="lightbulb" external class="mt-5 w-full sm:w-auto">
+                        {t('home.suggest')}
+                    </Button>
+                </article>
+            </div>
+        </div>
+    </section>
+
+    <section class="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
+        <div class="rounded-3xl border border-accent/30 bg-accent/[0.07] p-6 sm:p-8">
+            <h2 class="text-2xl font-bold tracking-tight">{t('developers.templateTitle')}</h2>
+            <p class="mt-2 max-w-3xl text-muted"><Text text={t('developers.templateLead')} /></p>
+            <Button href={PLUGIN_TEMPLATE_URL} variant="primary" icon="github" external class="mt-5 w-full sm:w-auto">
+                {t('developers.templateAction')}
+            </Button>
+        </div>
+    </section>
+</BaseLayout>
+
+<style>
+    .metadata-field-name {
+        white-space: nowrap;
+        overflow-wrap: normal;
+        word-break: keep-all;
+    }
+</style>

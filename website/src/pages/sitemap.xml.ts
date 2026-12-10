@@ -17,6 +17,7 @@ export const GET: APIRoute = ({ site, url }) => {
     for (const lang of LOCALES) {
         entries.push({ loc: new URL(localePath(lang, ''), origin).href, lastmod: generated, priority: '1.0' });
         entries.push({ loc: new URL(localePath(lang, 'install/'), origin).href, lastmod: generated, priority: '0.8' });
+        entries.push({ loc: new URL(localePath(lang, 'developers/'), origin).href, lastmod: generated, priority: '0.8' });
         entries.push({ loc: new URL(localePath(lang, 'faq/'), origin).href, lastmod: generated, priority: '0.8' });
 
         for (const item of snapshot.items) {

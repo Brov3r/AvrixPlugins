@@ -1,0 +1,18 @@
+---
+import DevelopersView from '../../views/DevelopersView.astro';
+import { DEFAULT_LOCALE, LOCALES, type Lang } from '../../lib/i18n';
+
+export function getStaticPaths() {
+    return LOCALES
+        .filter((lang) => lang !== DEFAULT_LOCALE)
+        .map((lang) => ({ params: { lang }, props: { lang } }));
+}
+
+interface Props {
+    lang: Lang;
+}
+
+const { lang } = Astro.props;
+---
+
+<DevelopersView lang={lang} />

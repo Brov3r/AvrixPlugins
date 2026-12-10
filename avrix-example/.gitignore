@@ -1,0 +1,11 @@
+# Gradle
+.gradle/
+build/
+
+# Local compile-only dependencies
+libs/*.jar
+
+# IDEs
+.idea/
+*.iml
+out/
