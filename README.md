@@ -19,6 +19,7 @@ are shared.
 
 | Module | Side | Description |
 |:---|:---|:---|
+| `avrix-both/avrix-api` | Both | Public API plugin with shared contracts and services for Avrix plugins. |
 | `avrix-client/chatx` | Client | Custom chat window with tabs, message history, rich rendering, localization and a settings panel. |
 | `avrix-server/protegon` | Server | Anti-cheat plugin with packet, inventory, combat, privacy and moderation guards. |
 | `avrix-server/richmessages` | Server | Configurable join, leave, death, kill, MOTD and advertisement messages with role/player overrides. |

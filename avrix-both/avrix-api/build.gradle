@@ -1,0 +1,88 @@
+import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
+
+version = '1.5.0'
+
+def pluginVersion = version.toString()
+
+repositories {
+    maven { url = uri('https://jitpack.io') }
+}
+
+dependencies {
+    // LixUI renders the client overlay. LWJGL and SLF4J are supplied by Project Zomboid
+    // and the loader, so only the framework itself is bundled into the plugin JAR.
+    implementation('com.github.Brov3r:LixUI:v1.0.0') {
+        exclude group: 'org.lwjgl'
+        exclude group: 'org.slf4j'
+    }
+
+    testImplementation 'org.assertj:assertj-core:4.0.0-M1'
+    testImplementation 'org.mockito:mockito-core:5.25.0'
+    testImplementation 'org.mockito:mockito-junit-jupiter:5.25.0'
+}
+
+processResources {
+    filteringCharset = 'UTF-8'
+    inputs.property('pluginVersion', pluginVersion)
+
+    duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    filesMatching('**/metadata.yml') {
+        filter { String line -> line.replace('%VERSION%', pluginVersion) }
+    }
+}
+
+def testWorkingDirectories = new ConcurrentHashMap<String, File>()
+
+def cleanupTestWorkingDirectories = tasks.register('cleanupTestWorkingDirectories') {
+    description = 'Removes the isolated temporary working directories used by test tasks.'
+    doLast {
+        testWorkingDirectories.values().each { File directory -> delete(directory) }
+        testWorkingDirectories.clear()
+    }
+}
+
+tasks.withType(Test).configureEach { Test testTask ->
+    finalizedBy(cleanupTestWorkingDirectories)
+
+    // API tests create plugin/config folders relative to the working directory. Run each
+    // test JVM in its own system temp folder so the project tree is never polluted.
+    doFirst {
+        File isolatedWorkingDirectory = Files.createTempDirectory("avrix-api-${testTask.name}-").toFile()
+        testWorkingDirectories.put(testTask.path, isolatedWorkingDirectory)
+        testTask.workingDir = isolatedWorkingDirectory
+    }
+}
+
+tasks.named('shadowJar') {
+    archiveBaseName.set('Avrix-API')
+    archiveClassifier.set('')
+    duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    mergeServiceFiles()
+
+    exclude 'META-INF/*.SF'
+    exclude 'META-INF/*.DSA'
+    exclude 'META-INF/*.RSA'
+    exclude 'META-INF/INDEX.LIST'
+    exclude 'module-info.class'
+    exclude 'META-INF/versions/*/module-info.class'
+    // LixUI ships standalone demo applications that are not part of the plugin.
+    exclude 'com/lixui/demo/**'
+
+    manifest {
+        attributes(
+                'Implementation-Title': 'Avrix-API',
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': 'Avrix-API'
+        )
+    }
+}
+
+tasks.named('sourcesJar', Jar) {
+    archiveBaseName.set('Avrix-API')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+tasks.named('jar') {
+    enabled = false
+}

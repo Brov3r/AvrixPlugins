@@ -1,6 +1,7 @@
 rootProject.name = 'AvrixPlugins'
 
 // Plugins are grouped by runtime side:
+//   avrix-both/<plugin-name>   -> :avrix-both:<plugin-name>
 //   avrix-client/<plugin-name> -> :avrix-client:<plugin-name>
 //   avrix-server/<plugin-name> -> :avrix-server:<plugin-name>
 //
@@ -8,7 +9,7 @@ rootProject.name = 'AvrixPlugins'
 // Each module sets its own version; the directory name is the plugin and
 // artifact name, and Java packages start with io.github.brov3r.<plugin_name>.
 
-['avrix-client', 'avrix-server'].each { side ->
+['avrix-both', 'avrix-client', 'avrix-server'].each { side ->
     def sideDir = file(side)
     if (sideDir.isDirectory()) {
         sideDir.eachDir { moduleDir ->

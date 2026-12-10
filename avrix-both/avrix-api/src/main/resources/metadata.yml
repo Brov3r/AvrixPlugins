@@ -1,0 +1,40 @@
+schema: 2
+name: "Avrix-API"
+description: "Project Zomboid API"
+id: "avrix-api"
+version: %VERSION%
+environment: "*"
+authors:
+  - "Brov3r"
+license: "MIT"
+contacts:
+  - "https://github.com/Brov3r/Avrix-API"
+dependencies:
+  avrix-loader: ">=2.6.0"
+  project-zomboid: ">=42.22"
+mixins:
+  # Common: active on both client and dedicated server.
+  common:
+    - "com.avrix.api.mixins.common.LuaManagerMixin"
+    - "com.avrix.api.mixins.common.LuaEventManagerMixin"
+    - "com.avrix.api.mixins.common.LuaRequireMixin"
+    - "com.avrix.api.mixins.common.PacketReceiveMixin"
+    - "com.avrix.api.mixins.common.TranslatorMixin"
+  # Client-only rendering and input hooks.
+  client:
+    - "com.avrix.api.mixins.client.ChatManagerCommandsMixin"
+    - "com.avrix.api.mixins.client.DisplayMixin"
+    - "com.avrix.api.mixins.client.GameClientCommandsMixin"
+    - "com.avrix.api.mixins.client.GameKeyboardMixin"
+    - "com.avrix.api.mixins.client.MouseMixin"
+    - "com.avrix.api.mixins.client.UIManagerMixin"
+  # Server-only game systems.
+  server:
+    - "com.avrix.api.mixins.server.ChatServerCommandsMixin"
+    - "com.avrix.api.mixins.server.CommandBaseAccessor"
+    - "com.avrix.api.mixins.server.GameServerEventsMixin"
+    - "com.avrix.api.mixins.server.GameServerCommandsMixin"
+    - "com.avrix.api.mixins.server.GameServerPermissionsMixin"
+    - "com.avrix.api.mixins.server.HelpCommandMixin"
+    - "com.avrix.api.mixins.server.RolesMixin"
+    - "com.avrix.api.mixins.server.ServerWorldDatabaseMixin"

@@ -22,9 +22,13 @@ configure(subprojects.findAll { it.buildFile.isFile() }) {
         withSourcesJar()
     }
 
+    // The API module is compiled from its own sources, so the released Avrix-API JAR
+    // from libs/ must not shadow them on the compile or test classpath.
+    def libsExclude = it.name == 'avrix-api' ? ['Avrix-API*.jar'] : []
+
     dependencies {
-        compileOnly fileTree(dir: rootProject.file('libs'), include: ['*.jar'])
-        testImplementation fileTree(dir: rootProject.file('libs'), include: ['*.jar'])
+        compileOnly fileTree(dir: rootProject.file('libs'), include: ['*.jar'], exclude: libsExclude)
+        testImplementation fileTree(dir: rootProject.file('libs'), include: ['*.jar'], exclude: libsExclude)
 
         testImplementation platform('org.junit:junit-bom:6.2.0-M1')
         testImplementation 'org.junit.jupiter:junit-jupiter'
