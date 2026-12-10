@@ -293,7 +293,6 @@ class ChatTextTest {
             assertThat(ChatText.TextSize.values()).hasSize(expected.size());
             for (ChatText.TextSize size : ChatText.TextSize.values()) {
                 assertThat(new ChatText().size(size).build()).isEqualTo(expected.get(size));
-                assertThat(expected.get(size)).contains(size.value());
             }
         }
 

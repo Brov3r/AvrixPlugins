@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import zombie.core.Core;
 import zombie.iso.IsoCamera;
+import zombie.iso.IsoObject;
 import zombie.iso.PlayerCamera;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,7 +81,7 @@ class ClientScreenUtilsTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ClientScreenUtils.getZoom(IsoCamera.cameras.length))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ClientScreenUtils.worldToScreen((zombie.iso.IsoObject) null, 0))
+        assertThatThrownBy(() -> ClientScreenUtils.worldToScreen((IsoObject) null, 0))
                 .isInstanceOf(NullPointerException.class);
     }
 }

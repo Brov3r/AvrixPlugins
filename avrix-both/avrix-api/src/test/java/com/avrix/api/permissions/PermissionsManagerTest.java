@@ -23,12 +23,23 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,10 +57,7 @@ class PermissionsManagerTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        try {
-            RandStandard.INSTANCE.init();
-        } catch (Throwable _) {
-        }
+        RandStandard.INSTANCE.init();
         Roles.getRoles().clear();
         clearManagerCache();
     }
@@ -58,6 +66,13 @@ class PermissionsManagerTest {
     void tearDown() throws Exception {
         Roles.getRoles().clear();
         clearManagerCache();
+        clearDatabaseConnection();
+    }
+
+    private static void clearDatabaseConnection() throws ReflectiveOperationException {
+        Field field = DatabasePermissionsHelper.class.getDeclaredField("permissionConnection");
+        field.setAccessible(true);
+        field.set(null, null);
     }
 
     private static void clearManagerCache() throws Exception {
@@ -85,6 +100,55 @@ class PermissionsManagerTest {
         Field startupField = PermissionsManager.class.getDeclaredField("STARTUP_CONFIG_LOADED");
         startupField.setAccessible(true);
         ((AtomicBoolean) startupField.get(null)).set(false);
+    }
+
+    /**
+     * Points the production permission helper at an in-memory database so the manager itself
+     * exercises its persistence path instead of the test calling low-level helpers manually.
+     *
+     * @param connection initialized in-memory SQLite connection
+     * @throws ReflectiveOperationException if the helper field cannot be replaced
+     */
+    private static void installDatabase(Connection connection) throws ReflectiveOperationException {
+        Field field = DatabasePermissionsHelper.class.getDeclaredField("permissionConnection");
+        field.setAccessible(true);
+        field.set(null, connection);
+    }
+
+    /**
+     * Waits until the condition becomes true, failing the test after a bounded timeout.
+     *
+     * @param description condition description used in the failure message
+     * @param condition   condition to poll
+     * @throws InterruptedException if the test thread is interrupted
+     */
+    private static void awaitCondition(String description, BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError("Timed out waiting for " + description);
+            }
+            Thread.sleep(5);
+        }
+    }
+
+    /**
+     * Marks a persisted permission as expired so the next reload has to purge it.
+     *
+     * @param connection active SQLite connection
+     * @param user       permission owner
+     * @param node       permission node
+     * @throws Exception if the update fails
+     */
+    private static void expirePermissionInDatabase(Connection connection, String user, String node)
+            throws Exception {
+        try (PreparedStatement stat = connection.prepareStatement(
+                "UPDATE player_permissions SET expiration = ? WHERE identifier = ? AND node = ?")) {
+            stat.setLong(1, Instant.now().minusSeconds(1).toEpochMilli());
+            stat.setString(2, PermissionsManager.normalizeIdentifier(user));
+            stat.setString(3, node.toLowerCase(Locale.ROOT));
+            stat.executeUpdate();
+        }
     }
 
     // =========================================================================
@@ -376,14 +440,14 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("Temporary permission granted by duration should expire after time elapsed")
         void shouldExpireTemporaryPermissionByDuration() throws InterruptedException {
-            PermissionsManager.grantPermissionToPlayer("Speedy", "temp.speed", 80, TimeUnit.MILLISECONDS);
+            PermissionsManager.grantPermissionToPlayer("Speedy", "temp.speed", 250, TimeUnit.MILLISECONDS);
             IsoPlayer player = createMockPlayer("Speedy", 0L, null);
 
             assertThat(PermissionsManager.hasPermission(player, "temp.speed")).isTrue();
 
-            Thread.sleep(120);
+            awaitCondition("permission expiration", () ->
+                    !PermissionsManager.hasPermission(player, "temp.speed"));
 
-            assertThat(PermissionsManager.hasPermission(player, "temp.speed")).isFalse();
             assertThat(PermissionsManager.getPlayerPermissions("Speedy")).isEmpty();
         }
 
@@ -429,8 +493,9 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("Should persist and restore player permissions across server restarts via SQLite")
         void shouldPersistAndRestorePlayerPermissionsAcrossRestart() throws Exception {
-            try (java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
                 DatabasePermissionsHelper.initDatabaseSchema(conn);
+                installDatabase(conn);
 
                 String user = "Brov3r";
                 String permanentNode = "avrix.admin.nuke";
@@ -439,9 +504,6 @@ class PermissionsManagerTest {
 
                 PermissionsManager.grantPermissionToPlayer(user, permanentNode);
                 PermissionsManager.grantPermissionToPlayer(user, temporaryNode, futureExp);
-
-                DatabasePermissionsHelper.savePlayerPermission(conn, user, permanentNode, null);
-                DatabasePermissionsHelper.savePlayerPermission(conn, user, temporaryNode, futureExp);
 
                 clearManagerCache();
                 assertThat(PermissionsManager.getPlayerPermissions(user)).isEmpty();
@@ -470,8 +532,9 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("Server restart should automatically purge expired permissions from SQLite and not load them")
         void shouldNotRestoreExpiredPermissionsAfterRestart() throws Exception {
-            try (java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
                 DatabasePermissionsHelper.initDatabaseSchema(conn);
+                installDatabase(conn);
 
                 String user = "SpeedyGuy";
                 String activeNode = "avrix.chat.color";
@@ -480,7 +543,7 @@ class PermissionsManagerTest {
                 Instant pastExp = Instant.now().minus(1, ChronoUnit.HOURS);
                 Instant futureExp = Instant.now().plus(1, ChronoUnit.HOURS);
 
-                DatabasePermissionsHelper.savePlayerPermission(conn, user, activeNode, futureExp);
+                PermissionsManager.grantPermissionToPlayer(user, activeNode, futureExp);
                 DatabasePermissionsHelper.savePlayerPermission(conn, user, expiredNode, pastExp);
 
                 clearManagerCache();
@@ -498,17 +561,21 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("Revoking permission should delete record from SQLite and prevent restoration after restart")
         void shouldNotRestoreRevokedPermissionAfterRestart() throws Exception {
-            try (java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
                 DatabasePermissionsHelper.initDatabaseSchema(conn);
+                installDatabase(conn);
 
                 String user = "TargetUser";
                 String node = "avrix.temp.access";
 
                 PermissionsManager.grantPermissionToPlayer(user, node);
-                DatabasePermissionsHelper.savePlayerPermission(conn, user, node, null);
-
                 PermissionsManager.revokePermissionFromPlayer(user, node);
-                DatabasePermissionsHelper.deletePlayerPermission(conn, user, node);
+
+                try (Statement stat = conn.createStatement();
+                     ResultSet rs = stat.executeQuery("SELECT count(*) FROM player_permissions")) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getInt(1)).isZero();
+                }
 
                 clearManagerCache();
                 PermissionsManager.loadDatabasePlayerPermissions(conn);
@@ -522,15 +589,15 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("Temporary permission should persist across first restart, work until expiration, and be purged on second restart")
         void shouldHandleFullTemporaryPermissionLifecycleAcrossMultipleRestarts() throws Exception {
-            try (java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
                 DatabasePermissionsHelper.initDatabaseSchema(conn);
+                installDatabase(conn);
 
                 String user = "TimeTraveler";
                 String node = "avrix.temp.flight";
-                Instant shortExp = Instant.now().plus(100, ChronoUnit.MILLIS);
+                Instant futureExp = Instant.now().plus(1, ChronoUnit.DAYS);
 
-                PermissionsManager.grantPermissionToPlayer(user, node, shortExp);
-                DatabasePermissionsHelper.savePlayerPermission(conn, user, node, shortExp);
+                PermissionsManager.grantPermissionToPlayer(user, node, futureExp);
 
                 clearManagerCache();
                 PermissionsManager.loadDatabasePlayerPermissions(conn);
@@ -538,27 +605,24 @@ class PermissionsManagerTest {
                 IsoPlayer player = createMockPlayer(user, 0L, null);
                 assertThat(PermissionsManager.hasPermission(player, node)).isTrue();
 
-                Thread.sleep(150);
-
-                assertThat(PermissionsManager.hasPermission(player, node)).isFalse();
-                assertThat(PermissionsManager.getPlayerPermissions(user)).isEmpty();
-
+                expirePermissionInDatabase(conn, user, node);
                 clearManagerCache();
                 PermissionsManager.loadDatabasePlayerPermissions(conn);
 
                 assertThat(PermissionsManager.hasPermission(player, node)).isFalse();
                 assertThat(PermissionsManager.getPlayerPermissions(user)).isEmpty();
 
-                try (java.sql.Statement stat = conn.createStatement();
-                     java.sql.ResultSet rs = stat.executeQuery("SELECT count(*) FROM player_permissions WHERE identifier = '" + user + "'")) {
+                try (Statement stat = conn.createStatement();
+                     ResultSet rs = stat.executeQuery("SELECT count(*) FROM player_permissions")) {
+                    assertThat(rs.next()).isTrue();
                     assertThat(rs.getInt(1)).isZero();
                 }
             }
         }
 
         @Test
-        @DisplayName("Should notify online player via chat when temporary permission expires")
-        void shouldNotifyOnlinePlayerOnPermissionExpiration() throws Exception {
+        @DisplayName("Should expire a temporary permission for an online player")
+        void expiresTemporaryPermissionForOnlinePlayer() throws Exception {
             String username = "NotifiedUser";
             String node = "avrix.temp.fly";
 
@@ -570,14 +634,14 @@ class PermissionsManagerTest {
             }
 
             try {
-                PermissionsManager.grantPermissionToPlayer(username, node, 50, TimeUnit.MILLISECONDS);
+                PermissionsManager.grantPermissionToPlayer(username, node, 250, TimeUnit.MILLISECONDS);
                 assertThat(PermissionsManager.hasPermission(mockPlayer, node)).isTrue();
 
-                Thread.sleep(80);
+                awaitCondition("temporary permission expiration", () -> {
+                    PermissionsManager.checkAllExpiredPermissions();
+                    return !PermissionsManager.hasPermission(mockPlayer, node);
+                });
 
-                PermissionsManager.checkAllExpiredPermissions();
-
-                assertThat(PermissionsManager.hasPermission(mockPlayer, node)).isFalse();
                 assertThat(PermissionsManager.getPlayerPermissions(username)).isEmpty();
             } finally {
                 GameServer.server = false;
@@ -602,13 +666,16 @@ class PermissionsManagerTest {
             GameServer.Players.add(player);
 
             try {
-                boolean assigned = PermissionsManager.assignTemporaryRole(username, "TempVip", 60, TimeUnit.MILLISECONDS, "user");
+                boolean assigned = PermissionsManager.assignTemporaryRole(username, "TempVip", 1, TimeUnit.MILLISECONDS, "user");
                 assertThat(assigned).isTrue();
                 Mockito.verify(player).setRole(vipRole);
 
-                Thread.sleep(100);
-
-                PermissionsManager.checkAllExpiredRoles();
+                awaitCondition("temporary role expiration", () -> {
+                    PermissionsManager.checkAllExpiredRoles();
+                    return Mockito.mockingDetails(player).getInvocations().stream()
+                            .anyMatch(invocation -> "setRole".equals(invocation.getMethod().getName())
+                                    && userRole.equals(invocation.getArgument(0)));
+                });
 
                 Mockito.verify(player).setRole(userRole);
             } finally {
@@ -618,13 +685,13 @@ class PermissionsManagerTest {
         }
 
         @Test
-        @DisplayName("Should persist temporary role across server restart and revert if expired during offline")
+        @DisplayName("Temporary role row should persist, then revert and purge when it expires offline")
         void shouldPersistAndRevertTemporaryRoleAcrossRestart() throws Exception {
             String previousWorld = Core.gameSaveWorld;
             Core.gameSaveWorld = "permissions-test-world";
-            try (java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
                 // Create the production whitelist/role schema used by Project Zomboid.
-                try (java.sql.Statement stat = conn.createStatement()) {
+                try (Statement stat = conn.createStatement()) {
                     stat.executeUpdate("""
                             CREATE TABLE IF NOT EXISTS role (
                                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -646,37 +713,42 @@ class PermissionsManagerTest {
                 ExtendedRole vipRole = PermissionsManager.createRole("RestartVip", "VIP", Color.white, List.of());
                 String username = "OfflineVipUser";
 
-                Instant shortExp = Instant.now().plus(100, ChronoUnit.MILLIS);
-                try (java.sql.PreparedStatement stat = conn.prepareStatement(
+                Instant futureExp = Instant.now().plus(1, ChronoUnit.DAYS);
+                try (PreparedStatement stat = conn.prepareStatement(
                         "INSERT INTO whitelist (username, world, role) VALUES (?, ?, ?)")) {
                     stat.setString(1, username);
                     stat.setString(2, Core.gameSaveWorld);
                     stat.setInt(3, vipRole.getId());
                     stat.executeUpdate();
                 }
-                DatabasePermissionsHelper.saveTemporaryRole(conn, username, "RestartVip", shortExp, "user");
+                DatabasePermissionsHelper.saveTemporaryRole(conn, username, "RestartVip", futureExp, "user");
 
-                Map<String, TemporaryRoleEntry> tempRolesMap = new java.util.concurrent.ConcurrentHashMap<>();
+                Map<String, TemporaryRoleEntry> tempRolesMap = new ConcurrentHashMap<>();
                 DatabasePermissionsHelper.loadAllTemporaryRoles(conn, tempRolesMap);
                 String normalizedUsername = PermissionsManager.normalizeIdentifier(username);
                 assertThat(tempRolesMap).containsKey(normalizedUsername);
                 assertThat(tempRolesMap.get(normalizedUsername).roleName()).isEqualTo("RestartVip");
 
-                Thread.sleep(150);
+                try (PreparedStatement stat = conn.prepareStatement(
+                        "UPDATE player_temporary_roles SET expiration = ? WHERE identifier = ?")) {
+                    stat.setLong(1, Instant.now().minusSeconds(1).toEpochMilli());
+                    stat.setString(2, normalizedUsername);
+                    stat.executeUpdate();
+                }
 
                 tempRolesMap.clear();
                 DatabasePermissionsHelper.loadAllTemporaryRoles(conn, tempRolesMap);
 
                 assertThat(tempRolesMap).doesNotContainKey(normalizedUsername);
 
-                try (java.sql.PreparedStatement stat = conn.prepareStatement("""
+                try (PreparedStatement stat = conn.prepareStatement("""
                         SELECT r.name FROM whitelist w
                         JOIN role r ON r.id = w.role
                         WHERE w.username = ? AND w.world = ?
                         """)) {
                     stat.setString(1, username);
                     stat.setString(2, Core.gameSaveWorld);
-                    try (java.sql.ResultSet rs = stat.executeQuery()) {
+                    try (ResultSet rs = stat.executeQuery()) {
                         assertThat(rs.next()).isTrue();
                         assertThat(rs.getString("name")).isEqualTo("user");
                     }
@@ -689,6 +761,7 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("Overriding temporary role with permanent role should clear temporary record")
         void shouldClearTemporaryRecordWhenAssignedPermanently() throws Exception {
+            ExtendedRole userRole = PermissionsManager.createRole("user", "Default User", Color.white, List.of());
             ExtendedRole modRole = PermissionsManager.createRole("TempMod", "Mod", Color.white, List.of());
             ExtendedRole adminRole = PermissionsManager.createRole("PermAdmin", "Admin", Color.white, List.of());
             String username = "PromotedUser";
@@ -696,20 +769,22 @@ class PermissionsManagerTest {
             IsoPlayer player = createMockPlayer(username, 0L, null);
 
             GameServer.server = true;
-            
+
             GameServer.Players.clear();
             GameServer.Players.add(player);
 
             try {
-                PermissionsManager.assignTemporaryRole(username, "TempMod", 1, TimeUnit.HOURS, "user");
+                Instant expiration = Instant.now().plusMillis(1);
+                assertThat(PermissionsManager.assignTemporaryRole(username, "TempMod", expiration, "user")).isTrue();
                 Mockito.verify(player).setRole(modRole);
 
                 PermissionsManager.assignRole(username, "PermAdmin");
                 Mockito.verify(player).setRole(adminRole);
 
+                awaitCondition("temporary role expiration", () -> !expiration.isAfter(Instant.now()));
                 PermissionsManager.checkAllExpiredRoles();
 
-                Mockito.verify(player, Mockito.never()).setRole(Roles.getRole("user"));
+                Mockito.verify(player, Mockito.never()).setRole(userRole);
             } finally {
                 GameServer.server = false;
                 GameServer.Players.clear();
@@ -1027,10 +1102,21 @@ class PermissionsManagerTest {
         @DisplayName("assignRole by string identifier should resolve target player case-insensitively")
         void shouldAssignRoleByIdentifier() {
             ExtendedRole role = PermissionsManager.createRole("VipRank", "Desc", Color.white, List.of());
+            IsoPlayer player = createMockPlayer("CaseUser", 0L, null);
 
-            // Assigning offline/non-existent role name
-            assertThat(PermissionsManager.assignRole("UnknownUser", "InvalidRank")).isFalse();
-            assertThat(PermissionsManager.assignRole("   ", "VipRank")).isFalse();
+            GameServer.server = true;
+            GameServer.Players.clear();
+            GameServer.Players.add(player);
+            try {
+                assertThat(PermissionsManager.assignRole("caseuser", "VipRank")).isTrue();
+                Mockito.verify(player).setRole(role);
+
+                assertThat(PermissionsManager.assignRole("UnknownUser", "InvalidRank")).isFalse();
+                assertThat(PermissionsManager.assignRole("   ", "VipRank")).isFalse();
+            } finally {
+                GameServer.server = false;
+                GameServer.Players.clear();
+            }
         }
 
         @Test
@@ -1138,13 +1224,13 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("Core.debug in singleplayer/standalone should grant universal permission and capability bypass")
         void debugModeShouldBypassAllPermissionsAndCapabilities() {
-            boolean previousDebug = zombie.core.Core.debug;
+            boolean previousDebug = Core.debug;
             boolean previousServer = GameServer.server;
             boolean previousClient = GameClient.client;
 
             try {
                 // Activate standalone debug environment
-                zombie.core.Core.debug = true;
+                Core.debug = true;
                 GameServer.server = false;
                 GameClient.client = false;
 
@@ -1168,12 +1254,13 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("getPlayerPermissions and getPlayerPermissionEntries should lazily evict expired permissions on read")
         void shouldLazilyEvictExpiredPermissionsOnRead() throws InterruptedException {
-            PermissionsManager.grantPermissionToPlayer("LazyUser", "perm.short", 50, TimeUnit.MILLISECONDS);
+            PermissionsManager.grantPermissionToPlayer("LazyUser", "perm.short", 250, TimeUnit.MILLISECONDS);
             PermissionsManager.grantPermissionToPlayer("LazyUser", "perm.permanent");
 
             assertThat(PermissionsManager.getPlayerPermissions("LazyUser")).containsExactlyInAnyOrder("perm.short", "perm.permanent");
 
-            Thread.sleep(80);
+            awaitCondition("lazy permission eviction", () ->
+                    !PermissionsManager.getPlayerPermissions("LazyUser").contains("perm.short"));
 
             // Reading should automatically filter out and purge the expired node
             Set<String> activePerms = PermissionsManager.getPlayerPermissions("LazyUser");
@@ -1451,8 +1538,8 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("Clearing all persistent player permissions should remove every row")
         void clearingPersistentPlayerPermissionsShouldRemoveRows() throws Exception {
-            try (java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:")) {
-                try (java.sql.Statement stat = conn.createStatement()) {
+            try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+                try (Statement stat = conn.createStatement()) {
                     stat.executeUpdate("CREATE TABLE role (id INTEGER PRIMARY KEY, name TEXT)");
                 }
                 DatabasePermissionsHelper.initDatabaseSchema(conn);
@@ -1461,8 +1548,8 @@ class PermissionsManagerTest {
 
                 assertThat(DatabasePermissionsHelper.deleteAllPlayerPermissions(conn, "ClearUser")).isTrue();
 
-                try (java.sql.Statement stat = conn.createStatement();
-                     java.sql.ResultSet rs = stat.executeQuery(
+                try (Statement stat = conn.createStatement();
+                     ResultSet rs = stat.executeQuery(
                              "SELECT count(*) FROM player_permissions WHERE identifier = 'clearuser'")) {
                     assertThat(rs.next()).isTrue();
                     assertThat(rs.getInt(1)).isZero();

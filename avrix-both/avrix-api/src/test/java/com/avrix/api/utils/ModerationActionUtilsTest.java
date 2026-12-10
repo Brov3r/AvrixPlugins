@@ -4,6 +4,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import zombie.characters.IsoPlayer;
+import zombie.core.raknet.UdpConnection;
 import zombie.network.GameServer;
 
 import java.util.ArrayList;
@@ -61,7 +62,7 @@ class ModerationActionUtilsTest {
 
         assertThat(ModerationActionUtils.isMuted(muted)).isTrue();
         assertThat(ModerationActionUtils.isMuted((IsoPlayer) null)).isFalse();
-        assertThat(ModerationActionUtils.isMuted((zombie.core.raknet.UdpConnection) null)).isFalse();
+        assertThat(ModerationActionUtils.isMuted((UdpConnection) null)).isFalse();
     }
 
     @Test

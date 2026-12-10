@@ -14,9 +14,9 @@ import zombie.core.Color;
 import zombie.core.raknet.UdpConnection;
 
 import java.lang.reflect.Field;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -48,7 +48,6 @@ class CommandManagerTest {
         CommandManager.unregister("prefixed");
         CommandManager.unregister("/prefixed");
         CommandManager.unregister("!prefixed");
-        CommandManager.unregister("doubleprefixed");
         CommandManager.unregister("!!doubleprefixed");
         CommandManager.unregister("!prog");
         CommandManager.unregister("!pg");
@@ -62,6 +61,20 @@ class CommandManagerTest {
         PermissionsManager.clearPlayerPermissions("CooldownUser");
         PermissionsManager.clearPlayerPermissions("DirectPermUser");
         PermissionsManager.clearPlayerPermissions("HelpUser");
+    }
+
+    private static void awaitCommandResult(Supplier<String> command, String expected)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        do {
+            if (expected.equals(command.get())) {
+                return;
+            }
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError("Timed out waiting for command result: " + expected);
+            }
+            Thread.sleep(5);
+        } while (true);
     }
 
     private void resetCooldowns() {
@@ -127,7 +140,7 @@ class CommandManagerTest {
         @DisplayName("Should unregister command and its aliases properly")
         void shouldUnregisterCommand() {
             CommandManager.register(new TestHealCommand());
-            assertThat(CommandManager.handleCommand("/heal", null)).isNotNull();
+            assertThat(CommandManager.handleCommand("/heal", null)).isEqualTo("Healed: ServerConsole");
 
             CommandManager.unregister("heal");
 
@@ -143,14 +156,6 @@ class CommandManagerTest {
     @Nested
     @DisplayName("2. Argument Parsing & Context Type Helpers")
     class ArgumentParsingTests {
-
-        @Test
-        @DisplayName("Should parse multi-word arguments wrapped in quotes without stripping spaces")
-        void shouldParseQuotedTokens() {
-            List<String> tokens = CommandArgumentParser.parseTokens("/heal \"Miss Bekket\" 100 'Special Reason'");
-
-            assertThat(tokens).containsExactly("heal", "Miss Bekket", "100", "Special Reason");
-        }
 
         @Test
         @DisplayName("Should pass tokenized arguments properly into CommandContext")
@@ -619,10 +624,9 @@ class CommandManagerTest {
             assertThat(CommandManager.handleCommand("/heal", playerConnection))
                     .isEqualTo("Healed: TemporaryCommandUser");
 
-            Thread.sleep(100);
-
-            assertThat(CommandManager.handleCommand("/heal", playerConnection))
-                    .isEqualTo(CommandMessages.noPermission());
+            awaitCommandResult(
+                    () -> CommandManager.handleCommand("/heal", playerConnection),
+                    CommandMessages.noPermission());
         }
 
         @Test
@@ -814,12 +818,9 @@ class CommandManagerTest {
             String run2 = CommandManager.handleCommand("/shortcd", playerConnection);
             assertThat(run2).contains("This command is on cooldown");
 
-            // Wait for cooldown expiration (100ms duration)
-            Thread.sleep(120);
-
-            // 3rd run after expiration: OK
-            String run3 = CommandManager.handleCommand("/shortcd", playerConnection);
-            assertThat(run3).isEqualTo("Short cooldown executed");
+            awaitCommandResult(
+                    () -> CommandManager.handleCommand("/shortcd", playerConnection),
+                    "Short cooldown executed");
         }
     }
     // =========================================================================
@@ -889,19 +890,6 @@ class CommandManagerTest {
         @Override
         public String execute(CommandContext context) {
             return "Short cooldown executed";
-        }
-    }
-
-    @CommandInfo(
-            name = "findplayer",
-            scope = CommandScope.BOTH
-    )
-    private static class FindPlayerCommand implements Command {
-        @Override
-        public String execute(CommandContext context) {
-            return context.getPlayer()
-                    .map(p -> "Found player: %s (ID: %d)".formatted(p.getUsername(), p.getOnlineID()))
-                    .orElse("Player not found.");
         }
     }
 

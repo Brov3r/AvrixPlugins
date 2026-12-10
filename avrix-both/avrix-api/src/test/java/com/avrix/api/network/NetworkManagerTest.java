@@ -27,11 +27,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class NetworkManagerTest {
 
     @BeforeEach
-    void setUp() {
-        try {
-            RandStandard.INSTANCE.init();
-        } catch (Throwable ignored) {
-        }
+    void initializeRandom() {
+        RandStandard.INSTANCE.init();
     }
 
     @AfterEach
@@ -113,14 +110,17 @@ class NetworkManagerTest {
     @Test
     @DisplayName("Should isolate handler failures")
     void shouldIsolateHandlerFailures() {
+        AtomicBoolean invoked = new AtomicBoolean();
         NetworkManager.channel("test-plugin")
                 .on("hello", (context, payload) -> {
+                    invoked.set(true);
                     throw new IllegalStateException("boom");
                 });
 
         assertThatCode(() -> NetworkManager.dispatchIncoming(
                 "test-plugin", "hello", new NetworkContext(NetworkSide.SERVER, null, null), null))
                 .doesNotThrowAnyException();
+        assertThat(invoked).isTrue();
     }
 
     @Test

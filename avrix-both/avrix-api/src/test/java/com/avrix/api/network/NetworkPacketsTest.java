@@ -6,9 +6,11 @@ import org.junit.jupiter.api.Test;
 import zombie.core.random.RandStandard;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
+import zombie.network.IConnection;
 import zombie.network.PacketTypes;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * Tests for {@link NetworkPackets}.
@@ -17,11 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class NetworkPacketsTest {
 
     @BeforeEach
-    void setUp() {
-        try {
-            RandStandard.INSTANCE.init();
-        } catch (Throwable ignored) {
-        }
+    void initializeRandom() {
+        RandStandard.INSTANCE.init();
     }
 
     @Test
@@ -52,6 +51,7 @@ class NetworkPacketsTest {
     @Test
     @DisplayName("Should reject packet types without an INetworkPacket handler")
     void shouldRejectPacketTypesWithoutHandler() {
-        assertThat(NetworkPackets.sendToAll(PacketTypes.PacketType.ClientCommand)).isFalse();
+        assertThat(NetworkPackets.sendToConnection(
+                mock(IConnection.class), PacketTypes.PacketType.ClientCommand)).isFalse();
     }
 }

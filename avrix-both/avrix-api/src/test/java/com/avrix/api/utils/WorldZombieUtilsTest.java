@@ -24,6 +24,6 @@ class WorldZombieUtilsTest {
         assertThat(ZombiePopulationUtils.setMaxPerChunk(-1.0f)).isFalse();
         assertThat(ZombiePopulationUtils.createHorde(0, 0, 1, 1, 0)).isFalse();
         assertThat(ZombiePopulationUtils.createHordeInArea(0, 0, 0, 1, 1, 1, 1)).isFalse();
-        assertThat(ZombiePopulationUtils.getLoadedZombies()).isNotNull();
+        assertThat(ZombiePopulationUtils.getLoadedZombies()).isEmpty();
     }
 }

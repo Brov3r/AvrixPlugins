@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -440,16 +441,29 @@ class EventManagerTest {
             }
         }
 
+        static class TypeMismatchHealthyListener {
+            boolean survived = false;
+
+            @SubscribeEvent(custom = "Test_TypeMismatch")
+            void onEvent() {
+                this.survived = true;
+            }
+        }
+
         @Test
-        @DisplayName("ClassCastException on parameter type mismatch should be gracefully caught and logged")
+        @DisplayName("ClassCastException on parameter type mismatch should not stop later listeners")
         void typeMismatchShouldBeGraceful() {
-            TypeMismatchListener listener = new TypeMismatchListener();
-            EventManager.register(listener);
+            TypeMismatchListener faulty = new TypeMismatchListener();
+            TypeMismatchHealthyListener healthy = new TypeMismatchHealthyListener();
+            EventManager.register(faulty);
+            EventManager.register(healthy);
 
             assertThatCode(() -> EventManager.invoke("Test_TypeMismatch", "NotAnInteger"))
                     .doesNotThrowAnyException();
+            assertThat(healthy.survived).isTrue();
 
-            EventManager.unregister(listener);
+            EventManager.unregister(faulty);
+            EventManager.unregister(healthy);
         }
     }
 
@@ -686,9 +700,17 @@ class EventManagerTest {
         @DisplayName("Should expose and refresh the dynamic game event catalog safely")
         void shouldExposeDynamicGameEventCatalog() {
             assertThatCode(EventManager::refreshGameEvents).doesNotThrowAnyException();
-            assertThat(EventManager.getKnownGameEvents()).isNotNull();
+
+            Set<String> knownEvents = EventManager.getKnownGameEvents();
+            assertThat(knownEvents).isNotNull();
+            for (String eventName : knownEvents) {
+                assertThat(EventManager.isGameEvent(eventName))
+                        .as("catalog entry %s must be resolvable", eventName)
+                        .isTrue();
+            }
             assertThat(EventManager.isGameEvent(null)).isFalse();
             assertThat(EventManager.isGameEvent("  ")).isFalse();
+            assertThat(EventManager.isGameEvent("AvrixDefinitelyNotAGameEvent")).isFalse();
         }
     }
 }

@@ -50,7 +50,9 @@ class PluginMetadataTest {
 
         assertThat(metadata.schema()).isEqualTo(2);
         assertThat(metadata.id()).isEqualTo("avrix-api");
-        assertThat(metadata.version()).isNotBlank().doesNotContain("%VERSION%");
+        assertThat(metadata.version())
+                .matches("\\d+\\.\\d+\\.\\d+")
+                .doesNotContain("%VERSION%");
         assertThat(metadata.mixins()).containsExactlyElementsOf(COMMON_MIXINS);
         assertThat(metadata.clientMixins()).containsExactlyElementsOf(CLIENT_MIXINS);
         assertThat(metadata.serverMixins()).containsExactlyElementsOf(SERVER_MIXINS);

@@ -18,6 +18,7 @@ import zombie.Lua.LuaManager;
 import zombie.core.Translator;
 
 import java.io.IOException;
+import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -299,7 +300,7 @@ class LuaExposerTest {
     private Object[] runLua(String source) throws IOException {
         LuaClosure closure = LuaCompiler.loadstring(source, "lua-exposer-test", environment);
         Object[] result = new LuaCaller(converterManager).pcall(LuaManager.thread, closure);
-        return result.length == 0 ? result : java.util.Arrays.copyOfRange(result, 1, result.length);
+        return result.length == 0 ? result : Arrays.copyOfRange(result, 1, result.length);
     }
 
     private static KahluaTable newEnvironment(J2SEPlatform platform) {

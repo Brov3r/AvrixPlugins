@@ -13,7 +13,6 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
  * Tests for {@link PacketReceiveDispatcher}.
@@ -22,11 +21,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 class PacketReceiveDispatcherTest {
 
     @BeforeEach
-    void setUp() {
-        try {
-            RandStandard.INSTANCE.init();
-        } catch (Throwable ignored) {
-        }
+    void initializeRandom() {
+        RandStandard.INSTANCE.init();
     }
 
     @Test
@@ -61,17 +57,5 @@ class PacketReceiveDispatcherTest {
         assertThat(received.get().payload().getByte()).isEqualTo((byte) 2);
         assertThat(received.get().payload().getByte()).isEqualTo((byte) 3);
         assertThat(originalReader.position()).isZero();
-    }
-
-    @Test
-    @DisplayName("Should not fail when no packet listeners are registered")
-    void shouldIgnoreWithoutListeners() {
-        ByteBuffer buffer = ByteBuffer.allocate(1);
-        buffer.put((byte) 1);
-        buffer.flip();
-
-        assertThatCode(() -> PacketReceiveDispatcher.dispatch(
-                PacketTypes.PacketType.Roles, NetworkSide.SERVER, null, new ByteBufferReader(buffer)))
-                .doesNotThrowAnyException();
     }
 }

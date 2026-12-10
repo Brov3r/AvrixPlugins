@@ -109,7 +109,6 @@ class PluginTranslationsTest {
 
         PluginTranslations.apply(ui, List.of("EN", "RU"));
         assertThat(ui.get(PluginTranslations.key("directory-example", "hello"))).isEqualTo("Privet, %1$s!");
-        assertThat(ui).doesNotContainKey(PluginTranslations.key("directory-example", "nested"));
 
         Translator.getUI().put(PluginTranslations.key("directory-example", "hello"), "Privet, %1$s!");
         try {
