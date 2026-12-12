@@ -11,8 +11,11 @@ const { lang } = Astro.props;
 const t = createTranslator(lang);
 const snapshot = getSnapshot();
 const repository = repoUrl(snapshot.repo);
+const catalogHref = Astro.url.pathname === localePath(lang, '') ? '#catalog' : `${localePath(lang, '')}#catalog`;
 const year = new Date().getFullYear();
-const catalogUpdated = snapshot.generatedAt
+const stale = snapshot.stale === true;
+const generatedAt = snapshot.generatedAt ? new Date(snapshot.generatedAt) : null;
+const catalogUpdated = generatedAt && Number.isFinite(generatedAt.getTime())
     ? new Intl.DateTimeFormat(localeTag(lang), {
         day: 'numeric',
         month: 'short',
@@ -21,52 +24,61 @@ const catalogUpdated = snapshot.generatedAt
         minute: '2-digit',
         timeZone: 'UTC',
         timeZoneName: 'short'
-    }).format(new Date(snapshot.generatedAt))
-    : '—';
+    }).format(generatedAt)
+    : null;
 ---
 
-<footer class="border-t border-line bg-black/20">
-    <div class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 lg:px-8">
-        <div class="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-            <div>
-                <p class="text-sm font-bold">Avrix<span class="text-accent">Plugins</span></p>
-                <p class="mt-1 text-xs text-muted">{t('footer.tagline')}</p>
-                <p class="mt-1 text-xs text-subtle">{t('footer.catalogUpdated', { date: catalogUpdated })}</p>
+<footer class="site-footer">
+    <div class="footer-inner">
+        <div class="footer-main">
+            <div class="min-w-0">
+                <p class="footer-brand">Avrix<span class="text-accent">Plugins</span></p>
+                <p class="footer-tagline">{t('footer.tagline')}</p>
+                {catalogUpdated && (
+                    <p class="footer-date">
+                        {stale
+                            ? <time datetime={generatedAt?.toISOString()}>{catalogUpdated}</time>
+                            : t('footer.catalogUpdated', { date: catalogUpdated })}
+                    </p>
+                )}
+                {stale && (
+                    <p class="footer-stale">{t('footer.catalogStale')}</p>
+                )}
             </div>
 
-            <nav class="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs" aria-label={t('nav.main')}>
-                <a class="text-muted transition-colors hover:text-fg" href={localePath(lang, '')}>
+            <nav class="footer-nav" aria-label={t('nav.main')}>
+                <a href={catalogHref}>
                     {t('nav.plugins')}
                 </a>
-                <a class="text-muted transition-colors hover:text-fg" href={localePath(lang, 'install/')}>
+                <a href={localePath(lang, 'install/')}>
                     {t('nav.install')}
                 </a>
-                <a class="text-muted transition-colors hover:text-fg" href={localePath(lang, 'developers/')}>
+                <a href={localePath(lang, 'developers/')}>
                     {t('nav.developers')}
                 </a>
-                <a class="text-muted transition-colors hover:text-fg" href={localePath(lang, 'faq/')}>
+                <a href={localePath(lang, 'faq/')}>
                     {t('nav.faq')}
                 </a>
-                <a class="text-muted transition-colors hover:text-fg" href={repository} target="_blank" rel="noopener noreferrer">
+                <a href={repository} target="_blank" rel="noopener noreferrer">
                     {t('nav.github')}
                 </a>
-                <a class="text-muted transition-colors hover:text-fg" href={WORKSHOP_URL} target="_blank" rel="noopener noreferrer">
+                <a href={WORKSHOP_URL} target="_blank" rel="noopener noreferrer">
                     {t('nav.workshop')}
                 </a>
-                <a class="text-muted transition-colors hover:text-fg" href={DISCORD_URL} target="_blank" rel="noopener noreferrer">
+                <a href={DISCORD_URL} target="_blank" rel="noopener noreferrer">
                     {t('nav.discord')}
                 </a>
             </nav>
         </div>
 
-        <div class="border-t border-line pt-4 text-center text-[0.7rem] text-subtle">
-            <p class="flex flex-wrap items-center justify-center gap-2">
+        <div class="footer-legal">
+            <p class="footer-legal-row">
                 <span>© {year}</span>
-                <a class="transition-colors hover:text-fg" href="https://github.com/Brov3r" target="_blank" rel="noopener noreferrer">
+                <a href="https://github.com/Brov3r" target="_blank" rel="noopener noreferrer">
                     Brov3r
                 </a>
                 <span class="text-line-strong" aria-hidden="true">·</span>
-                <a class="transition-colors hover:text-fg" href={licenseUrl(snapshot.repo)} target="_blank" rel="noopener noreferrer">
+                <a href={licenseUrl(snapshot.repo)} target="_blank" rel="noopener noreferrer">
                     {t('footer.license')}
                 </a>
             </p>

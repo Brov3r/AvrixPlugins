@@ -1,197 +1,54 @@
 /**
- * Icon registry backed by Lucide and Simple Icons.
+ * Lightweight sprite references shared by server and browser renderers.
  *
- * Only the icons used by the site are imported, so the client bundle stays
- * small while the SVG data itself is maintained by the icon libraries.
+ * Geometry and library imports belong to icon-definitions.ts, which is only
+ * used by the prerendered sprite endpoint.
  */
-import {
-    AlertTriangle,
-    ArrowLeft,
-    ArrowRight,
-    ArrowUp,
-    ArrowUpDown,
-    ArrowUpRight,
-    BadgeCheck,
-    BookOpen,
-    Bug,
-    Calendar,
-    Check,
-    ChevronDown,
-    ChevronRight,
-    CircleCheck,
-    CircleHelp,
-    Clock,
-    Code,
-    Coffee,
-    Copy,
-    Cpu,
-    Disc,
-    Download,
-    ExternalLink,
-    FileArchive,
-    Fingerprint,
-    Flame,
-    Folder,
-    Funnel,
-    Gamepad,
-    Globe,
-    HardDrive,
-    Image,
-    Info,
-    Layers,
-    LayoutGrid,
-    Lightbulb,
-    Link,
-    ListChecks,
-    ListOrdered,
-    Menu,
-    MessageSquare,
-    Monitor,
-    Newspaper,
-    Package,
-    Play,
-    Power,
-    Puzzle,
-    RefreshCw,
-    Rocket,
-    RotateCcw,
-    Rows3,
-    Scale,
-    Search,
-    Server,
-    Share2,
-    Shield,
-    ShieldCheck,
-    Sparkles,
-    Star,
-    Tag,
-    Terminal,
-    User,
-    Video,
-    Wrench,
-    X,
-    Zap,
-    type IconNode
-} from 'lucide';
-import { siDiscord, siGithub, siReddit, siSteam, siTelegram, siX } from 'simple-icons';
-
 import { esc } from './html';
 
-interface StrokeIcon {
-    kind: 'stroke';
-    node: IconNode;
-}
+export type { IconDefinition } from './icon-definitions';
 
-interface FilledIcon {
-    kind: 'filled';
-    path: string;
-}
+const FILLED_ICON_NAMES = [
+    'steam', 'discord', 'github', 'reddit', 'telegram', 'x-twitter'
+] as const;
 
-export type IconDefinition = StrokeIcon | FilledIcon;
+const STROKE_ICON_NAMES = [
+    'share-2', 'download', 'layout-grid', 'rows-3', 'arrow-right', 'arrow-left',
+    'arrow-up-down', 'arrow-up-right', 'external-link', 'search', 'filter',
+    'chevron-down', 'chevron-right', 'tag', 'calendar', 'user', 'badge-check',
+    'hard-drive', 'fingerprint', 'copy', 'check', 'info', 'book-open', 'image',
+    'video', 'newspaper', 'shield-check', 'wrench', 'link', 'bug', 'lightbulb',
+    'monitor', 'server', 'layers', 'package', 'circle-help', 'sparkles', 'zap',
+    'folder', 'gamepad', 'coffee', 'alert-triangle', 'x', 'menu', 'globe',
+    'arrow-up', 'shield', 'cpu', 'terminal', 'disc', 'scale', 'message-square',
+    'file-archive', 'code', 'rocket', 'list-checks', 'list-ordered', 'circle-check',
+    'clock', 'refresh-cw', 'rotate-ccw', 'puzzle', 'play', 'power', 'flame', 'star'
+] as const;
 
-const stroke = (node: IconNode): StrokeIcon => ({ kind: 'stroke', node });
-const filled = (path: string): FilledIcon => ({ kind: 'filled', path });
+/** Semantic keys shared by the client registry and build-time definitions. */
+export type IconName = (typeof FILLED_ICON_NAMES)[number] | (typeof STROKE_ICON_NAMES)[number];
 
-export const ICONS: Record<string, IconDefinition> = {
-    steam: filled(siSteam.path),
-    discord: filled(siDiscord.path),
-    github: filled(siGithub.path),
-    reddit: filled(siReddit.path),
-    telegram: filled(siTelegram.path),
-    'x-twitter': filled(siX.path),
-    'share-2': stroke(Share2),
-    download: stroke(Download),
-    'layout-grid': stroke(LayoutGrid),
-    'rows-3': stroke(Rows3),
-    'arrow-right': stroke(ArrowRight),
-    'arrow-left': stroke(ArrowLeft),
-    'arrow-up-down': stroke(ArrowUpDown),
-    'arrow-up-right': stroke(ArrowUpRight),
-    'external-link': stroke(ExternalLink),
-    search: stroke(Search),
-    filter: stroke(Funnel),
-    'chevron-down': stroke(ChevronDown),
-    'chevron-right': stroke(ChevronRight),
-    tag: stroke(Tag),
-    calendar: stroke(Calendar),
-    user: stroke(User),
-    'badge-check': stroke(BadgeCheck),
-    'hard-drive': stroke(HardDrive),
-    fingerprint: stroke(Fingerprint),
-    copy: stroke(Copy),
-    check: stroke(Check),
-    info: stroke(Info),
-    'book-open': stroke(BookOpen),
-    image: stroke(Image),
-    video: stroke(Video),
-    newspaper: stroke(Newspaper),
-    'shield-check': stroke(ShieldCheck),
-    wrench: stroke(Wrench),
-    link: stroke(Link),
-    bug: stroke(Bug),
-    lightbulb: stroke(Lightbulb),
-    monitor: stroke(Monitor),
-    server: stroke(Server),
-    layers: stroke(Layers),
-    package: stroke(Package),
-    'circle-help': stroke(CircleHelp),
-    sparkles: stroke(Sparkles),
-    zap: stroke(Zap),
-    folder: stroke(Folder),
-    gamepad: stroke(Gamepad),
-    coffee: stroke(Coffee),
-    'alert-triangle': stroke(AlertTriangle),
-    x: stroke(X),
-    menu: stroke(Menu),
-    globe: stroke(Globe),
-    'arrow-up': stroke(ArrowUp),
-    shield: stroke(Shield),
-    cpu: stroke(Cpu),
-    terminal: stroke(Terminal),
-    disc: stroke(Disc),
-    scale: stroke(Scale),
-    'message-square': stroke(MessageSquare),
-    'file-archive': stroke(FileArchive),
-    code: stroke(Code),
-    rocket: stroke(Rocket),
-    'list-checks': stroke(ListChecks),
-    'list-ordered': stroke(ListOrdered),
-    'circle-check': stroke(CircleCheck),
-    clock: stroke(Clock),
-    'refresh-cw': stroke(RefreshCw),
-    'rotate-ccw': stroke(RotateCcw),
-    puzzle: stroke(Puzzle),
-    play: stroke(Play),
-    power: stroke(Power),
-    flame: stroke(Flame),
-    star: stroke(Star)
-};
-
-const FALLBACK_ICON = ICONS['circle-help'];
-
-function renderNode([tag, attributes]: IconNode[number]): string {
-    const attrs = Object.entries(attributes)
-        .filter(([, value]) => value !== undefined)
-        .map(([name, value]) => `${name}="${esc(value)}"`)
-        .join(' ');
-
-    return `<${tag} ${attrs}/>`;
-}
+const ICON_NAMES = new Set<string>([...FILLED_ICON_NAMES, ...STROKE_ICON_NAMES]);
+const FILLED_ICONS = new Set<string>(FILLED_ICON_NAMES);
+const FALLBACK_ICON: IconName = 'circle-help';
 
 /**
- * Returns the inline SVG markup for a semantic icon name.
+ * Returns an accessible-hidden SVG reference to the static icon sprite.
  *
- * @param name icon name
- * @param className CSS classes for the svg element
- * @param strokeWidth stroke width for outline icons
- * @returns SVG markup
+ * The referenced symbol supplies its viewport and currentColor paint, so
+ * external CSS sizing and no-JS rendering do not require duplicated geometry.
+ *
+ * @param name semantic icon key; unknown keys use circle-help
+ * @param className CSS classes controlling size, color and other presentation
+ * @param strokeWidth outline width in the symbol's 24-unit viewport
+ * @returns SVG markup with a BASE_URL-aware external use reference
  */
 export function iconMarkup(name: string, className = 'size-4', strokeWidth = 2): string {
-    const definition = ICONS[name] ?? FALLBACK_ICON;
+    const key = ICON_NAMES.has(name) ? name : FALLBACK_ICON;
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+    const href = `${base}/icons.svg#icon-${key}`;
+    const width = Number.isFinite(strokeWidth) && strokeWidth >= 0 ? strokeWidth : 2;
+    const style = width !== 2 && !FILLED_ICONS.has(key) ? ` style="--icon-stroke:${width}"` : '';
 
-    if (definition.kind === 'filled') {
-        return `<svg class="${esc(className)}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${esc(definition.path)}"/></svg>`;
-    }
-
-    return `<svg class="${esc(className)}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${definition.node.map(renderNode).join('')}</svg>`;
+    return `<svg class="${esc(className)}" aria-hidden="true"${style}><use href="${esc(href)}"/></svg>`;
 }

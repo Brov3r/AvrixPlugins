@@ -1,16 +1,18 @@
 import {
     accentOf,
+    compatibilityLabel,
     formatAuthors,
+    formatConstraint,
     formatDate,
     formatDownloads,
     freshnessOf,
+    isRepository,
     minimumVersion,
-    pluginRepo,
     pluginRoute,
+    releaseCount,
     repoLabel,
     repoUrl,
     sideOf,
-    taglineOf,
     versionOf,
     type CatalogItem
 } from './catalog-shared';
@@ -18,8 +20,9 @@ import { categoriesOf, categoryDefinition } from './categories';
 import { esc } from './html';
 import { localePath, type Lang, type Translator } from './locales';
 import { iconMarkup } from './icons';
+import { isOfficialPlugin, readmeIntro, readmePreview } from './plugin-text';
 
-const MAX_VISIBLE_BADGES = 3;
+const MAX_VISIBLE_CATEGORIES = 2;
 
 /**
  * Options that control optional card content.
@@ -28,10 +31,15 @@ export interface CardRenderOptions {
     /**
      * Whether freshness badges may be rendered.
      *
-     * Static HTML passes false so cached pages never contain stale
-     * "New"/"Updated" badges. The browser render keeps the default.
+     * Static HTML passes false to emit a hidden placeholder instead of a
+     * time-sensitive badge. The browser render keeps the default.
      */
     freshness?: boolean;
+
+    /**
+     * Exact dependency names from catalog metadata, keyed by plugin ID.
+     */
+    dependencyNames?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -50,10 +58,10 @@ export function pluginSearchText(item: CatalogItem, t: Translator): string {
     return [
         plugin.name,
         item.id,
-        taglineOf(plugin),
+        readmePreview(item),
         ...authors,
         String(metadata.license ?? ''),
-        repoLabel(pluginRepo(item)),
+        isRepository(plugin.repo) ? repoLabel(plugin.repo) : '',
         ...categories.map((key) => t(categoryDefinition(key)?.labelKey ?? 'category.other'))
     ].join(' ').toLowerCase();
 }
@@ -79,16 +87,18 @@ export function renderPluginCard(
     options: CardRenderOptions = {}
 ): string {
     const plugin = item.plugin;
-    const repository = pluginRepo(item);
+    const repository = isRepository(plugin.repo) ? plugin.repo : null;
     const metadata = plugin.metadata ?? {};
     const authors = Array.isArray(metadata.authors) ? metadata.authors : [];
     const side = sideOf(plugin);
     const accent = accentOf(plugin);
     const version = versionOf(item.latest);
     const updated = item.latest ? formatDate(item.latest.publishedAt, lang) : null;
-    const updatedTitle = updated ?? '';
     const license = String(metadata.license ?? '');
+    const count = releaseCount(item);
     const fresh = options.freshness === false ? null : freshnessOf(item);
+    const official = isOfficialPlugin(item);
+    const dependencies = metadata.dependencies ?? {};
     const categories = categoriesOf(plugin);
     const categoryBadges = categories
         .map((key) => categoryDefinition(key))
@@ -100,6 +110,7 @@ export function renderPluginCard(
         }));
     const href = localePath(lang, pluginRoute(item));
     const iconUrl = /^https?:\/\//i.test(plugin.icon ?? '') ? plugin.icon : null;
+    const intro = readmePreview(item);
     const searchText = pluginSearchText(item, t);
 
     const sideIcon = side === 'client' ? 'monitor' : side === 'server' ? 'server' : side === 'both' ? 'layers' : 'circle-help';
@@ -109,32 +120,39 @@ export function renderPluginCard(
 
     const badges = [
         { label: t(`side.${side}`), icon: sideIcon, variant: sideVariant },
-        ...categoryBadges,
-        ...(fresh ? [{
-            label: t(fresh === 'new' ? 'catalog.new' : 'catalog.updated'),
-            icon: fresh === 'new' ? 'sparkles' : 'refresh-cw',
-            variant: fresh
-        }] : []),
-        ...(item.latest?.prerelease ? [{
-            label: t('catalog.preRelease'),
-            icon: 'clock',
-            variant: 'muted'
-        }] : [])
+        ...categoryBadges.slice(0, MAX_VISIBLE_CATEGORIES)
     ];
-    const visibleBadges = badges.slice(0, MAX_VISIBLE_BADGES);
-    const hiddenBadges = badges.slice(MAX_VISIBLE_BADGES);
+    const hiddenCategories = categoryBadges.slice(MAX_VISIBLE_CATEGORIES);
 
     const badge = (variant: string, icon: string, label: string): string => (
         `<span class="badge badge-${esc(variant)}">${iconMarkup(icon, 'size-3')}<span>${esc(label)}</span></span>`
     );
 
     const meta = (icon: string, label: string, value: string, title: string, numeric = false, relativeDate?: string): string => (
-        `<div><dt class="flex items-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">${iconMarkup(icon, 'size-3')}<span>${esc(label)}</span></dt><dd class="mt-0.5 truncate font-semibold${numeric ? ' tabular-nums' : ''}"${relativeDate ? ` data-relative-date="${esc(relativeDate)}"` : ''} title="${esc(title)}">${esc(value)}</dd></div>`
+        `<div><dt>${iconMarkup(icon, 'size-3')}<span>${esc(label)}</span></dt><dd${numeric ? ' class="tabular-nums"' : ''}${relativeDate ? ` data-relative-date="${esc(relativeDate)}"` : ''} title="${esc(title)}">${esc(value)}</dd></div>`
     );
 
+    const compatibility = (label: string, title: string, id: 'project-zomboid' | 'avrix-loader', icon: string): string => {
+        const value = compatibilityLabel(item, id, t('catalog.anyVersion'));
+
+        return `<div><dt title="${esc(title)}">${iconMarkup(icon, 'size-4')}<span>${esc(label)}</span></dt><dd>${esc(value)}</dd></div>`;
+    };
+    const pluginDependencies = Object.entries(dependencies)
+        .filter(([id]) => id !== 'project-zomboid' && id !== 'avrix-loader' && id !== 'java')
+        .map(([id, constraint]) => {
+            const name = options.dependencyNames?.get(id) ?? id;
+
+            return `<li><span class="card__dependency-name">${esc(name)}</span><span class="card__dependency-version">${esc(formatConstraint(constraint, t('catalog.anyVersion')))}</span></li>`;
+        });
+    const freshness = options.freshness === false
+        ? `<span data-freshness data-published="${esc(item.latest?.publishedAt ?? '')}" data-releases="${count}" data-new-label="${esc(t('catalog.new'))}" data-updated-label="${esc(t('catalog.updated'))}" hidden></span>`
+        : fresh
+            ? badge(fresh, fresh === 'new' ? 'sparkles' : 'refresh-cw', t(fresh === 'new' ? 'catalog.new' : 'catalog.updated'))
+            : '';
+
     const download = item.jar && item.latest
-        ? `<a class="btn btn-primary btn-sm min-w-0 flex-1" href="${esc(item.jar.url)}" download>${iconMarkup('download', 'size-4')}<span class="inline-flex items-center gap-1.5"><span>${esc(t('common.download'))}</span>${version ? `<span class="text-[0.72em] font-medium opacity-75">v${esc(version)}</span>` : ''}</span></a>`
-        : `<span class="btn btn-secondary btn-sm min-w-0 flex-1 cursor-not-allowed opacity-60" aria-disabled="true">${iconMarkup('clock', 'size-4')}<span class="inline-flex items-center gap-1.5"><span>${esc(t('catalog.noRelease'))}</span></span></span>`;
+        ? `<a class="btn btn-primary btn-sm" href="${esc(item.jar.url)}" data-download-id="${esc(item.id)}" download>${iconMarkup('download', 'size-4')}<span>${esc(t('common.download'))}${version ? ` <span class="card__version">v${esc(version)}</span>` : ''}</span></a>`
+        : `<span class="btn btn-secondary btn-sm" aria-disabled="true">${iconMarkup(item.latest ? 'package' : 'clock', 'size-4')}<span>${esc(t(item.latest ? 'detail.noJar' : 'catalog.noRelease'))}</span></span>`;
 
     return `
 <article
@@ -144,6 +162,7 @@ export function renderPluginCard(
     data-order="${order}"
     data-name="${esc(plugin.name)}"
     data-search="${esc(searchText)}"
+    data-readme-intro="${esc(readmeIntro(item))}"
     data-side="${esc(side)}"
     data-released="${item.latest ? 'true' : 'false'}"
     data-authors="${esc(authors.join('|').toLowerCase())}"
@@ -152,11 +171,11 @@ export function renderPluginCard(
     data-loader-min="${esc(loaderMin)}"
     data-updated="${esc(item.latest?.publishedAt ?? '')}"
     data-downloads="${item.totalDownloads}"
-    data-releases="${item.releases.length}"
+    data-releases="${count}"
 >
-    <div class="card__head flex items-start gap-3.5">
+    <div class="card__head flex items-start gap-3">
         <span
-            class="card__icon relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-2xl border text-lg font-extrabold"
+            class="card__icon relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg border text-base font-extrabold"
             style="border-color: color-mix(in srgb, ${esc(accent)} 35%, transparent); background: color-mix(in srgb, ${esc(accent)} 14%, transparent); color: ${esc(accent)}"
             aria-hidden="true"
         >
@@ -165,44 +184,56 @@ export function renderPluginCard(
         </span>
 
         <div class="card__title min-w-0 flex-1">
-            <h3 class="card__name truncate text-[1.05rem] font-bold leading-snug tracking-tight">
+            <h3 class="card__name text-base font-bold leading-snug tracking-tight">
                 <a class="after:absolute after:inset-0 after:content-['']" href="${esc(href)}">${esc(plugin.name)}</a>
             </h3>
             <div class="card__badges mt-1.5 flex flex-wrap gap-1.5">
-                ${visibleBadges.map((entry) => badge(entry.variant, entry.icon, entry.label)).join('')}
-                ${hiddenBadges.length > 0
-                    ? `<span class="badge badge-muted" title="${esc(hiddenBadges.map((entry) => entry.label).join(', '))}">+${hiddenBadges.length}</span>`
+                ${badges.map((entry) => badge(entry.variant, entry.icon, entry.label)).join('')}
+                ${hiddenCategories.length > 0
+                    ? `<span class="badge badge-muted" title="${esc(hiddenCategories.map((entry) => entry.label).join(', '))}">+${hiddenCategories.length}</span>`
                     : ''}
+                ${item.latest?.prerelease ? badge('prerelease', 'clock', t('catalog.preRelease')) : ''}
+                ${freshness}
             </div>
         </div>
     </div>
 
-    <p class="card__tagline line-clamp-3 text-sm leading-relaxed text-muted">${esc(taglineOf(plugin))}</p>
+    ${intro ? `<p class="card__tagline text-sm leading-relaxed text-muted">${esc(intro)}</p>` : ''}
 
-    <a
-        class="card__source relative z-10 -mt-1 inline-flex items-center gap-1.5 text-xs text-subtle transition-colors hover:text-accent"
-        href="${esc(repoUrl(repository))}"
-        target="_blank"
-        rel="noopener noreferrer"
-        title="${esc(t('detail.source'))}"
-    >
-        ${iconMarkup('github', 'size-3.5')}
-        <span class="truncate">${esc(repoLabel(repository))}</span>
-    </a>
+    <div class="card__requirements">
+        <dl class="card__compat" aria-label="${esc(t('detail.requirements'))}">
+            ${compatibility('PZ', t('catalog.gameVersion'), 'project-zomboid', 'gamepad')}
+            ${compatibility('Avrix Loader', t('catalog.loaderVersion'), 'avrix-loader', 'layers')}
+        </dl>
+        ${pluginDependencies.length ? `<div class="card__dependencies"><span class="card__dependencies-label">${iconMarkup('package', 'size-3.5')}<span>${esc(t('catalog.requires'))}:</span></span><ul class="card__dependency-list" role="list">${pluginDependencies.join('')}</ul></div>` : ''}
+    </div>
 
-    <dl class="card__meta mt-auto grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line pt-4 text-sm">
-        ${meta('user', t('common.author'), formatAuthors(authors) || '—', authors.join(', '))}
+    ${repository ? `<div class="card__source">
+        <a
+            class="card__repository relative z-10"
+            href="${esc(repoUrl(repository))}"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="${esc(`${t('detail.source')}: ${repoLabel(repository)}`)}"
+        >${iconMarkup('github', 'size-3.5')}<span>${esc(repoLabel(repository))}</span></a>
+        ${official
+            ? badge('official', 'badge-check', t('catalog.official'))
+            : `<span class="card__source-label card__source-label--external">${esc(t('catalog.externalSource'))}</span>`}
+    </div>` : ''}
+
+    <dl class="card__meta">
+        ${meta('user', t('common.author'), formatAuthors(authors) || '—', authors.join(', ') || '—')}
         ${meta('tag', t('common.version'), version ? `v${version}` : (item.latest?.tag ?? '—'), version ? `v${version}` : (item.latest?.tag ?? ''), true)}
         ${meta('badge-check', t('common.license'), license || '—', license)}
-        ${meta('calendar', t('common.updated'), updated ?? '—', updatedTitle, false, item.latest?.publishedAt)}
+        ${meta('calendar', t('common.updated'), updated ?? '—', updated ?? '—', false, item.latest?.publishedAt)}
         ${meta('download', t('common.downloads'), formatDownloads(item.totalDownloads, lang), String(item.totalDownloads), true)}
-        ${meta('list-ordered', t('common.releases'), String(item.releases.length), String(item.releases.length), true)}
+        ${meta('list-ordered', t('common.releases'), String(count), String(count), true)}
     </dl>
 
-    <div class="card__actions relative z-10 flex flex-wrap gap-2">
+    <div class="card__actions relative z-10">
         ${download}
-        <a class="btn btn-secondary btn-sm min-w-0 flex-1" href="${esc(href)}">
-            <span class="inline-flex items-center gap-1.5"><span>${esc(t('common.details'))}</span></span>
+        <a class="btn btn-secondary btn-sm" href="${esc(href)}">
+            <span>${esc(t('common.details'))}</span>
             ${iconMarkup('arrow-right', 'size-4')}
         </a>
     </div>

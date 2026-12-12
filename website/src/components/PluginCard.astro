@@ -1,6 +1,7 @@
 ---
 import { renderPluginCard } from '../lib/card-render';
-import type { CatalogItem } from '../lib/catalog';
+import { getSnapshot, type CatalogItem } from '../lib/catalog';
+import { cachedDependencyNames } from '../lib/dependency-names.server';
 import { createTranslator, type Lang } from '../lib/i18n';
 
 interface Props {
@@ -10,7 +11,11 @@ interface Props {
 }
 
 const { item, lang, order = 0 } = Astro.props;
-const html = renderPluginCard(item, lang, order, createTranslator(lang), { freshness: false });
+// Freshness is hydrated against the browser clock, never the build timestamp.
+const html = renderPluginCard(item, lang, order, createTranslator(lang), {
+    freshness: false,
+    dependencyNames: cachedDependencyNames(getSnapshot().items)
+});
 ---
 
 <Fragment set:html={html} />

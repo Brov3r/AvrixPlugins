@@ -45,7 +45,10 @@ export default defineConfig({
     site: deployment.site,
     base: deployment.base,
     trailingSlash: 'always',
-    prefetch: true,
+    prefetch: {
+        prefetchAll: true,
+        defaultStrategy: 'tap'
+    },
     i18n: {
         locales: Object.keys(localeConfig.locales),
         defaultLocale: localeConfig.defaultLocale,
@@ -54,6 +57,10 @@ export default defineConfig({
         }
     },
     vite: {
+        build: {
+            // Share flag assets and processed Astro scripts instead of repeating them in HTML.
+            assetsInlineLimit: 0
+        },
         plugins: [tailwindcss()]
     }
 });

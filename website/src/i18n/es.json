@@ -4,7 +4,7 @@
     "homeTitle": "Avrix Plugins — Plugins para Project Zomboid sin complicaciones",
     "homeDescription": "Explora plugins de cliente y servidor para Project Zomboid. Instala Avrix Loader una vez, coloca los JAR de plugins en la carpeta de plugins y juega.",
     "installTitle": "Instalar Avrix — Avrix Plugins",
-    "installDescription": "Instala Avrix Loader y plugins para Project Zomboid en tres pasos rápidos. Gratis y de código abierto.",
+    "installDescription": "Instala Avrix mediante Steam Workshop o manualmente para el cliente o servidor dedicado de Project Zomboid.",
     "notFoundTitle": "Página no encontrada — Avrix Plugins",
     "notFoundDescription": "No se encontró la página solicitada.",
     "pluginTitle": "{name} — Avrix Plugins",
@@ -27,6 +27,8 @@
     "developers": "Desarrolladores"
   },
   "common": {
+    "copyFailed": "No se pudo copiar. Selecciona el texto y cópialo manualmente.",
+    "onThisPage": "En esta página",
     "download": "Descargar",
     "downloadVersion": "Descargar {version}",
     "details": "Detalles",
@@ -72,20 +74,20 @@
   },
   "home": {
     "kicker": "Project Zomboid · Build 42",
-    "title": "Plugins para Project Zomboid, sin dolores de cabeza.",
-    "lead": "Avrix es un cargador de plugins Java ligero. Instálalo una vez, coloca los JAR de plugins en la carpeta `plugins` e inicia el juego o el servidor como siempre.",
+    "title": "Plugins para Project Zomboid",
+    "lead": "Explora plugins de cliente y servidor. Avrix Loader carga su código Java en el juego.",
     "primaryCta": "Descargar Avrix Loader",
     "secondaryCta": "Explorar plugins",
     "heroCardTitle": "Empieza en tres pasos",
-    "heroCardLead": "Unos dos minutos si el juego ya está instalado.",
+    "heroCardLead": "El juego o servidor dedicado debe estar instalado.",
     "heroCardStep1": "Coloca el cargador junto al ejecutable del juego.",
-    "heroCardStep2": "Copia los JAR de plugins en la carpeta `plugins`.",
+    "heroCardStep2": "Pon los JAR de plugins y las bibliotecas necesarias en `plugins`.",
     "heroCardStep3": "Inicia el juego a través de Avrix Loader.",
     "heroCardFolder": "ProjectZomboid/",
     "step1Title": "Instala el cargador",
     "step1Text": "Coloca el JAR de Avrix Loader junto a `ProjectZomboid64.exe` o `start-server.bat`.",
     "step2Title": "Añade plugins",
-    "step2Text": "Copia los JAR que quieras en una carpeta `plugins`. Añade una dependencia solo si algún plugin la pide.",
+    "step2Text": "Pon el JAR del plugin y las bibliotecas necesarias en la carpeta `plugins`.",
     "step3Title": "Inicia el juego",
     "step3Text": "Inicia el juego a través de Avrix Loader. El registro muestra todos los plugins que se cargaron.",
     "step1Action": "Leer la guía",
@@ -94,12 +96,12 @@
     "statsDownloads": "Descargas",
     "catalogKicker": "Catálogo",
     "catalogTitle": "Encuentra un plugin",
-    "catalogLead": "Filtra por lado, compatibilidad y autor. Cada descarga proviene de GitHub Releases.",
+    "catalogLead": "Las descargas provienen de GitHub Releases. Consulta los requisitos en la página de cada plugin.",
     "suggest": "Sugerir un plugin",
     "whyTitle": "¿Por qué Avrix?",
     "whyLead": "Un cargador pequeño que no estorba.",
     "why1Title": "Instálalo una vez",
-    "why1Text": "El cargador vive en la carpeta del juego. Los plugins son solo archivos JAR, así que añadir o quitar uno lleva segundos.",
+    "why1Text": "El cargador vive en la carpeta del juego. Los plugins son archivos JAR que puedes añadir o quitar.",
     "why2Title": "Cliente y servidor",
     "why2Text": "Algunos plugins mejoran el HUD del cliente, otros protegen o personalizan un servidor dedicado. Ambos usan el mismo cargador.",
     "why3Title": "Sin cuentas, sin telemetría",
@@ -126,11 +128,11 @@
       },
       "java": {
         "q": "¿Necesito un JDK?",
-        "a": "Para una instalación normal de Steam, no: Project Zomboid Build 42 incluye Java 25. Solo se necesita un JDK 25+ aparte para un inicio manual con `java -jar` o para desarrollar plugins. Si instalas el cargador manualmente desde este sitio, asegúrate de que Java 25 esté disponible."
+        "a": "El JDK solo es necesario para desarrollar plugins. Project Zomboid Build 42 en Steam incluye Java 25. Para iniciar manualmente con `java -jar`, comprueba que `java` usa Java 25 o posterior, o indica la ruta del ejecutable Java del juego."
       },
       "manual": {
         "q": "¿Cómo instalo un plugin de este catálogo?",
-        "a": "Descarga el JAR, colócalo en la carpeta `plugins` de la raíz del juego e inicia el juego o el servidor a través de Avrix Loader. Los JAR manuales se consideran de confianza y se cargan sin la ventana de aprobación."
+        "a": "Pon el JAR del plugin y los JAR de las bibliotecas necesarias en la carpeta `plugins` de la raíz del juego e inicia el juego o el servidor a través de Avrix Loader. Los JAR manuales se consideran de confianza y se cargan sin la ventana de aprobación."
       },
       "dependencies": {
         "q": "¿Tengo que instalar dependencias?",
@@ -225,6 +227,8 @@
     "new": "Nuevo",
     "updated": "Actualizado",
     "externalSource": "Fuente externa",
+    "official": "Oficial",
+    "requires": "Requiere",
     "freshness": "Actualización",
     "freshNew": "Nuevo esta semana",
     "freshUpdated": "Actualizado recientemente"
@@ -242,7 +246,19 @@
     "example": "Ejemplo",
     "other": "Otro"
   },
+  "download": {
+    "hint": "Coloca el JAR del plugin y sus dependencias en la carpeta plugins.",
+    "unavailable": "No se encontró un JAR compatible"
+  },
   "detail": {
+    "externalNotice": "Este plugin lo publica un tercero. Comprueba la fuente antes de descargarlo.",
+    "installDependencies": "Copia el JAR del plugin y los JAR de las bibliotecas necesarias en `plugins`.",
+    "installLoader": "Instala Avrix Loader mediante Steam Workshop o sigue la guía de instalación manual.",
+    "javaNote": "El perfil de Steam Workshop usa el Java del juego. El inicio manual requiere Java 25 o posterior.",
+    "more": "Más",
+    "shaUnavailable": "Suma de verificación no disponible.",
+    "assetDownloadOne": "{count} descarga",
+    "assetDownloadFew": "{count} descargas",
     "back": "Todos los plugins",
     "about": "Acerca de",
     "documentation": "Documentación",
@@ -285,8 +301,19 @@
     "shareDiscord": "Discord — copiar y abrir"
   },
   "install": {
+    "choosePath": "Elige un método: Steam Workshop es lo más sencillo para el cliente de Steam. La instalación manual tiene guías separadas para cliente y servidor dedicado.",
+    "manualClientTitle": "Instalación manual (cliente)",
+    "workshopJava": "Project Zomboid Build 42 instalado desde Steam. El perfil de Workshop usa Java 25 incluido en el juego: no necesitas un JDK aparte ni descargar el JAR del cargador manualmente.",
+    "manualJava": "Java 25 o posterior disponible como `java`. Comprueba primero `java -version` abajo. Para usar el Java del juego, sustituye `java` por la ruta de su ejecutable. El JDK solo es necesario para desarrollar.",
+    "clientSetup": "Descarga el JAR del cargador y ponlo en la raíz del juego cliente, junto a `ProjectZomboid64.exe`, no dentro de `plugins`.",
+    "serverSetup": "Instala Project Zomboid Dedicated Server. Descarga el JAR del cargador y ponlo en la raíz del servidor, junto a `start-server.bat`, no dentro de `plugins`. No uses la carpeta del cliente.",
+    "dependenciesHint": "Añade cada JAR de dependencia una sola vez a la misma carpeta `plugins`. El árbol muestra archivos reales del catálogo con sus dependencias: es un ejemplo, no un paquete obligatorio. Consulta las versiones en cada página de plugin.",
+    "pathsHint": "Las rutas son ejemplos de la biblioteca de Steam predeterminada. Sustitúyelas por tu carpeta de instalación y ejecuta solo el comando de tu sistema operativo. Inicia mediante el cargador, no con el ejecutable o script original.",
+    "serverLaunchText": "Los comandos anteriores mantienen la integración con Steam. Para un servidor sin Steam, ejecuta el siguiente comando desde la misma carpeta del servidor. CO-OP no carga plugins de servidor; usa un servidor dedicado.",
+    "verifyTitle": "Comprueba el inicio",
+    "verifyText": "Avrix debe mostrar los plugins esperados en la consola o registro de inicio, sin errores de dependencias ni de inicialización. Aprueba los plugins de Workshop de confianza cuando se solicite. Espera al menú principal del cliente o a que el servidor acepte conexiones. Si falta un plugin, comprueba su lado, dependencias y lista de desactivados.",
     "kicker": "Primeros pasos",
-    "title": "Instala Avrix en tres pasos",
+    "title": "Instala Avrix",
     "lead": "El cargador se instala una vez. Los plugins son archivos JAR en la carpeta `plugins`. Si un plugin necesita una biblioteca, instálala de la misma forma.",
     "downloadLoader": "Descargar Avrix Loader",
     "steamLink": "Project Zomboid en Steam",
@@ -303,8 +330,8 @@
     "step1Title": "Coloca el cargador junto al juego",
     "step1Text": "Copia el JAR de Avrix Loader en la raíz del juego, junto a `ProjectZomboid64.exe` en un cliente o `start-server.bat` en un servidor dedicado. No lo pongas dentro de la carpeta `plugins`.",
     "step2Goal": "JAR de plugins en la carpeta plugins",
-    "step2Title": "Añade JAR de plugins",
-    "step2Text": "Crea una carpeta `plugins` en la raíz del juego y copia en ella los JAR de los plugins. La carpeta puede contener cualquier número de plugins.",
+    "step2Title": "Añade plugins",
+    "step2Text": "Crea una carpeta `plugins` en la raíz del juego o servidor. Copia en ella el JAR del plugin y los JAR de todas las bibliotecas necesarias.",
     "step3Goal": "Juego o servidor en ejecución con Avrix",
     "step3Title": "Inicia el juego o el servidor",
     "step3Text": "Inicia el juego o el servidor con el perfil de Steam Workshop o manualmente con `java -jar`; los comandos están abajo.",
@@ -336,7 +363,8 @@
   "footer": {
     "tagline": "Plugins para Project Zomboid.",
     "license": "MIT License",
-    "catalogUpdated": "Catálogo actualizado: {date}"
+    "catalogUpdated": "Catálogo actualizado: {date}",
+    "catalogStale": "No se pudieron actualizar algunas fuentes. Los datos pueden estar desactualizados."
   },
   "notFound": {
     "kicker": "Error 404",
@@ -388,7 +416,7 @@
     "templateAction": "Abrir la plantilla en GitHub",
     "releaseTitle": "Publica en tu repositorio",
     "releaseLead": "Publica el plugin desde tu propio repositorio de GitHub.",
-    "releaseStep1": "Ejecuta `.gradlew.bat build`; los JAR del plugin y de fuentes aparecen en `build/libs/`.",
+    "releaseStep1": "Ejecuta `.\\gradlew.bat build shadowJar sourcesJar`; los JAR del plugin y de fuentes aparecen en `build/libs/`.",
     "releaseStep2": "Crea un release con la etiqueta `<plugin-id>/v<version>`, o `v<version>` si el nombre del JAR empieza por el ID del plugin.",
     "releaseStep3": "Adjunta el JAR del plugin y el `-sources.jar`.",
     "catalogTitle": "Cómo aparecer en este catálogo",
@@ -396,7 +424,7 @@
     "catalogStep1": "Añade el plugin como módulo en `avrix-client/`, `avrix-server/` o `avrix-both/` y abre un pull request.",
     "catalogStep2": "Añade la etiqueta `avrix-plugin` en About → Topics, o añade el repositorio a `website/data/sources.json` con un pull request.",
     "catalogStep3": "El repositorio debe contener `metadata.yml` en `src/main/resources` y publicar un release con un JAR.",
-    "catalogStep4": "El catálogo se reconstruye dos veces al día y tras cada push; el plugin externo aparece tras la siguiente compilación correcta.",
+    "catalogStep4": "Los datos actualizados aparecen tras actualizar correctamente el catálogo y publicar el sitio.",
     "catalogOption1Title": "Pull request a este repositorio",
     "catalogOption2Title": "Tu propio repositorio"
   }

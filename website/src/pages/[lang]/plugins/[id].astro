@@ -1,6 +1,6 @@
 ---
 import PluginView from '../../../views/PluginView.astro';
-import { getPluginItem, getSnapshot, type CatalogItem } from '../../../lib/catalog';
+import { getPluginItem, getAllProjects, type CatalogItem } from '../../../lib/catalog';
 import { DEFAULT_LOCALE, LOCALES, type Lang } from '../../../lib/i18n';
 
 export function getStaticPaths() {
@@ -9,7 +9,7 @@ export function getStaticPaths() {
     for (const lang of LOCALES) {
         if (lang === DEFAULT_LOCALE) continue;
 
-        for (const item of getSnapshot().items) {
+        for (const item of getAllProjects().items) {
             const full = getPluginItem(item.id);
             if (!full) continue;
 

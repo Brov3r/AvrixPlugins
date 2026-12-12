@@ -1,4 +1,4 @@
-import { localeTag, type Lang } from './locales';
+import { LOCALES, localeTag, type Lang } from './locales';
 
 export interface Repository {
     owner: string;
@@ -58,7 +58,10 @@ export interface Plugin {
     videos?: string[];
     categories?: string[];
     metadata?: PluginMetadata;
+    metadataRef?: string | null;
     info?: PluginInfo;
+    readmeIntro?: string;
+    readmePath?: string | null;
     repo?: Repository | null;
     icon?: string;
 }
@@ -67,6 +70,7 @@ export interface CatalogItem {
     id: string;
     plugin: Plugin;
     releases: Release[];
+    releaseCount?: number;
     latest: Release | null;
     jar: ReleaseAsset | null;
     downloads: number;
@@ -76,6 +80,8 @@ export interface CatalogItem {
 export interface ExternalRelease {
     version: string;
     url: string;
+    name?: string;
+    publishedAt?: string;
 }
 
 export interface SnapshotStats {
@@ -86,6 +92,7 @@ export interface SnapshotStats {
 
 export interface Snapshot {
     generatedAt?: string;
+    stale?: boolean;
     repo: Repository;
     sources: string[];
     items: CatalogItem[];
@@ -99,6 +106,33 @@ export const DEFAULT_REPO: Repository = { owner: 'Brov3r', name: 'AvrixPlugins' 
 
 const SIDES = ['client', 'server', 'both'] as const;
 export type Side = (typeof SIDES)[number] | 'other';
+
+function cachedFormatter<T>(create: (locale: string) => T): (lang: Lang) => T {
+    const cache = new Map<Lang, T>();
+
+    return (lang) => {
+        const cached = cache.get(lang);
+        if (cached !== undefined) return cached;
+
+        const formatter = create(localeTag(lang));
+        if (LOCALES.includes(lang)) cache.set(lang, formatter);
+        return formatter;
+    };
+}
+
+const getDateFormatter = cachedFormatter((locale) => new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+}));
+const getRelativeDateFormatter = cachedFormatter((locale) => new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }));
+const getCompactNumberFormatter = cachedFormatter((locale) => new Intl.NumberFormat(locale, {
+    notation: 'compact',
+    maximumFractionDigits: 1
+}));
+const getIntegerFormatter = cachedFormatter((locale) => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }));
+const getDecimalFormatter = cachedFormatter((locale) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }));
+const AUTHOR_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 /**
  * Returns the route of a plugin detail page relative to the locale root.
@@ -148,7 +182,8 @@ export function taglineOf(plugin: Plugin): string {
 }
 
 /**
- * Returns the repository that hosts a plugin.
+ * Returns the declared repository or the legacy default for older callers.
+ * The fallback does not confirm the plugin's publisher or official status.
  *
  * @param item catalog item
  * @returns repository
@@ -161,20 +196,22 @@ export function pluginRepo(item: CatalogItem): Repository {
  * Builds a GitHub repository URL.
  *
  * @param repo repository
- * @returns web URL
+ * @returns web URL or an empty string when the repository is unknown or invalid
  */
 export function repoUrl(repo: Repository): string {
-    return `https://github.com/${repo.owner}/${repo.name}`;
+    return isRepository(repo) ? `https://github.com/${repo.owner}/${repo.name}` : '';
 }
 
 /**
- * Builds a GitHub license URL.
+ * Builds a standard LICENSE URL for callers with evidence of a declared license.
+ * The URL itself does not establish a license or confirm that the file exists.
  *
  * @param repo repository
- * @returns web URL
+ * @returns web URL or an empty string when the repository is unknown or invalid
  */
 export function licenseUrl(repo: Repository): string {
-    return `${repoUrl(repo)}/blob/main/LICENSE`;
+    const base = repoUrl(repo);
+    return base ? `${base}/blob/HEAD/LICENSE` : '';
 }
 
 /**
@@ -182,10 +219,11 @@ export function licenseUrl(repo: Repository): string {
  *
  * @param repo repository
  * @param path repository-relative path
- * @returns web URL
+ * @returns web URL or an empty string when the repository is unknown or invalid
  */
 export function sourceUrl(repo: Repository, path: string): string {
-    return `${repoUrl(repo)}/tree/main/${path}`;
+    const base = repoUrl(repo);
+    return base ? `${base}/tree/HEAD/${path}` : '';
 }
 
 /**
@@ -193,10 +231,23 @@ export function sourceUrl(repo: Repository, path: string): string {
  *
  * @param repo repository
  * @param path repository-relative path
- * @returns raw content URL
+ * @returns raw content URL or an empty string when the repository is unknown or invalid
  */
 export function rawUrl(repo: Repository, path: string): string {
-    return `https://raw.githubusercontent.com/${repo.owner}/${repo.name}/HEAD/${path}`;
+    return isRepository(repo) ? `https://raw.githubusercontent.com/${repo.owner}/${repo.name}/HEAD/${path}` : '';
+}
+
+/**
+ * Validates explicitly supplied GitHub repository coordinates without inferring an owner.
+ *
+ * @param repo repository coordinates to validate
+ * @returns whether both components are nonempty, safe GitHub path segments
+ */
+export function isRepository(repo: Repository | null | undefined): repo is Repository {
+    return typeof repo?.owner === 'string'
+        && /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/i.test(repo.owner)
+        && typeof repo.name === 'string'
+        && /^(?!\.{1,2}$)[a-z\d_.-]+$/i.test(repo.name);
 }
 
 /**
@@ -206,7 +257,7 @@ export function rawUrl(repo: Repository, path: string): string {
  * @returns short label
  */
 export function repoLabel(repo: Repository | null | undefined): string {
-    return repo ? `${repo.owner}/${repo.name}` : '';
+    return isRepository(repo) ? `${repo.owner}/${repo.name}` : '';
 }
 
 /**
@@ -217,7 +268,7 @@ export function repoLabel(repo: Repository | null | undefined): string {
  * @returns true when both point to the same repository
  */
 export function sameRepo(left: Repository | null | undefined, right: Repository | null | undefined): boolean {
-    if (!left || !right) return false;
+    if (!isRepository(left) || !isRepository(right)) return false;
 
     return left.owner.toLowerCase() === right.owner.toLowerCase()
         && left.name.toLowerCase() === right.name.toLowerCase();
@@ -228,7 +279,7 @@ function isJarAsset(name: string): boolean {
 }
 
 /**
- * Extracts a version from a release tag or JAR name.
+ * Extracts a version from a release tag or a single unambiguous primary JAR name.
  *
  * @param release release
  * @returns version without a leading v, or an empty string
@@ -236,13 +287,13 @@ function isJarAsset(name: string): boolean {
 export function versionOf(release: Release | null | undefined): string {
     if (!release) return '';
 
-    const pattern = /(\d+(?:\.\d+){0,3}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)/;
+    const pattern = /(?:^|[-_])v?(\d+(?:\.\d+){0,3}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?:\+[0-9A-Za-z.-]+)?)$/;
     const tag = release.tag.split('/').filter(Boolean).pop() ?? '';
     const fromTag = pattern.exec(tag);
     if (fromTag) return fromTag[1];
 
-    const jar = release.assets.find((asset) => isJarAsset(asset.name));
-    const fromJar = jar ? pattern.exec(jar.name) : null;
+    const jars = release.assets.filter((asset) => isJarAsset(asset.name));
+    const fromJar = jars.length === 1 ? pattern.exec(jars[0].name.replace(/\.jar$/i, '')) : null;
 
     return fromJar ? fromJar[1] : '';
 }
@@ -279,6 +330,31 @@ export function compareVersions(left: string, right: string): number {
 }
 
 /**
+ * Checks a numeric version against a supported single dependency constraint.
+ * Empty constraints retain the legacy unrestricted behavior; unsupported ranges do not match.
+ *
+ * @param version selected release version
+ * @param constraint exact version, comparison, wildcard or legacy empty requirement
+ * @returns whether the known version satisfies the supported constraint
+ */
+export function satisfiesConstraint(version: string, constraint: string): boolean {
+    if (!version) return false;
+    const text = constraint.trim();
+    if (!text || text === '*') return true;
+    const match = /^(>=|<=|>|<|=)?\s*(\d+(?:\.\d+)*)$/.exec(text);
+    // Do not mistake a prerelease for its stable numeric version.
+    if (!match || !/^\d+(?:\.\d+)*$/.test(version)) return false;
+    const difference = compareVersions(version, match[2]);
+    switch (match[1]) {
+        case '>=': return difference >= 0;
+        case '<=': return difference <= 0;
+        case '>': return difference > 0;
+        case '<': return difference < 0;
+        default: return difference === 0;
+    }
+}
+
+/**
  * Checks whether a version satisfies a minimum requirement.
  *
  * @param version selected version
@@ -302,11 +378,7 @@ export function formatDate(value: string | null | undefined, lang: Lang): string
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '—';
 
-    return new Intl.DateTimeFormat(localeTag(lang), {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric'
-    }).format(date);
+    return getDateFormatter(lang).format(date);
 }
 
 /**
@@ -325,8 +397,7 @@ export function formatRelativeDate(value: string | null | undefined, lang: Lang)
 
     const difference = date.getTime() - Date.now();
     const absolute = Math.abs(difference);
-    const locale = localeTag(lang);
-    const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    const relative = getRelativeDateFormatter(lang);
 
     if (absolute < 60_000) return relative.format(0, 'second');
     if (absolute < 3_600_000) return relative.format(Math.round(difference / 60_000), 'minute');
@@ -345,10 +416,7 @@ export function formatRelativeDate(value: string | null | undefined, lang: Lang)
  * @returns localized compact number
  */
 export function formatNumber(value: number, lang: Lang): string {
-    return new Intl.NumberFormat(localeTag(lang), {
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(Number(value) || 0);
+    return getCompactNumberFormatter(lang).format(Number(value) || 0);
 }
 
 /**
@@ -361,16 +429,12 @@ export function formatNumber(value: number, lang: Lang): string {
  */
 export function formatDownloads(value: number, lang: Lang): string {
     const number = Number(value) || 0;
-    const locale = localeTag(lang);
 
     if (Math.abs(number) < 10_000) {
-        return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(number);
+        return getIntegerFormatter(lang).format(number);
     }
 
-    return new Intl.NumberFormat(locale, {
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(number);
+    return getCompactNumberFormatter(lang).format(number);
 }
 
 /**
@@ -393,7 +457,7 @@ export function formatBytes(value: number, lang: Lang): string {
         index += 1;
     } while (size >= 1024 && index < units.length - 1);
 
-    const formatted = new Intl.NumberFormat(localeTag(lang), { maximumFractionDigits: 1 }).format(size);
+    const formatted = getDecimalFormatter(lang).format(size);
     return `${formatted} ${units[index]}`;
 }
 
@@ -418,6 +482,16 @@ export function formatAuthors(authors: string[] | undefined): string {
  */
 export function jarOf(item: CatalogItem): ReleaseAsset | null {
     return item.jar ?? null;
+}
+
+/**
+ * Returns the declared release count or the full history length for legacy items.
+ *
+ * @param item full or compact catalog item
+ * @returns number of published releases represented by the item
+ */
+export function releaseCount(item: CatalogItem): number {
+    return item.releaseCount ?? item.releases.length;
 }
 
 /**
@@ -446,7 +520,7 @@ export function uniqueAuthors(items: CatalogItem[]): string[] {
         }
     }
 
-    return [...authors].sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base' }));
+    return [...authors].sort(AUTHOR_COLLATOR.compare);
 }
 
 /**
@@ -525,7 +599,7 @@ export function freshnessFrom(
  * @returns new, updated or null
  */
 export function freshnessOf(item: CatalogItem): 'new' | 'updated' | null {
-    return freshnessFrom(item.latest?.publishedAt, item.releases.length);
+    return freshnessFrom(item.latest?.publishedAt, releaseCount(item));
 }
 
 /**
@@ -543,10 +617,11 @@ export function releaseQuery(item: CatalogItem): string {
  * Builds a releases page URL filtered to the plugin when possible.
  *
  * @param item catalog item
- * @returns GitHub releases URL
+ * @returns GitHub releases URL or an empty string when no valid repository is declared
  */
 export function releasesUrlFor(item: CatalogItem): string {
-    const base = `${repoUrl(pluginRepo(item))}/releases`;
+    if (!isRepository(item.plugin.repo)) return '';
+    const base = `${repoUrl(item.plugin.repo)}/releases`;
     const query = releaseQuery(item);
 
     return query ? `${base}?q=${encodeURIComponent(query)}` : base;
@@ -563,6 +638,20 @@ export function formatConstraint(value: unknown, anyLabel: string): string {
     const text = String(value ?? '').trim();
     if (!text || text === '*') return anyLabel;
 
-    const atLeast = /^>=\s*(.+)$/.exec(text);
+    const atLeast = /^>=\s*(\d+(?:\.\d+)*)$/.exec(text);
     return atLeast ? `${atLeast[1]}+` : text;
+}
+
+/**
+ * Formats declared compatibility without treating missing metadata as an unrestricted requirement.
+ *
+ * @param item plugin with its original dependency metadata
+ * @param dependency dependency identifier such as project-zomboid or avrix-loader
+ * @param anyLabel label used only for an explicitly declared wildcard
+ * @returns the formatted constraint, explicit wildcard label or an em dash when unknown
+ */
+export function compatibilityLabel(item: CatalogItem, dependency: string, anyLabel: string): string {
+    const value = item.plugin.metadata?.dependencies?.[dependency];
+    if (typeof value !== 'string' || !value.trim()) return '—';
+    return formatConstraint(value, anyLabel);
 }

@@ -4,7 +4,7 @@
     "homeTitle": "Avrix Plugins — Project Zomboid プラグインをもっと手軽に",
     "homeDescription": "Project Zomboid 向けのクライアント／サーバープラグインを閲覧できます。Avrix Loader を一度インストールし、プラグインの JAR を plugins フォルダに入れるだけで遊べます。",
     "installTitle": "Avrix のインストール — Avrix Plugins",
-    "installDescription": "3 つの短いステップで、Project Zomboid 用の Avrix Loader とプラグインをインストールできます。無料かつオープンソースです。",
+    "installDescription": "Steam Workshop、またはクライアント・専用サーバー向けの手動手順で Project Zomboid に Avrix を導入します。",
     "notFoundTitle": "ページが見つかりません — Avrix Plugins",
     "notFoundDescription": "要求されたページは見つかりませんでした。",
     "pluginTitle": "{name} — Avrix Plugins",
@@ -27,6 +27,8 @@
     "developers": "開発者"
   },
   "common": {
+    "copyFailed": "コピーできませんでした。テキストを選択して手動でコピーしてください。",
+    "onThisPage": "このページの内容",
     "download": "ダウンロード",
     "downloadVersion": "{version} をダウンロード",
     "details": "詳細",
@@ -72,20 +74,20 @@
   },
   "home": {
     "kicker": "Project Zomboid · Build 42",
-    "title": "面倒な設定なしで、Project Zomboid にプラグインを。",
-    "lead": "Avrix は軽量な Java プラグインローダーです。一度インストールし、プラグインの JAR を `plugins` フォルダに入れて、いつもどおりゲームやサーバーを起動するだけです。",
+    "title": "Project Zomboid のプラグイン",
+    "lead": "クライアント・サーバー向けプラグインのカタログです。Avrix Loader が Java コードをゲームに読み込みます。",
     "primaryCta": "Avrix Loader をダウンロード",
     "secondaryCta": "プラグインを見る",
     "heroCardTitle": "3 ステップで始める",
-    "heroCardLead": "ゲームがインストール済みなら、およそ 2 分で完了します。",
+    "heroCardLead": "ゲームまたは専用サーバーを先にインストールしてください。",
     "heroCardStep1": "ローダーをゲームの実行ファイルの隣に置きます。",
-    "heroCardStep2": "プラグインの JAR を `plugins` フォルダにコピーします。",
+    "heroCardStep2": "プラグインと必要なライブラリの JAR を `plugins` に入れます。",
     "heroCardStep3": "Avrix Loader から起動します。",
     "heroCardFolder": "ProjectZomboid/",
     "step1Title": "ローダーをインストール",
     "step1Text": "Avrix Loader の JAR を `ProjectZomboid64.exe` または `start-server.bat` の隣に置きます。",
     "step2Title": "プラグインを追加",
-    "step2Text": "必要な JAR を `plugins` フォルダにコピーします。依存関係はプラグインから求められた場合のみ追加してください。",
+    "step2Text": "プラグインと必要なライブラリの JAR を `plugins` フォルダに入れます。",
     "step3Title": "ゲームを起動",
     "step3Text": "Avrix Loader から起動します。読み込まれたプラグインはすべてログに表示されます。",
     "step1Action": "ガイドを読む",
@@ -94,12 +96,12 @@
     "statsDownloads": "ダウンロード数",
     "catalogKicker": "カタログ",
     "catalogTitle": "プラグインを探す",
-    "catalogLead": "対応環境、互換性、作者で絞り込めます。すべてのダウンロードは GitHub Releases から提供されます。",
+    "catalogLead": "配布元は GitHub Releases です。動作要件は各プラグインのページで確認してください。",
     "suggest": "プラグインを提案",
     "whyTitle": "Avrix を選ぶ理由",
     "whyLead": "邪魔をしない小さなローダーです。",
     "why1Title": "インストールは一度だけ",
-    "why1Text": "ローダーはゲームフォルダに置くだけです。プラグインは単なる JAR ファイルなので、追加や削除は数秒で終わります。",
+    "why1Text": "ローダーはゲームフォルダに置きます。プラグインは追加・削除できる JAR ファイルです。",
     "why2Title": "クライアントとサーバー",
     "why2Text": "クライアントの HUD を改善するプラグインもあれば、専用サーバーを保護・カスタマイズするプラグインもあります。どちらも同じローダーを使います。",
     "why3Title": "アカウント不要、テレメトリーなし",
@@ -126,11 +128,11 @@
       },
       "java": {
         "q": "JDK は必要ですか？",
-        "a": "通常の Steam インストールでは不要です。Project Zomboid Build 42 には Java 25 が同梱されています。別途 JDK 25 以上が必要なのは、`java -jar` で手動起動する場合やプラグインを開発する場合だけです。当サイトからローダーを手動でインストールする場合は、Java 25 が利用できることを確認してください。"
+        "a": "JDK が必要なのはプラグイン開発時のみです。Steam 版 Project Zomboid Build 42 には Java 25 が同梱されています。`java -jar` で手動起動する場合は、`java` が Java 25 以降を使うことを確認するか、ゲーム付属の Java 実行ファイルのパスを指定してください。"
       },
       "manual": {
         "q": "このカタログのプラグインはどうやってインストールしますか？",
-        "a": "JAR をダウンロードし、ゲームのルートにある `plugins` フォルダに入れて、Avrix Loader からゲームまたはサーバーを起動します。手動で追加した JAR は信頼済みとして扱われ、承認ウィンドウなしで読み込まれます。"
+        "a": "プラグインと必要なライブラリの JAR をゲームのルートにある `plugins` フォルダに入れ、Avrix Loader からゲームまたはサーバーを起動します。手動で追加した JAR は信頼済みとして扱われ、承認ウィンドウなしで読み込まれます。"
       },
       "dependencies": {
         "q": "依存関係もインストールする必要がありますか？",
@@ -225,6 +227,8 @@
     "new": "新着",
     "updated": "更新済み",
     "externalSource": "外部ソース",
+    "official": "公式",
+    "requires": "依存関係",
     "freshness": "更新状況",
     "freshNew": "今週の新着",
     "freshUpdated": "最近更新された"
@@ -242,7 +246,19 @@
     "example": "サンプル",
     "other": "その他"
   },
+  "download": {
+    "hint": "プラグインと依存ライブラリの JAR を plugins フォルダーに入れてください。",
+    "unavailable": "対応する JAR が見つかりません"
+  },
   "detail": {
+    "externalNotice": "このプラグインは第三者が公開しています。ダウンロード前に配布元を確認してください。",
+    "installDependencies": "プラグインと必要なライブラリの JAR を `plugins` にコピーします。",
+    "installLoader": "Steam Workshop、または手動インストールガイドに従って Avrix Loader を導入します。",
+    "javaNote": "Steam Workshop のプロファイルはゲーム付属の Java を使います。手動起動には Java 25 以降が必要です。",
+    "more": "その他",
+    "shaUnavailable": "チェックサムは利用できません。",
+    "assetDownloadOne": "{count} 回ダウンロード",
+    "assetDownloadFew": "{count} 回ダウンロード",
     "back": "すべてのプラグイン",
     "about": "概要",
     "documentation": "ドキュメント",
@@ -285,8 +301,19 @@
     "shareDiscord": "Discord — コピーして開く"
   },
   "install": {
+    "choosePath": "以下から方法を選んでください。Steam クライアントには Steam Workshop が簡単です。手動導入はクライアントと専用サーバーで手順が分かれています。",
+    "manualClientTitle": "手動インストール（クライアント）",
+    "workshopJava": "Steam でインストールした Project Zomboid Build 42 が必要です。Workshop プロファイルはゲーム付属の Java 25 を使うため、別途 JDK やローダー JAR をダウンロードする必要はありません。",
+    "manualJava": "`java` で実行できる Java 25 以降が必要です。まず下の `java -version` で確認してください。ゲーム付属の Java を使う場合は、`java` をその実行ファイルのパスに置き換えます。JDK は開発時のみ必要です。",
+    "clientSetup": "ローダー JAR をダウンロードし、クライアントのゲームルートにある `ProjectZomboid64.exe` の隣に置きます。`plugins` 内には入れないでください。",
+    "serverSetup": "Project Zomboid Dedicated Server をインストールします。ローダー JAR をダウンロードし、サーバールートの `start-server.bat` の隣に置きます。`plugins` 内やクライアントのゲームフォルダは使わないでください。",
+    "dependenciesHint": "必要な依存 JAR をそれぞれ 1 つずつ同じ `plugins` フォルダに入れます。ツリーは依存関係を含む実際のカタログファイルを使った例で、必須パックではありません。各プラグインのページで対応バージョンを確認してください。",
+    "pathsHint": "以下のパスは標準の Steam ライブラリの例です。実際のインストール先に置き換え、お使いの OS のコマンドだけを実行してください。通常の実行ファイルやスクリプトではなく、ローダーから起動します。",
+    "serverLaunchText": "上のコマンドは Steam 連携を有効にします。Steam 連携なしの場合は、同じサーバーフォルダで代わりに次のコマンドを実行します。CO-OP ではサーバー側プラグインを読み込めないため、専用サーバーを使ってください。",
+    "verifyTitle": "起動を確認",
+    "verifyText": "起動コンソールやログで、Avrix が必要なプラグインを依存関係・初期化エラーなく読み込んだことを確認します。確認画面では信頼する Workshop プラグインを承認してください。クライアントはメインメニュー、サーバーは接続待機まで待ちます。プラグインがない場合は対応環境、依存関係、無効化リストを確認してください。",
     "kicker": "はじめに",
-    "title": "3 ステップで Avrix をインストール",
+    "title": "Avrix をインストール",
     "lead": "ローダーのインストールは一度だけです。プラグインは `plugins` フォルダ内の JAR ファイルです。プラグインがライブラリを必要とする場合も、同じ方法でインストールします。",
     "downloadLoader": "Avrix Loader をダウンロード",
     "steamLink": "Steam の Project Zomboid",
@@ -303,8 +330,8 @@
     "step1Title": "ローダーをゲームの隣に置く",
     "step1Text": "Avrix Loader の JAR をゲームのルートにコピーします。クライアントでは `ProjectZomboid64.exe` の隣、専用サーバーでは `start-server.bat` の隣です。`plugins` フォルダの中には入れないでください。",
     "step2Goal": "plugins フォルダにプラグイン JAR を配置",
-    "step2Title": "プラグイン JAR を追加",
-    "step2Text": "ゲームのルートに `plugins` フォルダを作成し、プラグインの JAR をコピーします。このフォルダにはいくつでもプラグインを入れられます。",
+    "step2Title": "プラグインを追加",
+    "step2Text": "ゲームまたはサーバーのルートに `plugins` フォルダを作り、プラグインと必要なすべてのライブラリの JAR をコピーします。",
     "step3Goal": "Avrix 経由でゲームまたはサーバーを実行",
     "step3Title": "ゲームまたはサーバーを起動",
     "step3Text": "Steam Workshop のプロファイル、または `java -jar` で手動起動します。コマンドは以下にあります。",
@@ -336,7 +363,8 @@
   "footer": {
     "tagline": "Project Zomboid 向けのプラグイン。",
     "license": "MIT License",
-    "catalogUpdated": "カタログ更新: {date}"
+    "catalogUpdated": "カタログ更新: {date}",
+    "catalogStale": "一部の配布元を更新できませんでした。データが古い可能性があります。"
   },
   "notFound": {
     "kicker": "エラー 404",
@@ -388,7 +416,7 @@
     "templateAction": "GitHub でテンプレートを開く",
     "releaseTitle": "自分のリポジトリでリリース",
     "releaseLead": "自分の GitHub リポジトリからプラグインを公開します。",
-    "releaseStep1": "`.gradlew.bat build` を実行すると、プラグイン JAR とソース JAR が `build/libs/` に出力されます。",
+    "releaseStep1": "`.\\gradlew.bat build shadowJar sourcesJar` を実行すると、プラグイン JAR とソース JAR が `build/libs/` に出力されます。",
     "releaseStep2": "`<plugin-id>/v<version>` タグで GitHub Release を作成します。JAR 名がプラグイン ID で始まる場合は `v<version>` でも構いません。",
     "releaseStep3": "プラグイン JAR と `-sources.jar` を添付します。",
     "catalogTitle": "このカタログに掲載する",
@@ -396,7 +424,7 @@
     "catalogStep1": "`avrix-client/`、`avrix-server/`、`avrix-both/` のいずれかにプラグインをモジュールとして追加し、pull request を送ります。",
     "catalogStep2": "About → Topics で `avrix-plugin` タグを追加するか、pull request でリポジトリを `website/data/sources.json` に追加します。",
     "catalogStep3": "リポジトリの `src/main/resources` に `metadata.yml` を置き、JAR を含む Release を公開する必要があります。",
-    "catalogStep4": "カタログは 1 日 2 回と push 時に再構築されます。外部プラグインは次の成功ビルド後に表示されます。",
+    "catalogStep4": "カタログの更新が成功し、サイトが公開されると、更新されたデータが表示されます。",
     "catalogOption1Title": "このリポジトリへ pull request",
     "catalogOption2Title": "自分のリポジトリ"
   }

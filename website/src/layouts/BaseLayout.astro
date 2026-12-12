@@ -6,6 +6,8 @@ import Header from '../components/Header.astro';
 import Footer from '../components/Footer.astro';
 import BackToTop from '../components/BackToTop.astro';
 import Lightbox from '../components/Lightbox.astro';
+import DownloadDialog from '../components/DownloadDialog.astro';
+import type { CatalogItem } from '../lib/catalog';
 import {
     createTranslator,
     DEFAULT_LOCALE,
@@ -25,6 +27,7 @@ interface Props {
     current?: 'home' | 'plugins' | 'install' | 'faq' | 'developers';
     noindex?: boolean;
     withLightbox?: boolean;
+    downloadItems?: CatalogItem[];
     jsonLd?: Record<string, unknown> | Record<string, unknown>[];
 }
 
@@ -38,6 +41,7 @@ const {
     current = 'home',
     noindex = false,
     withLightbox = false,
+    downloadItems = [],
     jsonLd
 } = Astro.props;
 
@@ -53,7 +57,11 @@ const canonical = absolute(localePath(lang, route));
 const alternates = Object.fromEntries(
     LOCALES.map((locale) => [locale, absolute(localePath(locale, route))])
 ) as Record<Lang, string>;
-const imageUrl = image ? absolute(image) : absolute(`${base}favicon.svg`);
+const faviconUrl = new URL(absolute(`${base}favicon.svg`));
+const requestedImage = image ? new URL(absolute(image)) : null;
+const useSocialFallback = !requestedImage
+    || (requestedImage.origin === faviconUrl.origin && requestedImage.pathname === faviconUrl.pathname);
+const imageUrl = useSocialFallback ? absolute(`${base}social.png`) : requestedImage!.href;
 const ogLocale = LOCALE_LABELS[lang].ogLocale;
 const alternateOgLocales = LOCALES
     .filter((locale) => locale !== lang)
@@ -88,6 +96,9 @@ const jsonLdText = jsonLd
         <meta property="og:description" content={description} />
         <meta property="og:url" content={noindex ? Astro.url.href : canonical} />
         <meta property="og:image" content={imageUrl} />
+        {useSocialFallback && <meta property="og:image:type" content="image/png" />}
+        {useSocialFallback && <meta property="og:image:width" content="1200" />}
+        {useSocialFallback && <meta property="og:image:height" content="630" />}
         <meta property="og:locale" content={ogLocale} />
         {alternateOgLocales.map((locale) => (
             <meta property="og:locale:alternate" content={locale} />
@@ -100,64 +111,39 @@ const jsonLdText = jsonLd
 
         {jsonLdText && <script type="application/ld+json" set:html={jsonLdText} />}
 
-        <script is:inline define:vars={{ basePath: base, pageLang: lang, disableRedirect: noindex, locales: LOCALES, defaultLocale: DEFAULT_LOCALE }}>
-            (function () {
-                // The inline head script is re-executed by the ClientRouter on
-                // every navigation, but the locale redirect only makes sense on
-                // the first full page load.
-                if (window['__avrixLocaleResolved']) return;
-                if (disableRedirect || pageLang !== defaultLocale) return;
-                window['__avrixLocaleResolved'] = true;
-
-                var supported = {};
-                for (var i = 0; i < locales.length; i += 1) supported[locales[i]] = true;
-
-                function normalize(value) {
-                    if (!value) return null;
-                    var lower = String(value).toLowerCase();
-                    if (supported[lower]) return lower;
-                    var base = lower.split('-')[0];
-                    return supported[base] ? base : null;
-                }
-
-                var stored = null;
-                try {
-                    stored = localStorage.getItem('avrix:lang');
-                } catch (error) {
-                    // Storage may be unavailable in private mode.
-                }
-
-                var target = normalize(stored);
-
-                if (!target) {
-                    var languages = navigator.languages && navigator.languages.length
-                        ? navigator.languages
-                        : [navigator.language || ''];
-                    for (var j = 0; j < languages.length; j += 1) {
-                        target = normalize(languages[j]);
-                        if (target) break;
+        {lang === DEFAULT_LOCALE && !noindex && (
+            <script is:inline define:vars={{ basePath: base, locales: LOCALES, defaultLocale: DEFAULT_LOCALE }}>
+                (() => {
+                    if (window.__avrixLocaleResolved) return;
+                    window.__avrixLocaleResolved = true;
+                    const normalize = (value) => {
+                        const code = String(value || '').toLowerCase();
+                        const short = code.split('-')[0];
+                        return locales.includes(code) ? code : locales.includes(short) ? short : null;
+                    };
+                    let target = null;
+                    try {
+                        target = normalize(localStorage.getItem('avrix:lang'));
+                    } catch {
+                        // Browser preferences still work without storage.
                     }
-                }
-
-                if (!target || target === defaultLocale) return;
-
-                try {
-                    localStorage.setItem('avrix:lang', target);
-                } catch (error) {
-                    // The redirect still works when storage is unavailable.
-                }
-
-                var path = window.location.pathname;
-                var baseNoSlash = basePath.replace(/\/$/, '');
-                var relative = path.indexOf(basePath) === 0
-                    ? path.slice(basePath.length)
-                    : path === baseNoSlash
-                        ? ''
-                        : path.replace(/^\/+/, '');
-
-                window.location.replace(basePath + target + '/' + relative + window.location.search + window.location.hash);
-            }());
-        </script>
+                    if (!target) {
+                        const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
+                        target = languages.map(normalize).find(Boolean);
+                    }
+                    if (!target || target === defaultLocale) return;
+                    try {
+                        localStorage.setItem('avrix:lang', target);
+                    } catch {
+                        // The redirect does not require persistent storage.
+                    }
+                    const path = location.pathname;
+                    const relative = path.startsWith(basePath) ? path.slice(basePath.length)
+                        : path === basePath.replace(/\/$/, '') ? '' : path.replace(/^\/+/, '');
+                    location.replace(basePath + target + '/' + relative + location.search + location.hash);
+                })();
+            </script>
+        )}
     </head>
     <body class="min-h-screen">
         <a class="skip-link" href="#main">{t('nav.skip')}</a>
@@ -167,6 +153,44 @@ const jsonLdText = jsonLd
         </main>
         <Footer lang={lang} />
         <BackToTop lang={lang} />
+        {!noindex && (current === 'home' || current === 'plugins') && <DownloadDialog lang={lang} downloadItems={downloadItems} />}
         {withLightbox && <Lightbox lang={lang} />}
+        <script>
+            import type { TransitionBeforeSwapEvent } from 'astro:transitions/client';
+            import { onPageLoad } from '../lib/page-load';
+
+            let arrivingSearch: string | undefined;
+
+            document.addEventListener('astro:before-swap', (event) => {
+                // Automatic locale selection only belongs to the initial load,
+                // including when the first document was a non-default locale.
+                (window as Window & { __avrixLocaleResolved?: boolean }).__avrixLocaleResolved = true;
+                const { newDocument, from, navigationType } = event as TransitionBeforeSwapEvent;
+                const back = newDocument.querySelector<HTMLAnchorElement>('[data-catalog-back]');
+                arrivingSearch = undefined;
+                if (!back) return;
+                const previous = document.querySelector<HTMLAnchorElement>('[data-catalog-back]');
+                const saved = history.state?.avrixCatalogSearch;
+                if (navigationType === 'traverse') {
+                    // History navigation already exposes the destination URL in window.location.
+                    arrivingSearch = typeof saved === 'string' ? saved : from.search;
+                } else {
+                    // Catalog filters update the browser URL without updating Astro's originalLocation.
+                    arrivingSearch = document.querySelector('[data-catalog]')
+                        ? window.location.search : previous?.search ?? '';
+                }
+                back.search = arrivingSearch;
+            });
+
+            onPageLoad('catalog-back', () => {
+                const back = document.querySelector<HTMLAnchorElement>('[data-catalog-back]');
+                if (!back) return;
+                const search = arrivingSearch ?? history.state?.avrixCatalogSearch;
+                if (typeof search === 'string') back.search = search;
+                // Keep Astro's navigation index and scroll state, including after a reload.
+                history.replaceState({ ...history.state, avrixCatalogSearch: back.search }, '');
+                arrivingSearch = undefined;
+            });
+        </script>
     </body>
 </html>

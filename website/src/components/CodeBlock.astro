@@ -9,24 +9,23 @@ interface Props {
     lang: Lang;
     language?: string;
     label?: string;
+    copyable?: boolean;
     class?: string;
 }
 
-const { value, lang, language = 'text', label, class: className = 'mt-4' } = Astro.props;
+const { value, lang, language = 'text', label, copyable = true, class: className = 'mt-4' } = Astro.props;
 const highlighted = await codeToHtml(value, {
     lang: language,
     theme: 'github-dark-default'
 });
 ---
 
-<div class:list={['relative overflow-hidden rounded-2xl border border-line bg-black/35', className]}>
-    {label ? (
-        <div class="flex items-center justify-between gap-3 border-b border-line/70 py-1.5 pl-4 pr-1.5">
-            <span class="min-w-0 truncate text-[0.68rem] font-bold uppercase tracking-wider text-subtle">{label}</span>
-            <CopyButton value={value} lang={lang} class="h-7" />
+<div class:list={['relative min-w-0 overflow-hidden rounded-2xl border border-line bg-black/35', className]}>
+    {(label || copyable) && (
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line/70 py-1.5 pl-4 pr-1.5">
+            {label && <span class="min-w-0 flex-1 py-1 text-[0.68rem] font-bold tracking-wider text-subtle [overflow-wrap:anywhere]">{label}</span>}
+            {copyable && <CopyButton value={value} lang={lang} class="ml-auto" />}
         </div>
-    ) : (
-        <CopyButton value={value} lang={lang} class="absolute right-2 top-2" />
     )}
     <div class="code-block" set:html={highlighted}></div>
 </div>
@@ -34,7 +33,7 @@ const highlighted = await codeToHtml(value, {
 <style>
     .code-block :global(pre) {
         margin: 0;
-        padding: 1rem 3rem 1rem 1rem;
+        padding: 1rem;
         overflow-x: auto;
         background: transparent !important;
         font-size: 0.75rem;
@@ -44,55 +43,4 @@ const highlighted = await codeToHtml(value, {
     .code-block :global(code) {
         font-family: var(--font-mono);
     }
-
-    :global([data-code-copy][data-copied="true"]) {
-        border-color: color-mix(in srgb, var(--color-success) 50%, transparent);
-        background: color-mix(in srgb, var(--color-success) 12%, var(--color-surface-2));
-    }
 </style>
-
-<script>
-    const resetTimers = new WeakMap<HTMLButtonElement, number>();
-
-    document.addEventListener('click', async (event) => {
-        const target = event.target;
-        if (!(target instanceof Element)) return;
-
-        const button = target.closest<HTMLButtonElement>('[data-code-copy]');
-        if (!button) return;
-
-        const code = button.dataset.code ?? '';
-
-        try {
-            await navigator.clipboard.writeText(code);
-        } catch (error) {
-            console.warn('Could not copy the code block', error);
-            return;
-        }
-
-        const label = button.querySelector<HTMLElement>('[data-code-label]');
-        const copyIcon = button.querySelector<HTMLElement>('[data-code-icon="copy"]');
-        const checkIcon = button.querySelector<HTMLElement>('[data-code-icon="check"]');
-        const copiedText = button.querySelector<HTMLElement>('[data-code-text]');
-
-        if (label) label.textContent = button.dataset.copiedLabel ?? '';
-        copyIcon?.classList.add('hidden');
-        checkIcon?.classList.remove('hidden');
-        copiedText?.classList.remove('hidden');
-        button.setAttribute('aria-label', button.dataset.copiedLabel ?? '');
-        button.dataset.copied = 'true';
-
-        window.clearTimeout(resetTimers.get(button));
-        const timer = window.setTimeout(() => {
-            if (label) label.textContent = button.dataset.copyLabel ?? '';
-            copyIcon?.classList.remove('hidden');
-            checkIcon?.classList.add('hidden');
-            copiedText?.classList.add('hidden');
-            button.setAttribute('aria-label', button.dataset.copyLabel ?? '');
-            delete button.dataset.copied;
-            resetTimers.delete(button);
-        }, 1600);
-
-        resetTimers.set(button, timer);
-    });
-</script>

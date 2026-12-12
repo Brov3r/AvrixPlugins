@@ -3,6 +3,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import Button from '../components/Button.astro';
 import CodeBlock from '../components/CodeBlock.astro';
 import Icon from '../components/Icon.astro';
+import PageContents from '../components/PageContents.astro';
 import Text from '../components/Text.astro';
 import { createTranslator, localePath, type Lang } from '../lib/i18n';
 import { AVRIX_DOCS_URL, LOADER_RELEASES_URL, PLUGIN_TEMPLATE_URL, SUGGEST_PLUGIN_URL } from '../lib/external-links';
@@ -14,6 +15,16 @@ interface Props {
 const { lang } = Astro.props;
 const t = createTranslator(lang);
 const pageUrl = new URL(localePath(lang, 'developers/'), Astro.site ?? Astro.url).href;
+const contents = [
+    { id: 'requirements', label: t('developers.requirementsTitle') },
+    { id: 'structure', label: t('developers.structureTitle') },
+    { id: 'build', label: t('developers.buildTitle') },
+    { id: 'metadata', label: t('developers.metadataTitle') },
+    { id: 'entrypoint', label: t('developers.entrypointTitle') },
+    { id: 'release', label: t('developers.releaseTitle') },
+    { id: 'catalog', label: t('developers.catalogTitle') },
+    { id: 'template', label: t('developers.templateTitle') }
+];
 
 const requirements = [
     ['developers.requirementJava', 'cpu'],
@@ -50,8 +61,7 @@ const structure = `MyPlugin/
 └── src/
     ├── main/
     │   ├── java/io/github/brov3r/myplugin/
-    │   │   ├── MyPlugin.java
-    │   │   └── mixin/MyMixin.java
+    │   │   └── MyPlugin.java
     │   └── resources/metadata.yml
     └── test/java/io/github/brov3r/myplugin/MyPluginTest.java`;
 const buildGradle = `plugins {
@@ -96,7 +106,7 @@ processResources {
 }
 
 shadowJar {
-    archiveBaseName.set('MyPlugin')
+    archiveBaseName.set('my-plugin')
     archiveClassifier.set('')
     mergeServiceFiles()
 }
@@ -119,26 +129,9 @@ contacts:
 dependencies:
   avrix-loader: ">=2.6.0"
   project-zomboid: "*"
-loadBefore:
-  - "ui-framework"
-loadAfter:
-  - "core-plugin"
-conflicts:
-  - "legacy-plugin"
 entrypoints:
   main:
-    - "io.github.brov3r.myplugin.MyPlugin"
-  client:
-    - "io.github.brov3r.myplugin.client.MyClientPlugin"
-  server:
-    - "io.github.brov3r.myplugin.server.MyServerPlugin"
-mixins:
-  common:
-    - "io.github.brov3r.myplugin.mixin.CommonMixin"
-  client:
-    - "io.github.brov3r.myplugin.mixin.client.ClientMixin"
-  server:
-    - "io.github.brov3r.myplugin.mixin.server.ServerMixin"`;
+    - "io.github.brov3r.myplugin.MyPlugin"`;
 const metadataFields = [
     { name: 'schema', required: true, key: 'developers.metadataFieldSchema' },
     { name: 'id', required: true, key: 'developers.metadataFieldId' },
@@ -187,11 +180,7 @@ public final class MyPlugin implements Plugin {
         LOGGER.debug("Plugin shut down");
     }
 }`;
-const buildCommand = `# build the plugin
-.\\gradlew.bat build
-
-# or build only the shaded JAR
-.\\gradlew.bat shadowJar`;
+const buildCommand = '.\\gradlew.bat build shadowJar sourcesJar';
 
 const jsonLd = [
     {
@@ -229,10 +218,13 @@ const jsonLd = [
                     {t('install.downloadLoader')}
                 </Button>
             </div>
+            <div class="mt-7">
+                <PageContents lang={lang} entries={contents} />
+            </div>
         </div>
     </section>
 
-    <section class="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
+    <section id="requirements" class="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
         <h2 class="text-lg font-bold">{t('developers.requirementsTitle')}</h2>
         <ul class="mt-4 grid gap-3 sm:grid-cols-2">
             {requirements.map(([key, icon]) => (
@@ -244,16 +236,16 @@ const jsonLd = [
         </ul>
     </section>
 
-    <section class="border-y border-line/60 bg-black/10 py-12">
+    <section id="structure" class="border-y border-line/60 bg-black/10 py-12">
         <div class="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
             <h2 class="text-2xl font-bold tracking-tight">{t('developers.structureTitle')}</h2>
             <p class="mt-2 max-w-2xl text-muted"><Text text={t('developers.structureLead')} /></p>
-            <CodeBlock value={structure} lang={lang} language="text" class="mt-5" />
+            <CodeBlock value={structure} lang={lang} language="text" copyable={false} class="mt-5" />
         </div>
     </section>
 
     <section class="mx-auto w-full max-w-6xl space-y-10 px-4 py-12 sm:px-6 lg:px-8">
-        <article>
+        <article id="build">
             <h2 class="text-2xl font-bold tracking-tight">{t('developers.buildTitle')}</h2>
             <p class="mt-2 max-w-3xl text-muted"><Text text={t('developers.buildLead')} /></p>
             <CodeBlock
@@ -272,7 +264,7 @@ const jsonLd = [
             />
         </article>
 
-        <article>
+        <article id="metadata">
             <h2 class="text-2xl font-bold tracking-tight">{t('developers.metadataTitle')}</h2>
             <p class="mt-2 max-w-3xl text-muted"><Text text={t('developers.metadataLead')} /></p>
             <CodeBlock
@@ -311,7 +303,7 @@ const jsonLd = [
             </div>
         </article>
 
-        <article>
+        <article id="entrypoint">
             <h2 class="text-2xl font-bold tracking-tight">{t('developers.entrypointTitle')}</h2>
             <p class="mt-2 max-w-3xl text-muted"><Text text={t('developers.entrypointLead')} /></p>
             <CodeBlock
@@ -328,10 +320,11 @@ const jsonLd = [
     <section class="border-t border-line/60 bg-black/10 py-12">
         <div class="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
             <div class="grid gap-4 lg:grid-cols-2">
-                <article class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
+                <article id="release" class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
                     <h2 class="text-2xl font-bold tracking-tight">{t('developers.releaseTitle')}</h2>
                     <p class="mt-2 text-muted"><Text text={t('developers.releaseLead')} /></p>
-                    <CodeBlock value={buildCommand} lang={lang} language="powershell" label="PowerShell" class="mt-5" />
+                    <CodeBlock value={buildCommand} lang={lang} language="powershell" label="Windows · PowerShell" class="mt-5" />
+                    <CodeBlock value="./gradlew build shadowJar sourcesJar" lang={lang} language="bash" label="Linux" class="mt-4" />
                     <ol class="mt-6 space-y-3">
                         {releaseSteps.map((key, index) => (
                             <li class="flex gap-3 text-sm text-muted">
@@ -342,7 +335,7 @@ const jsonLd = [
                     </ol>
                 </article>
 
-                <article class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
+                <article id="catalog" class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
                     <h2 class="text-2xl font-bold tracking-tight">{t('developers.catalogTitle')}</h2>
                     <p class="mt-2 text-muted"><Text text={t('developers.catalogLead')} /></p>
                     <div class="mt-5 space-y-3">
@@ -377,7 +370,7 @@ const jsonLd = [
         </div>
     </section>
 
-    <section class="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
+    <section id="template" class="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
         <div class="rounded-3xl border border-accent/30 bg-accent/[0.07] p-6 sm:p-8">
             <h2 class="text-2xl font-bold tracking-tight">{t('developers.templateTitle')}</h2>
             <p class="mt-2 max-w-3xl text-muted"><Text text={t('developers.templateLead')} /></p>

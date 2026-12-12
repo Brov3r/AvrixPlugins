@@ -1,6 +1,8 @@
 ---
 import NotFoundView from '../views/NotFoundView.astro';
 import { DEFAULT_LOCALE } from '../lib/locales';
+
+export const prerender = true;
 ---
 
 <NotFoundView lang={DEFAULT_LOCALE} />

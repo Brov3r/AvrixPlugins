@@ -1,0 +1,30 @@
+@reference './global.css';
+
+[data-dropdown-option] {
+    @apply flex min-h-11 w-full items-center justify-between gap-2 rounded-full px-3 py-2 text-left text-sm text-muted transition-colors;
+}
+
+[data-dropdown-option]:hover {
+    @apply bg-surface-2 text-fg;
+}
+
+[data-dropdown-option] .dd-row {
+    @apply flex min-w-0 items-center gap-2;
+}
+
+[data-dropdown-option] .dd-label {
+    @apply min-w-0;
+    overflow-wrap: anywhere;
+}
+
+[data-dropdown-option] .dd-count {
+    @apply shrink-0 rounded-full bg-white/5 px-1.5 py-0.5 text-[0.65rem] font-bold tabular-nums text-subtle;
+}
+
+[data-dropdown-check] {
+    @apply shrink-0;
+}
+
+[data-dropdown-check] .dd-check {
+    @apply size-4 shrink-0 text-accent;
+}

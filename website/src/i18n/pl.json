@@ -4,7 +4,7 @@
     "homeTitle": "Avrix Plugins — wtyczki do Project Zomboid bez zbędnego zachodu",
     "homeDescription": "Przeglądaj wtyczki klienckie i serwerowe do Project Zomboid. Zainstaluj Avrix Loader raz, wrzuć JAR-y wtyczek do folderu plugins i graj.",
     "installTitle": "Instalacja Avrix — Avrix Plugins",
-    "installDescription": "Zainstaluj Avrix Loader i wtyczki do Project Zomboid w trzech krótkich krokach. Za darmo i z otwartym kodem źródłowym.",
+    "installDescription": "Zainstaluj Avrix przez Steam Workshop lub ręcznie dla klienta albo serwera dedykowanego Project Zomboid.",
     "notFoundTitle": "Nie znaleziono strony — Avrix Plugins",
     "notFoundDescription": "Nie znaleziono żądanej strony.",
     "pluginTitle": "{name} — Avrix Plugins",
@@ -27,6 +27,8 @@
     "developers": "Dla deweloperów"
   },
   "common": {
+    "copyFailed": "Nie udało się skopiować. Zaznacz tekst i skopiuj go ręcznie.",
+    "onThisPage": "Na tej stronie",
     "download": "Pobierz",
     "downloadVersion": "Pobierz {version}",
     "details": "Szczegóły",
@@ -72,20 +74,20 @@
   },
   "home": {
     "kicker": "Project Zomboid · Build 42",
-    "title": "Wtyczki do Project Zomboid bez bólu głowy.",
-    "lead": "Avrix to lekki loader wtyczek Java. Zainstaluj go raz, wrzuć JAR-y wtyczek do folderu `plugins` i uruchom grę lub serwer jak zwykle.",
+    "title": "Wtyczki do Project Zomboid",
+    "lead": "Przeglądaj wtyczki klienta i serwera. Avrix Loader ładuje ich kod Java do gry.",
     "primaryCta": "Pobierz Avrix Loader",
     "secondaryCta": "Przeglądaj wtyczki",
     "heroCardTitle": "Zacznij w trzech krokach",
-    "heroCardLead": "Około dwóch minut, jeśli gra jest już zainstalowana.",
+    "heroCardLead": "Gra lub serwer dedykowany musi być już zainstalowany.",
     "heroCardStep1": "Umieść loader obok pliku exe gry.",
-    "heroCardStep2": "Skopiuj JAR-y wtyczek do folderu `plugins`.",
+    "heroCardStep2": "Umieść JAR-y wtyczek i wymagane biblioteki w `plugins`.",
     "heroCardStep3": "Uruchom przez Avrix Loader.",
     "heroCardFolder": "ProjectZomboid/",
     "step1Title": "Zainstaluj loader",
     "step1Text": "Umieść JAR Avrix Loader obok `ProjectZomboid64.exe` lub `start-server.bat`.",
     "step2Title": "Dodaj wtyczki",
-    "step2Text": "Skopiuj wybrane JAR-y do folderu `plugins`. Dodaj zależność tylko wtedy, gdy wymaga jej wtyczka.",
+    "step2Text": "Umieść JAR wtyczki i wymagane biblioteki w folderze `plugins`.",
     "step3Title": "Uruchom grę",
     "step3Text": "Uruchom przez Avrix Loader. W logu znajdziesz listę wszystkich załadowanych wtyczek.",
     "step1Action": "Przeczytaj instrukcję",
@@ -94,12 +96,12 @@
     "statsDownloads": "Pobrania",
     "catalogKicker": "Katalog",
     "catalogTitle": "Znajdź wtyczkę",
-    "catalogLead": "Filtruj według strony, zgodności i autora. Każde pobranie pochodzi z GitHub Releases.",
+    "catalogLead": "Pliki pochodzą z GitHub Releases. Wymagania znajdziesz na stronie każdej wtyczki.",
     "suggest": "Zaproponuj wtyczkę",
     "whyTitle": "Dlaczego Avrix?",
     "whyLead": "Mały loader, który nie przeszkadza.",
     "why1Title": "Zainstaluj raz",
-    "why1Text": "Loader znajduje się w folderze gry. Wtyczki to zwykłe pliki JAR, więc dodanie lub usunięcie jednej zajmuje sekundy.",
+    "why1Text": "Loader znajduje się w folderze gry. Wtyczki to pliki JAR, które możesz dodawać lub usuwać.",
     "why2Title": "Klient i serwer",
     "why2Text": "Jedne wtyczki ulepszają HUD klienta, inne chronią lub dostosowują serwer dedykowany. Oba przypadki korzystają z tego samego loadera.",
     "why3Title": "Bez kont i telemetrii",
@@ -126,11 +128,11 @@
       },
       "java": {
         "q": "Czy potrzebuję JDK?",
-        "a": "Przy zwykłej instalacji ze Steam nie: Project Zomboid Build 42 zawiera Java 25. Osobne JDK 25+ jest potrzebne tylko do ręcznego uruchamiania przez `java -jar` lub do tworzenia wtyczek. Jeśli instalujesz loader ręcznie z tej strony, upewnij się, że Java 25 jest dostępna."
+        "a": "JDK jest potrzebny tylko do tworzenia wtyczek. Project Zomboid Build 42 na Steam zawiera Java 25. Przy ręcznym uruchamianiu przez `java -jar` upewnij się, że `java` używa Java 25 lub nowszej, albo podaj ścieżkę do pliku wykonywalnego Java z gry."
       },
       "manual": {
         "q": "Jak zainstalować wtyczkę z tego katalogu?",
-        "a": "Pobierz JAR, umieść go w folderze `plugins` w katalogu głównym gry i uruchom grę lub serwer przez Avrix Loader. Ręcznie dodane JAR-y są uznawane za zaufane i ładują się bez okna zatwierdzania."
+        "a": "Umieść JAR wtyczki i JAR-y wymaganych bibliotek w folderze `plugins` w katalogu głównym gry, a następnie uruchom grę lub serwer przez Avrix Loader. Ręcznie dodane JAR-y są uznawane za zaufane i ładują się bez okna zatwierdzania."
       },
       "dependencies": {
         "q": "Czy muszę instalować zależności?",
@@ -225,6 +227,8 @@
     "new": "Nowość",
     "updated": "Zaktualizowano",
     "externalSource": "Źródło zewnętrzne",
+    "official": "Oficjalne",
+    "requires": "Wymaga",
     "freshness": "Aktualność",
     "freshNew": "Nowe w tym tygodniu",
     "freshUpdated": "Niedawno zaktualizowane"
@@ -242,7 +246,19 @@
     "example": "Przykład",
     "other": "Inne"
   },
+  "download": {
+    "hint": "Umieść plik JAR wtyczki i jej zależności w folderze plugins.",
+    "unavailable": "Nie znaleziono zgodnego pliku JAR"
+  },
   "detail": {
+    "externalNotice": "Tę wtyczkę publikuje zewnętrzny autor. Sprawdź źródło przed pobraniem.",
+    "installDependencies": "Skopiuj JAR wtyczki i JAR-y wymaganych bibliotek do `plugins`.",
+    "installLoader": "Zainstaluj Avrix Loader przez Steam Workshop lub skorzystaj z instrukcji instalacji ręcznej.",
+    "javaNote": "Profil Steam Workshop używa środowiska Java z gry. Ręczne uruchomienie wymaga Java 25 lub nowszej.",
+    "more": "Więcej",
+    "shaUnavailable": "Suma kontrolna jest niedostępna.",
+    "assetDownloadOne": "{count} pobranie",
+    "assetDownloadFew": "{count} pobrania",
     "back": "Wszystkie wtyczki",
     "about": "O wtyczce",
     "documentation": "Dokumentacja",
@@ -285,8 +301,19 @@
     "shareDiscord": "Discord — kopiuj i otwórz"
   },
   "install": {
+    "choosePath": "Wybierz metodę: Steam Workshop jest najprostszy dla klienta Steam. Instalacja ręczna ma osobne instrukcje dla klienta i serwera dedykowanego.",
+    "manualClientTitle": "Instalacja ręczna (klient)",
+    "workshopJava": "Project Zomboid Build 42 zainstalowany przez Steam. Profil Workshop używa Java 25 z gry: nie wymaga osobnego JDK ani ręcznego pobrania JAR-a loadera.",
+    "manualJava": "Java 25 lub nowsza dostępna jako `java`. Najpierw sprawdź `java -version` poniżej. Aby użyć Java z gry, zastąp `java` ścieżką do jej pliku wykonywalnego. JDK jest potrzebny tylko do programowania.",
+    "clientSetup": "Pobierz JAR loadera i umieść go w katalogu głównym gry klienta, obok `ProjectZomboid64.exe`, nie w `plugins`.",
+    "serverSetup": "Zainstaluj Project Zomboid Dedicated Server. Pobierz JAR loadera i umieść go w katalogu głównym serwera, obok `start-server.bat`, nie w `plugins`. Nie używaj folderu klienta.",
+    "dependenciesHint": "Dodaj każdy wymagany JAR zależności tylko raz do tego samego folderu `plugins`. Drzewo pokazuje rzeczywiste pliki katalogu z zależnościami: to przykład, nie obowiązkowy pakiet. Sprawdź wersje na stronie każdej wtyczki.",
+    "pathsHint": "Ścieżki są przykładami dla domyślnej biblioteki Steam. Podstaw swój katalog instalacji i uruchom tylko polecenie dla swojego systemu. Uruchamiaj przez loader, nie przez oryginalny plik wykonywalny lub skrypt.",
+    "serverLaunchText": "Powyższe polecenia zachowują integrację ze Steam. Dla serwera bez Steam użyj poniższego polecenia w tym samym katalogu serwera. CO-OP nie ładuje wtyczek serwerowych; użyj serwera dedykowanego.",
+    "verifyTitle": "Sprawdź uruchomienie",
+    "verifyText": "Avrix powinien wypisać oczekiwane wtyczki w konsoli lub logu startowym, bez błędów zależności i inicjalizacji. Zatwierdź zaufane wtyczki Workshop, gdy pojawi się prośba. Poczekaj na menu główne klienta lub gotowość serwera do połączeń. Jeśli brakuje wtyczki, sprawdź jej stronę działania, zależności i listę wyłączonych.",
     "kicker": "Pierwsze kroki",
-    "title": "Zainstaluj Avrix w trzech krokach",
+    "title": "Zainstaluj Avrix",
     "lead": "Loader instaluje się raz. Wtyczki to pliki JAR w folderze `plugins`. Jeśli wtyczka wymaga biblioteki, zainstaluj ją w ten sam sposób.",
     "downloadLoader": "Pobierz Avrix Loader",
     "steamLink": "Project Zomboid na Steam",
@@ -303,8 +330,8 @@
     "step1Title": "Umieść loader obok gry",
     "step1Text": "Skopiuj JAR Avrix Loader do katalogu głównego gry, obok `ProjectZomboid64.exe` na kliencie lub `start-server.bat` na serwerze dedykowanym. Nie umieszczaj go w folderze `plugins`.",
     "step2Goal": "JAR-y wtyczek w folderze plugins",
-    "step2Title": "Dodaj JAR-y wtyczek",
-    "step2Text": "Utwórz folder `plugins` w katalogu głównym gry i skopiuj do niego JAR-y wtyczek. Folder może zawierać dowolną liczbę wtyczek.",
+    "step2Title": "Dodaj wtyczki",
+    "step2Text": "Utwórz folder `plugins` w katalogu głównym gry lub serwera. Skopiuj do niego JAR wtyczki i JAR-y wszystkich wymaganych bibliotek.",
     "step3Goal": "Gra lub serwer uruchomione przez Avrix",
     "step3Title": "Uruchom grę lub serwer",
     "step3Text": "Uruchom grę lub serwer przez profil Steam Workshop albo ręcznie poleceniem `java -jar` — komendy są poniżej.",
@@ -336,7 +363,8 @@
   "footer": {
     "tagline": "Wtyczki do Project Zomboid.",
     "license": "MIT License",
-    "catalogUpdated": "Katalog zaktualizowany: {date}"
+    "catalogUpdated": "Katalog zaktualizowany: {date}",
+    "catalogStale": "Nie udało się odświeżyć części źródeł. Dane mogą być nieaktualne."
   },
   "notFound": {
     "kicker": "Błąd 404",
@@ -388,7 +416,7 @@
     "templateAction": "Otwórz szablon na GitHubie",
     "releaseTitle": "Wydanie we własnym repozytorium",
     "releaseLead": "Publikuj wtyczkę ze swojego repozytorium GitHub.",
-    "releaseStep1": "Uruchom `.gradlew.bat build`; JAR wtyczki i źródeł pojawią się w `build/libs/`.",
+    "releaseStep1": "Uruchom `.\\gradlew.bat build shadowJar sourcesJar`; JAR wtyczki i źródeł pojawią się w `build/libs/`.",
     "releaseStep2": "Utwórz GitHub Release z tagiem `<plugin-id>/v<version>` lub `v<version>`, jeśli nazwa JAR zaczyna się od ID wtyczki.",
     "releaseStep3": "Dołącz JAR wtyczki i `-sources.jar`.",
     "catalogTitle": "Jak trafić do tego katalogu",
@@ -396,7 +424,7 @@
     "catalogStep1": "Dodaj wtyczkę jako moduł w `avrix-client/`, `avrix-server/` lub `avrix-both/` i otwórz pull request.",
     "catalogStep2": "Dodaj tag `avrix-plugin` w About → Topics albo dodaj repozytorium do `website/data/sources.json` osobnym pull requestem.",
     "catalogStep3": "Repozytorium musi zawierać `metadata.yml` w `src/main/resources` i opublikować wydanie z JAR.",
-    "catalogStep4": "Katalog jest przebudowywany dwa razy dziennie i przy pushach; zewnętrzna wtyczka pojawi się po następnej udanej kompilacji.",
+    "catalogStep4": "Zaktualizowane dane pojawią się po pomyślnym odświeżeniu katalogu i opublikowaniu strony.",
     "catalogOption1Title": "Pull request do tego repozytorium",
     "catalogOption2Title": "Własne repozytorium"
   }

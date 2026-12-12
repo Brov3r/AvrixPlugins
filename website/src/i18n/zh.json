@@ -4,7 +4,7 @@
     "homeTitle": "Avrix Plugins — 让 Project Zomboid 插件变简单",
     "homeDescription": "浏览适用于 Project Zomboid 的客户端和服务器插件。安装一次 Avrix Loader，把插件 JAR 放进 plugins 文件夹，即可开始游戏。",
     "installTitle": "安装 Avrix — Avrix Plugins",
-    "installDescription": "只需三个简短步骤，即可为 Project Zomboid 安装 Avrix Loader 和插件。免费且开源。",
+    "installDescription": "通过 Steam Workshop 安装 Avrix，或按客户端与专用服务器指南为 Project Zomboid 手动安装。",
     "notFoundTitle": "页面未找到 — Avrix Plugins",
     "notFoundDescription": "未找到所请求的页面。",
     "pluginTitle": "{name} — Avrix Plugins",
@@ -27,6 +27,8 @@
     "developers": "开发者"
   },
   "common": {
+    "copyFailed": "复制失败。请选中文本并手动复制。",
+    "onThisPage": "本页内容",
     "download": "下载",
     "downloadVersion": "下载 {version}",
     "details": "详情",
@@ -72,20 +74,20 @@
   },
   "home": {
     "kicker": "Project Zomboid · Build 42",
-    "title": "为 Project Zomboid 打造插件，不再头疼。",
-    "lead": "Avrix 是一个轻量级 Java 插件加载器。安装一次，把插件 JAR 放进 `plugins` 文件夹，然后像往常一样启动游戏或服务器。",
+    "title": "Project Zomboid 插件",
+    "lead": "浏览客户端和服务器插件。Avrix Loader 将插件的 Java 代码加载到游戏中。",
     "primaryCta": "下载 Avrix Loader",
     "secondaryCta": "浏览插件",
     "heroCardTitle": "三步开始使用",
-    "heroCardLead": "如果游戏已经安装好，大约需要两分钟。",
+    "heroCardLead": "请先安装游戏或专用服务器。",
     "heroCardStep1": "把加载器放到游戏可执行文件旁边。",
-    "heroCardStep2": "把插件 JAR 复制到 `plugins` 文件夹。",
+    "heroCardStep2": "将插件和所需库的 JAR 放入 `plugins`。",
     "heroCardStep3": "通过 Avrix Loader 启动。",
     "heroCardFolder": "ProjectZomboid/",
     "step1Title": "安装加载器",
     "step1Text": "把 Avrix Loader 的 JAR 放在 `ProjectZomboid64.exe` 或 `start-server.bat` 旁边。",
     "step2Title": "添加插件",
-    "step2Text": "把需要的 JAR 复制到 `plugins` 文件夹。只有插件要求时才需要添加依赖。",
+    "step2Text": "将插件和所需库的 JAR 放入 `plugins` 文件夹。",
     "step3Title": "启动游戏",
     "step3Text": "通过 Avrix Loader 启动。日志中会列出所有已加载的插件。",
     "step1Action": "阅读指南",
@@ -94,12 +96,12 @@
     "statsDownloads": "下载量",
     "catalogKicker": "目录",
     "catalogTitle": "寻找插件",
-    "catalogLead": "按适用端、兼容性和作者筛选。所有下载均来自 GitHub Releases。",
+    "catalogLead": "下载来自 GitHub Releases。请在各插件页面查看运行要求。",
     "suggest": "推荐插件",
     "whyTitle": "为什么选择 Avrix？",
     "whyLead": "一个不碍事的小巧加载器。",
     "why1Title": "安装一次",
-    "why1Text": "加载器就放在游戏文件夹里。插件只是 JAR 文件，添加或移除只需几秒钟。",
+    "why1Text": "加载器放在游戏文件夹中。插件是可以添加或移除的 JAR 文件。",
     "why2Title": "客户端与服务器",
     "why2Text": "有些插件改善客户端 HUD，有些则保护或定制专用服务器。两者都使用同一个加载器。",
     "why3Title": "无账号，无遥测",
@@ -126,11 +128,11 @@
       },
       "java": {
         "q": "我需要安装 JDK 吗？",
-        "a": "对于普通的 Steam 安装方式，不需要：Project Zomboid Build 42 已自带 Java 25。只有在手动用 `java -jar` 启动或开发插件时才需要单独的 JDK 25+。如果你从本站手动安装加载器，请确保系统中可以使用 Java 25。"
+        "a": "只有开发插件才需要 JDK。Steam 版 Project Zomboid Build 42 自带 Java 25。手动用 `java -jar` 启动时，请确保 `java` 使用 Java 25 或更高版本，或指定游戏自带 Java 的可执行文件路径。"
       },
       "manual": {
         "q": "如何安装本目录中的插件？",
-        "a": "下载 JAR，把它放进游戏根目录的 `plugins` 文件夹，然后通过 Avrix Loader 启动游戏或服务器。手动放入的 JAR 会被视为可信，无需审批窗口即可加载。"
+        "a": "将插件和所需库的 JAR 放进游戏根目录的 `plugins` 文件夹，然后通过 Avrix Loader 启动游戏或服务器。手动放入的 JAR 会被视为可信，无需审批窗口即可加载。"
       },
       "dependencies": {
         "q": "我需要安装依赖吗？",
@@ -225,6 +227,8 @@
     "new": "新",
     "updated": "已更新",
     "externalSource": "外部来源",
+    "official": "官方",
+    "requires": "依赖",
     "freshness": "更新时间",
     "freshNew": "本周新增",
     "freshUpdated": "最近更新"
@@ -242,7 +246,19 @@
     "example": "示例",
     "other": "其他"
   },
+  "download": {
+    "hint": "将插件 JAR 及其依赖项放入 plugins 文件夹。",
+    "unavailable": "未找到匹配的 JAR"
+  },
   "detail": {
+    "externalNotice": "此插件由第三方发布。下载前请核实来源。",
+    "installDependencies": "将插件和所需库的 JAR 复制到 `plugins`。",
+    "installLoader": "通过 Steam Workshop 安装 Avrix Loader，或按照手动安装指南操作。",
+    "javaNote": "Steam Workshop 配置使用游戏自带的 Java。手动启动需要 Java 25 或更高版本。",
+    "more": "更多",
+    "shaUnavailable": "校验和不可用。",
+    "assetDownloadOne": "{count} 次下载",
+    "assetDownloadFew": "{count} 次下载",
     "back": "全部插件",
     "about": "简介",
     "documentation": "文档",
@@ -285,8 +301,19 @@
     "shareDiscord": "Discord — 复制并打开"
   },
   "install": {
+    "choosePath": "请选择安装方式：Steam 客户端使用 Steam Workshop 最简单。手动安装分为客户端和专用服务器两套指南。",
+    "manualClientTitle": "手动安装（客户端）",
+    "workshopJava": "需要通过 Steam 安装的 Project Zomboid Build 42。Workshop 配置使用游戏自带的 Java 25，无需另装 JDK 或手动下载加载器 JAR。",
+    "manualJava": "需要可通过 `java` 命令运行的 Java 25 或更高版本。先用下方的 `java -version` 检查。若使用游戏自带的 Java，请将 `java` 替换为其可执行文件路径。只有开发才需要 JDK。",
+    "clientSetup": "下载加载器 JAR，放在客户端游戏根目录中、`ProjectZomboid64.exe` 旁边，不要放进 `plugins`。",
+    "serverSetup": "安装 Project Zomboid Dedicated Server。下载加载器 JAR，放在服务器根目录中、`start-server.bat` 旁边，不要放进 `plugins`。不要使用客户端游戏文件夹。",
+    "dependenciesHint": "将每个必需依赖的 JAR 放入同一 `plugins` 文件夹，每个只放一份。目录树使用包含依赖的真实目录文件名，仅供示例，并非必装插件包。请在各插件页面检查版本要求。",
+    "pathsHint": "下方路径以默认 Steam 库为例。请替换为实际安装目录，只运行适用于自己操作系统的命令。通过加载器启动，不要使用原版可执行文件或脚本。",
+    "serverLaunchText": "上方命令保留 Steam 集成。如需不使用 Steam 的服务器，请在同一服务器目录改用下方命令。CO-OP 不加载服务器端插件，请使用专用服务器。",
+    "verifyTitle": "检查启动结果",
+    "verifyText": "检查启动控制台或日志：Avrix 应列出预期插件，且无依赖缺失或初始化错误。出现提示时批准可信的 Workshop 插件。客户端需等到主菜单，服务器需等到可接受连接。若缺少插件，请检查其适用端、依赖和禁用列表。",
     "kicker": "入门",
-    "title": "三步安装 Avrix",
+    "title": "安装 Avrix",
     "lead": "加载器只需安装一次。插件是放在 `plugins` 文件夹中的 JAR 文件。如果插件需要某个库，也按同样方式安装。",
     "downloadLoader": "下载 Avrix Loader",
     "steamLink": "Steam 上的 Project Zomboid",
@@ -303,8 +330,8 @@
     "step1Title": "把加载器放到游戏旁边",
     "step1Text": "把 Avrix Loader 的 JAR 复制到游戏根目录：客户端放在 `ProjectZomboid64.exe` 旁边，专用服务器放在 `start-server.bat` 旁边。不要把它放进 `plugins` 文件夹。",
     "step2Goal": "插件 JAR 位于 plugins 文件夹",
-    "step2Title": "添加插件 JAR",
-    "step2Text": "在游戏根目录创建 `plugins` 文件夹，并把插件 JAR 复制进去。该文件夹可以存放任意数量的插件。",
+    "step2Title": "添加插件",
+    "step2Text": "在游戏或服务器根目录创建 `plugins` 文件夹，将插件及所有必需库的 JAR 复制进去。",
     "step3Goal": "通过 Avrix 运行游戏或服务器",
     "step3Title": "启动游戏或服务器",
     "step3Text": "通过 Steam Workshop 配置文件或命令行 `java -jar` 启动游戏或服务器，命令见下方。",
@@ -336,7 +363,8 @@
   "footer": {
     "tagline": "为 Project Zomboid 打造的插件。",
     "license": "MIT License",
-    "catalogUpdated": "目录更新时间：{date}"
+    "catalogUpdated": "目录更新时间：{date}",
+    "catalogStale": "部分来源未能更新。数据可能已过时。"
   },
   "notFound": {
     "kicker": "错误 404",
@@ -388,7 +416,7 @@
     "templateAction": "在 GitHub 打开模板",
     "releaseTitle": "在自有仓库发布",
     "releaseLead": "从你自己的 GitHub 仓库发布插件。",
-    "releaseStep1": "运行 `.gradlew.bat build`；插件 JAR 和源码 JAR 会出现在 `build/libs/`。",
+    "releaseStep1": "运行 `.\\gradlew.bat build shadowJar sourcesJar`；插件 JAR 和源码 JAR 会出现在 `build/libs/`。",
     "releaseStep2": "创建 GitHub Release，标签为 `<plugin-id>/v<version>`；如果 JAR 名称以插件 ID 开头，也可以用 `v<version>`。",
     "releaseStep3": "附上插件 JAR 和 `-sources.jar`。",
     "catalogTitle": "如何加入此目录",
@@ -396,7 +424,7 @@
     "catalogStep1": "将插件作为模块添加到 `avrix-client/`、`avrix-server/` 或 `avrix-both/`，然后提交 pull request。",
     "catalogStep2": "在 About → Topics 中添加 `avrix-plugin` 标签，或通过 pull request 将仓库加入 `website/data/sources.json`。",
     "catalogStep3": "仓库必须在 `src/main/resources` 中包含 `metadata.yml`，并在 Release 中附带 JAR。",
-    "catalogStep4": "目录每天构建两次并在推送后构建；外部插件会在下一次成功构建后出现。",
+    "catalogStep4": "目录成功更新并发布网站后，将显示更新后的数据。",
     "catalogOption1Title": "向本仓库提交 pull request",
     "catalogOption2Title": "自有仓库"
   }

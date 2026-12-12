@@ -1,12 +1,22 @@
 import { pluginSearchText, renderPluginCard } from './card-render';
 import { categoriesOf } from './categories';
-import { minimumVersion, sideOf, type CatalogItem } from './catalog-shared';
+import { dependencyNames } from './dependencies';
+import { minimumVersion, pluginRoute, releaseCount, sideOf, type CatalogItem } from './catalog-shared';
+import { registerCatalogDownloads } from './download-client';
 import { localizeRelativeDates } from './relative-date';
+import { hydrateFreshnessBadges } from './freshness-badge';
+import { esc } from './html';
+import { isCatalogPlugin } from './plugin-text';
+import { visiblePageCache } from './catalog-page-cache';
 import {
     DEFAULT_FILTERS,
+    DEFAULT_PAGE_SIZE,
+    PAGE_SIZES,
     isDefaultFilters,
     matchesFilters,
     parseFilters,
+    parsePage,
+    paginationState,
     sortCards,
     toSearchParams,
     type CatalogCardData,
@@ -20,12 +30,11 @@ import {
     createDictionaryTranslator,
     DEFAULT_LOCALE,
     isLocale,
+    localePath,
     type Lang,
     type Translator
 } from './locales';
 
-const DEFAULT_PAGE_SIZE = 9;
-const PAGE_SIZES = [9, 18, 36, 72];
 const VIEW_STORAGE_KEY = 'avrix:catalog-view';
 
 type CatalogView = 'grid' | 'list';
@@ -34,6 +43,15 @@ interface Entry {
     item: CatalogItem;
     data: CatalogCardData;
     order: number;
+}
+
+interface RenderJob {
+    visible: Entry[];
+    missing: Entry[];
+    created: Map<Entry, HTMLElement>;
+    template: HTMLTemplateElement | null;
+    index: number;
+    timer: number;
 }
 
 function readStoredView(): CatalogView {
@@ -81,9 +99,11 @@ function toEntry(item: CatalogItem, order: number, t: Translator): Entry {
             categories: categoriesOf(item.plugin),
             gameMin: minimumVersion(item, 'project-zomboid'),
             loaderMin: minimumVersion(item, 'avrix-loader'),
+            gameConstraint: metadata.dependencies?.['project-zomboid'] ?? null,
+            loaderConstraint: metadata.dependencies?.['avrix-loader'] ?? null,
             updated: item.latest?.publishedAt ?? '',
             downloads: item.totalDownloads,
-            releases: item.releases.length,
+            releases: releaseCount(item),
             order
         }
     };
@@ -151,13 +171,17 @@ export function initCatalogFilters(): void {
     const controller = new AbortController();
     const { signal } = controller;
     activeController = controller;
+    document.addEventListener('astro:before-swap', () => controller.abort(), { signal });
 
     const search = root.querySelector<HTMLInputElement>('[data-search]');
     const reset = root.querySelector<HTMLElement>('[data-reset]');
     const status = root.querySelector<HTMLElement>('[data-catalog-status]');
     const empty = root.querySelector<HTMLElement>('[data-catalog-empty]');
-    const advanced = root.querySelector<HTMLDetailsElement>('[data-advanced]');
     const filtersCount = root.querySelector<HTMLElement>('[data-filters-count]');
+    const activeFiltersBar = root.querySelector<HTMLElement>('[data-active-filters-bar]');
+    const activeFilters = root.querySelector<HTMLElement>('[data-active-filters]');
+    const errorPanel = root.querySelector<HTMLElement>('[data-catalog-error]');
+    const retry = root.querySelector<HTMLButtonElement>('[data-catalog-retry]');
     const sideButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-filter-side]'));
     const viewButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-view-btn]'));
     const pagination = root.querySelector<HTMLElement>('[data-pagination]');
@@ -165,18 +189,45 @@ export function initCatalogFilters(): void {
     const pageStatus = root.querySelector<HTMLElement>('[data-page-status]');
     const pagePrevious = root.querySelector<HTMLButtonElement>('[data-page-prev]');
     const pageNext = root.querySelector<HTMLButtonElement>('[data-page-next]');
+    for (const button of [pagePrevious, pageNext]) {
+        button?.classList.remove('size-9');
+        button?.classList.add('size-11', 'min-w-11', 'min-h-11', 'shrink-0', 'rounded-full');
+    }
+    pageList?.classList.add('min-w-0', 'max-w-full', 'flex-wrap', 'justify-center');
+    pageList?.parentElement?.classList.add('min-w-0', 'max-w-full', 'flex-wrap');
     const detectedLang = document.documentElement.dataset.lang;
     const lang: Lang = isLocale(detectedLang) ? detectedLang : DEFAULT_LOCALE;
+    const staticIntros = new Map<string, string>();
+    for (const card of grid.querySelectorAll<HTMLElement>('[data-card][data-readme-intro]')) {
+        const href = card.querySelector('h3 a')?.getAttribute('href');
+        const intro = card.dataset.readmeIntro;
+        if (href && intro !== undefined) staticIntros.set(href, intro);
+    }
 
     const dropdowns = new Map<string, HTMLElement>();
+    const dropdownValues = new Map<string, Map<string, string>>();
+    const dropdownLabels = new Map<string, string>();
     for (const element of root.querySelectorAll<HTMLElement>('[data-dropdown][data-dropdown-name]')) {
         const name = element.dataset.dropdownName;
-        if (name) dropdowns.set(name, element);
+        if (!name) continue;
+        dropdowns.set(name, element);
+        const values = new Map<string, string>();
+        for (const option of element.querySelectorAll<HTMLElement>('[data-dropdown-option]')) {
+            if (option.dataset.value !== undefined) {
+                values.set(option.dataset.value, option.dataset.label ?? '');
+            }
+        }
+        dropdownValues.set(name, values);
+        dropdownLabels.set(name, element.querySelector('summary')?.getAttribute('data-dropdown-trigger-label') ?? '');
     }
+    const sideLabels = new Map(sideButtons.map((button) => (
+        [button.dataset.filterSide ?? '', button.querySelector('span')?.textContent ?? '']
+    )));
+    const sideLabel = sideButtons[0]?.closest('[role="group"]')?.getAttribute('aria-label') ?? '';
 
     const setDropdown = (name: string, value: string) => {
         const element = dropdowns.get(name);
-        if (element) {
+        if (element && element.dataset.dropdownValue !== value) {
             element.dispatchEvent(new CustomEvent('dropdown:set', { bubbles: true, detail: { value } }));
         }
     };
@@ -184,11 +235,7 @@ export function initCatalogFilters(): void {
     const hasDropdownValue = (name: string, value: string) => {
         if (value === 'all') return true;
 
-        const element = dropdowns.get(name);
-        if (!element) return false;
-
-        return Array.from(element.querySelectorAll<HTMLElement>('[data-dropdown-option]'))
-            .some((option) => option.dataset.value === value);
+        return dropdownValues.get(name)?.has(value) ?? false;
     };
 
     const normalizeFilters = () => {
@@ -207,12 +254,112 @@ export function initCatalogFilters(): void {
         ? requestedView
         : readStoredView();
     let pageSize = PAGE_SIZES.includes(requestedPageSize) ? requestedPageSize : DEFAULT_PAGE_SIZE;
-    let page = Math.max(1, Number(params.get('page')) || 1);
+    let page = parsePage(params.get('page'));
     let entries: Entry[] = [];
+    let names: ReadonlyMap<string, string> = new Map();
     let entryFor = new Map<CatalogCardData, Entry>();
+    let cardElements = new Map<Entry, HTMLElement>();
+    const sortedOrders = new Map<SortOption, Entry[]>();
+    let loaded = false;
+    let loading = false;
+    let filteringAvailable = false;
+    let availabilityApplied: boolean | null = null;
     let t: Translator = (key) => key;
-    let frame = 0;
-    let urlTimer = 0;
+    let pendingRender: RenderJob | null = null;
+    let lastReflectedFilters = '';
+    let lastPagination = '';
+    let resultTotal = 0;
+    let canReuseSSR = true;
+
+    const updateBusy = () => {
+        grid.setAttribute('aria-busy', String(loading || pendingRender !== null));
+    };
+
+    const cancelRender = () => {
+        const job = pendingRender;
+        pendingRender = null;
+        if (job) {
+            window.clearTimeout(job.timer);
+            job.created.clear();
+            job.visible.length = 0;
+            job.missing.length = 0;
+            job.template?.content.replaceChildren();
+        }
+        updateBusy();
+    };
+
+    const setFilteringAvailable = (available: boolean) => {
+        filteringAvailable = available;
+        if (availabilityApplied === available) return;
+        availabilityApplied = available;
+        const controls = root.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
+            '[data-search], [data-filter-side], [data-reset], [data-remove-filter], '
+            + '[data-page-prev], [data-page-next], [data-page], [data-dropdown] button'
+        );
+        for (const control of controls) {
+            control.disabled = !available;
+            if (available && control === pagePrevious) control.disabled = page <= 1;
+            if (available && control === pageNext) control.disabled = page >= Math.max(1, Math.ceil(resultTotal / pageSize));
+            control.classList.toggle('opacity-50', !available);
+            control.classList.toggle('cursor-not-allowed', !available);
+        }
+        for (const dropdown of dropdowns.values()) {
+            dropdown.inert = !available;
+            dropdown.setAttribute('aria-disabled', String(!available));
+            dropdown.classList.toggle('opacity-50', !available);
+            if (!available) {
+                const details = dropdown.querySelector<HTMLDetailsElement>('details');
+                if (details) details.open = false;
+            }
+        }
+    };
+
+    const reflectActiveFilters = () => {
+        const signature = JSON.stringify(filters);
+        if (signature === lastReflectedFilters) return;
+        lastReflectedFilters = signature;
+        const active = !isDefaultFilters(filters);
+        if (reset) reset.hidden = !active;
+        if (activeFiltersBar) activeFiltersBar.hidden = !active;
+
+        const advancedTotal = advancedCount(filters);
+        if (filtersCount) {
+            filtersCount.textContent = String(advancedTotal);
+            filtersCount.hidden = advancedTotal === 0;
+        }
+
+        if (!activeFilters) return;
+        const chips: HTMLButtonElement[] = [];
+        for (const key of Object.keys(DEFAULT_FILTERS) as Array<keyof CatalogFilters>) {
+            const value = filters[key];
+            if (value === DEFAULT_FILTERS[key] || (key === 'query' && !value.trim())) continue;
+
+            const label = key === 'query'
+                ? ''
+                : key === 'side'
+                    ? sideLabel
+                    : dropdownLabels.get(key);
+            const text = key === 'side' ? sideLabels.get(value) : dropdownValues.get(key)?.get(value);
+            const description = `${label || ''}${label ? ': ' : ''}${text || value.trim()}`;
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'chip min-w-0 max-w-full gap-2 rounded-full text-left disabled:cursor-not-allowed disabled:opacity-50';
+            chip.disabled = !filteringAvailable;
+            chip.dataset.removeFilter = key;
+            chip.title = description;
+            const content = document.createElement('span');
+            content.className = 'min-w-0 truncate';
+            content.textContent = description;
+            const close = document.createElement('span');
+            close.className = 'shrink-0';
+            close.setAttribute('aria-hidden', 'true');
+            close.textContent = '×';
+            chip.append(content, close);
+            chip.setAttribute('aria-label', `${reset?.textContent?.trim() || ''}: ${description}`);
+            chips.push(chip);
+        }
+        activeFilters.replaceChildren(...chips);
+    };
 
     const applyView = () => {
         const phone = isPhoneViewport();
@@ -247,6 +394,7 @@ export function initCatalogFilters(): void {
             const active = button.dataset.filterSide === filters.side;
             button.setAttribute('aria-pressed', String(active));
         }
+        reflectActiveFilters();
     };
 
     const syncUrl = () => {
@@ -266,14 +414,15 @@ export function initCatalogFilters(): void {
     };
 
     const renderPagination = (total: number) => {
-        const pages = Math.max(1, Math.ceil(total / pageSize));
-        if (page > pages) page = pages;
-
-        const start = (page - 1) * pageSize;
+        const state = paginationState(total, pageSize, page);
+        const { pages, start } = state;
+        page = state.page;
         const from = total ? start + 1 : 0;
-        const to = Math.min(start + pageSize, total);
+        const to = state.end;
 
-        if (pagination) pagination.hidden = total === 0;
+        if (pagination) pagination.hidden = !state.visible;
+        const controls = pageList?.parentElement;
+        if (controls) controls.hidden = !state.controls;
 
         if (pageStatus) {
             const template = root.dataset.showingTemplate ?? '{from}–{to} of {total}';
@@ -283,7 +432,9 @@ export function initCatalogFilters(): void {
                 .replace('{total}', String(total));
         }
 
-        if (pageList) {
+        const paginationSignature = `${pages}:${page}:${isCompactViewport()}`;
+        if (pageList && paginationSignature !== lastPagination) {
+            lastPagination = paginationSignature;
             const labelTemplate = pageList.dataset.pageLabel ?? 'Page {n}';
             pageList.innerHTML = pageItems(pages, page).map((item) => {
                 if (item === '…') {
@@ -291,9 +442,9 @@ export function initCatalogFilters(): void {
                 }
 
                 const current = item === page;
-                const label = labelTemplate.replace('{n}', String(item));
+                const label = esc(labelTemplate.replace('{n}', String(item)));
 
-                return `<button class="grid size-9 place-items-center rounded-full border border-line bg-surface-2 text-xs font-bold text-muted transition-colors hover:border-line-strong hover:text-fg" type="button" data-page="${item}" data-active="${current}" aria-label="${label}"${current ? ' aria-current="page"' : ''}>${item}</button>`;
+                return `<button class="grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface-2 text-xs font-bold text-muted transition-colors hover:border-line-strong hover:text-fg" type="button" data-page="${item}" data-active="${current}" aria-label="${label}"${current ? ' aria-current="page"' : ''}>${item}</button>`;
             }).join('');
         }
 
@@ -301,30 +452,153 @@ export function initCatalogFilters(): void {
         if (pageNext) pageNext.disabled = page >= pages;
     };
 
-    const apply = (updateUrl = true) => {
-        if (signal.aborted || !entries.length) return;
+    const commitRender = (job: RenderJob) => {
+        if (pendingRender !== job || signal.aborted) return;
+        const nextCache = visiblePageCache(cardElements, job.visible, (entry) => {
+            const element = job.created.get(entry);
+            if (!element) throw new Error('Catalog render is missing a prepared card');
+            return element;
+        });
+        const elements = [...nextCache.values()];
+        const current = Array.from(grid.children);
+        const changed = elements.length !== current.length || elements.some((element, index) => element !== current[index]);
+        const focused = document.activeElement instanceof HTMLElement && grid.contains(document.activeElement)
+            ? document.activeElement : null;
 
-        for (const entry of entries) {
-            entry.data.order = entry.order;
+        if (changed) {
+            const desired = new Set(elements);
+            for (const element of elements) element.style.animation = 'none';
+            const retained = current.some((element) => desired.has(element as HTMLElement));
+            if (!retained) {
+                const fragment = document.createDocumentFragment();
+                fragment.append(...elements);
+                grid.replaceChildren(fragment);
+            } else {
+                for (const element of current) {
+                    if (!desired.has(element as HTMLElement)) element.remove();
+                }
+                let cursor = grid.firstElementChild;
+                let additions = document.createDocumentFragment();
+                const insertAdditions = () => {
+                    if (additions.childNodes.length) {
+                        grid.insertBefore(additions, cursor);
+                        additions = document.createDocumentFragment();
+                    }
+                };
+                for (const element of elements) {
+                    if (element === cursor) {
+                        insertAdditions();
+                        cursor = cursor.nextElementSibling;
+                    } else if (element.parentNode === grid) {
+                        insertAdditions();
+                        grid.insertBefore(element, cursor);
+                    } else {
+                        additions.append(element);
+                    }
+                }
+                insertAdditions();
+            }
         }
 
-        const matched = entries.filter((entry) => matchesFilters(entry.data, filters));
+        cardElements = nextCache;
+        pendingRender = null;
+        job.created.clear();
+        job.template?.content.replaceChildren();
+        job.visible.length = 0;
+        job.missing.length = 0;
+        updateBusy();
+
+        // Moving a retained focused card can reset focus; never steal it from a newer user action.
+        if (focused && document.activeElement === document.body) {
+            if (focused.isConnected) {
+                focused.focus({ preventScroll: true });
+            } else {
+                const target = grid.hidden ? empty : grid;
+                target?.setAttribute('tabindex', '-1');
+                target?.focus({ preventScroll: true });
+            }
+        }
+    };
+
+    const renderPage = (visible: Entry[]) => {
+        const missing = visible.filter((entry) => !cardElements.has(entry));
+        const job: RenderJob = {
+            visible,
+            missing,
+            created: new Map(),
+            template: missing.length ? document.createElement('template') : null,
+            index: 0,
+            timer: 0
+        };
+        pendingRender = job;
+        updateBusy();
+        const synchronous = missing.length <= DEFAULT_PAGE_SIZE;
+        const step = () => {
+            if (pendingRender !== job || signal.aborted) return;
+            if (!root.isConnected) {
+                controller.abort();
+                return;
+            }
+            try {
+                const batch: Entry[] = [];
+                const html: string[] = [];
+                const started = performance.now();
+                while (job.index < missing.length && batch.length < DEFAULT_PAGE_SIZE
+                    && (synchronous || !batch.length || performance.now() - started < 8)) {
+                    const entry = missing[job.index++];
+                    batch.push(entry);
+                    html.push(renderPluginCard(entry.item, lang, entry.order, t, { dependencyNames: names }));
+                }
+                if (batch.length && job.template) {
+                    job.template.innerHTML = html.join('');
+                    localizeRelativeDates(job.template.content, lang);
+                    const elements = Array.from(job.template.content.children) as HTMLElement[];
+                    if (elements.length !== batch.length) throw new Error('Catalog renderer returned invalid cards');
+                    for (let index = 0; index < batch.length; index += 1) {
+                        elements[index].style.animation = 'none';
+                        job.created.set(batch[index], elements[index]);
+                    }
+                    job.template.content.replaceChildren();
+                }
+                if (job.index < missing.length) {
+                    job.timer = window.setTimeout(step, 0);
+                } else {
+                    commitRender(job);
+                }
+            } catch (error) {
+                if (pendingRender !== job || signal.aborted) return;
+                cancelRender();
+                console.warn('Could not render the catalog page', error);
+                setFilteringAvailable(false);
+                if (errorPanel) errorPanel.hidden = false;
+                if (status) status.textContent = root.dataset.errorTemplate ?? '';
+            }
+        };
+        if (synchronous) step();
+        else job.timer = window.setTimeout(step, 0);
+    };
+
+    const apply = (updateUrl = true) => {
+        if (signal.aborted) return;
+        cancelRender();
+        reflectActiveFilters();
+        if (!loaded || !filteringAvailable) return;
+
+        let ordered = sortedOrders.get(filters.sort);
+        if (!ordered) {
+            ordered = sortCards(entries.map((entry) => entry.data), filters.sort)
+                .map((data) => entryFor.get(data)!);
+            sortedOrders.set(filters.sort, ordered);
+        }
+
+        const matched = ordered.filter((entry) => matchesFilters(entry.data, filters));
         const total = matched.length;
+        resultTotal = total;
 
-        const pages = Math.max(1, Math.ceil(total / pageSize));
-        if (page > pages) page = pages;
-
-        const start = (page - 1) * pageSize;
-        const sorted = sortCards(matched.map((entry) => entry.data), filters.sort);
-        const visible = sorted
-            .slice(start, start + pageSize)
-            .map((data) => entryFor.get(data))
-            .filter((entry): entry is Entry => Boolean(entry));
-
-        grid.innerHTML = visible
-            .map((entry) => renderPluginCard(entry.item, lang, entry.order, t))
-            .join('');
-        localizeRelativeDates(grid, lang);
+        const state = paginationState(total, pageSize, page);
+        page = state.page;
+        const { start, end } = state;
+        const visible = matched.slice(start, end);
 
         if (empty) empty.hidden = total > 0;
         grid.hidden = total === 0;
@@ -337,40 +611,34 @@ export function initCatalogFilters(): void {
             status.textContent = template.replace('{n}', String(total));
         }
 
-        const advancedTotal = advancedCount(filters);
-        if (reset) reset.hidden = isDefaultFilters(filters);
-        if (filtersCount) {
-            filtersCount.textContent = String(advancedTotal);
-            filtersCount.hidden = advancedTotal === 0;
-        }
-        if (advanced && advancedTotal > 0) advanced.open = true;
-
         if (updateUrl) {
-            window.clearTimeout(urlTimer);
-            urlTimer = window.setTimeout(syncUrl, 180);
+            syncUrl();
         }
-    };
-
-    const schedule = () => {
-        if (frame) return;
-
-        frame = window.requestAnimationFrame(() => {
-            frame = 0;
-            apply();
-        });
+        renderPage(visible);
     };
 
     const resetPage = () => {
         page = 1;
     };
 
+    const scrollToResults = () => {
+        grid.setAttribute('tabindex', '-1');
+        grid.focus({ preventScroll: true });
+        grid.scrollIntoView({
+            block: 'start',
+            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+        });
+    };
+
     search?.addEventListener('input', () => {
+        if (!filteringAvailable) return;
         filters.query = search.value;
         resetPage();
-        schedule();
+        apply();
     }, { signal });
 
     root.addEventListener('dropdown:change', (event) => {
+        if (!filteringAvailable) return;
         const detail = (event as CustomEvent<{ name?: string; value?: string }>).detail;
         if (!detail?.name || detail.value === undefined) return;
 
@@ -379,6 +647,7 @@ export function initCatalogFilters(): void {
             pageSize = PAGE_SIZES.includes(nextSize) ? nextSize : DEFAULT_PAGE_SIZE;
             resetPage();
             apply();
+            scrollToResults();
             return;
         }
 
@@ -414,6 +683,7 @@ export function initCatalogFilters(): void {
 
     for (const button of sideButtons) {
         button.addEventListener('click', () => {
+            if (!filteringAvailable) return;
             filters.side = (button.dataset.filterSide ?? 'all') as SideFilter;
             resetPage();
             reflect();
@@ -422,7 +692,19 @@ export function initCatalogFilters(): void {
     }
 
     reset?.addEventListener('click', () => {
+        if (!filteringAvailable) return;
         filters = { ...DEFAULT_FILTERS };
+        resetPage();
+        reflect();
+        apply();
+    }, { signal });
+
+    activeFilters?.addEventListener('click', (event) => {
+        if (!filteringAvailable) return;
+        const button = (event.target as Element).closest<HTMLElement>('[data-remove-filter]');
+        const key = button?.dataset.removeFilter as keyof CatalogFilters | undefined;
+        if (!key || !Object.hasOwn(DEFAULT_FILTERS, key)) return;
+        filters = { ...filters, [key]: DEFAULT_FILTERS[key] };
         resetPage();
         reflect();
         apply();
@@ -437,22 +719,29 @@ export function initCatalogFilters(): void {
     }
 
     pagePrevious?.addEventListener('click', () => {
-        if (page <= 1) return;
+        if (!filteringAvailable || page <= 1) return;
         page -= 1;
         apply();
+        scrollToResults();
     }, { signal });
 
     pageNext?.addEventListener('click', () => {
+        if (!filteringAvailable || pageNext.disabled) return;
         page += 1;
         apply();
+        scrollToResults();
     }, { signal });
 
     pageList?.addEventListener('click', (event) => {
+        if (!filteringAvailable) return;
         const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-page]');
         if (!button) return;
 
-        page = Number(button.dataset.page) || 1;
+        const nextPage = parsePage(button.dataset.page ?? null);
+        if (nextPage === page) return;
+        page = nextPage;
         apply();
+        scrollToResults();
     }, { signal });
 
     // Mobile browsers fire resize when the address bar hides, which changes
@@ -484,64 +773,134 @@ export function initCatalogFilters(): void {
         filters = parseFilters(nextParams);
         view = nextView === 'list' || nextView === 'grid' ? nextView : readStoredView();
         pageSize = PAGE_SIZES.includes(nextPageSize) ? nextPageSize : DEFAULT_PAGE_SIZE;
-        page = Math.max(1, Number(nextParams.get('page')) || 1);
+        page = parsePage(nextParams.get('page'));
         applyView();
         normalizeFilters();
         reflect();
         apply(false);
+        if (loaded && filteringAvailable) syncUrl();
     }, { signal });
 
     applyView();
     normalizeFilters();
     reflect();
+    hydrateFreshnessBadges(grid);
     localizeRelativeDates(grid, lang);
 
     const indexUrl = root.dataset.indexUrl;
     if (!indexUrl) return;
 
-    grid.setAttribute('aria-busy', 'true');
+    const load = async (reload = false) => {
+        if (loading || signal.aborted) return;
+        cancelRender();
+        loading = true;
+        setFilteringAvailable(false);
+        updateBusy();
+        if (errorPanel) errorPanel.hidden = true;
+        if (retry) retry.disabled = true;
 
-    const dictionaryPromise = import(`../i18n/${lang}.json`)
-        .then((module) => (module.default ?? module) as Record<string, unknown>)
-        .catch((error) => {
-            console.warn('Could not load the translation dictionary', error);
-            return {} as Record<string, unknown>;
-        });
-
-    fetch(indexUrl, { cache: 'no-cache' })
-        .then((response) => {
-            if (!response.ok) throw new Error(`Catalog index responded with ${response.status}`);
-            return response.json() as Promise<{ items?: CatalogItem[] }>;
-        })
-        .then(async (payload) => {
-            const dictionary = await dictionaryPromise;
+        try {
+            const [payload, module] = await Promise.all([
+                fetch(indexUrl, { cache: reload ? 'reload' : 'default', signal }).then((response) => {
+                    if (!response.ok) throw new Error(`Catalog index responded with ${response.status}`);
+                    return response.json() as Promise<{ items?: CatalogItem[] }>;
+                }),
+                import(`../i18n/${lang}.json`)
+            ]);
             if (signal.aborted) return;
+            if (!Array.isArray(payload.items)) throw new Error('Catalog index is missing its items');
 
-            t = createDictionaryTranslator(dictionary);
-            entries = (payload.items ?? []).map((item, index) => toEntry(item, index, t));
+            const dictionary = (module.default ?? module) as Record<string, unknown>;
+            const translate = createDictionaryTranslator(dictionary);
+            if (translate('catalog.new') === 'catalog.new') throw new Error('Catalog dictionary is unavailable');
+            const items = payload.items.filter(isCatalogPlugin);
+            names = dependencyNames(items);
+            const nextEntries = items.map((item, index) => {
+                const intro = staticIntros.get(localePath(lang, pluginRoute(item)));
+                const withIntro = !Object.hasOwn(item.plugin, 'readmeIntro') && intro !== undefined
+                    ? { ...item, plugin: { ...item.plugin, readmeIntro: intro } }
+                    : item;
+                return toEntry(withIntro, index, translate);
+            });
+            t = translate;
+            entries = nextEntries;
+            registerCatalogDownloads(root, items, lang, translate('catalog.anyVersion'));
             entryFor = new Map(entries.map((entry) => [entry.data, entry]));
+            sortedOrders.clear();
+            cardElements.clear();
+            if (canReuseSSR) {
+                const candidates = new Map<string, HTMLElement>();
+                for (const element of grid.querySelectorAll<HTMLElement>('[data-card]')) {
+                    const href = element.querySelector('h3 a')?.getAttribute('href');
+                    if (href) candidates.set(href, element);
+                }
+                const matches: Array<{ entry: Entry; element: HTMLElement }> = [];
+                for (const entry of entries) {
+                    if (!candidates.size) break;
+                    const href = localePath(lang, pluginRoute(entry.item));
+                    const element = candidates.get(href);
+                    if (element) {
+                        matches.push({ entry, element });
+                        candidates.delete(href);
+                    }
+                }
+                if (matches.length) {
+                    // Compare the entire hydrated card, not just its filter fields:
+                    // a newer snapshot can change JAR URLs, constraints or dependency labels.
+                    const template = document.createElement('template');
+                    template.innerHTML = matches.map(({ entry }) => renderPluginCard(
+                        entry.item, lang, entry.order, t, { dependencyNames: names, freshness: false }
+                    )).join('');
+                    hydrateFreshnessBadges(template.content);
+                    localizeRelativeDates(template.content, lang);
+                    const expected = Array.from(template.content.children);
+                    for (let index = 0; index < matches.length; index += 1) {
+                        const { entry, element } = matches[index];
+                        if (element.isEqualNode(expected[index])) cardElements.set(entry, element);
+                    }
+                    template.content.replaceChildren();
+                }
+            }
+            canReuseSSR = false;
+            staticIntros.clear();
+            loaded = true;
+            setFilteringAvailable(true);
             normalizeFilters();
             reflect();
             apply(false);
-        })
-        .catch((error) => {
+            syncUrl();
+        } catch (error) {
             if (signal.aborted) return;
-
-            console.warn('Could not load the catalog index', error);
-            if (status) {
-                status.textContent = root.dataset.errorTemplate ?? '';
-                status.hidden = false;
+            console.warn('Could not load the catalog or its translation dictionary', error);
+            setFilteringAvailable(false);
+            if (errorPanel) errorPanel.hidden = false;
+            if (status) status.textContent = root.dataset.errorTemplate ?? '';
+        } finally {
+            loading = false;
+            if (!signal.aborted) {
+                updateBusy();
+                if (retry) retry.disabled = false;
             }
-        })
-        .finally(() => {
-            if (signal.aborted) return;
+        }
+    };
 
-            grid.setAttribute('aria-busy', 'false');
-            window.requestAnimationFrame(() => {
-                if (signal.aborted) return;
-
-                applyView();
-                reflect();
-            });
-        });
+    retry?.addEventListener('click', () => { void load(true); }, { signal });
+    signal.addEventListener('abort', () => {
+        window.clearTimeout(resizeTimer);
+        cancelRender();
+        loading = false;
+        updateBusy();
+        cardElements.clear();
+        sortedOrders.clear();
+        entryFor.clear();
+        entries = [];
+        names = new Map();
+        staticIntros.clear();
+        dropdownValues.clear();
+        dropdownLabels.clear();
+        dropdowns.clear();
+        sideLabels.clear();
+        if (activeController === controller) activeController = null;
+    }, { once: true });
+    void load();
 }

@@ -1,0 +1,96 @@
+---
+import Button from './Button.astro';
+import CodeBlock from './CodeBlock.astro';
+import Icon from './Icon.astro';
+import Text from './Text.astro';
+import { getSnapshot } from '../lib/catalog';
+import { collectInstallationJars, installationTree } from '../lib/install-examples';
+import { createTranslator, localePath, type Lang } from '../lib/i18n';
+import { JAVA_DOWNLOAD_URL } from '../lib/external-links';
+
+interface Props {
+    lang: Lang;
+    side: 'client' | 'server';
+    loaderName: string;
+    loaderUrl: string;
+    directDownload: boolean;
+}
+
+const { lang, side, loaderName, loaderUrl, directDownload } = Astro.props;
+const t = createTranslator(lang);
+const server = side === 'server';
+const items = getSnapshot().items;
+const candidates = items.filter((item) => item.jar?.name && !item.plugin.categories?.includes('library'));
+const matching = candidates.filter((item) => item.plugin.side === side);
+const roots = (matching.length ? matching : candidates.filter((item) => item.plugin.side === 'both'))
+    .slice(0, server ? 2 : 1);
+const example = collectInstallationJars(roots, items);
+const root = server ? 'Project Zomboid Dedicated Server' : 'ProjectZomboid';
+const windowsPath = `C:\\Program Files (x86)\\Steam\\steamapps\\common\\${root}`;
+const linuxPath = `$HOME/.local/share/Steam/steamapps/common/${root}`;
+const tree = installationTree(root, loaderName, example.files, server ? 'start-server.bat' : 'ProjectZomboid64.exe');
+const windowsCommand = `Set-Location "${windowsPath}"\njava -jar "${loaderName}"`;
+const linuxCommand = `cd "${linuxPath}"\njava -jar "${loaderName}"`;
+---
+
+<section id={server ? 'dedicated-server' : 'manual-client'} class="rounded-3xl border border-line bg-surface/60 p-5 sm:p-8">
+    <h2 class="flex items-center gap-3 text-2xl font-bold tracking-tight">
+        <Icon name={server ? 'server' : 'monitor'} class="size-6 shrink-0 text-accent" />
+        {t(server ? 'install.server' : 'install.manualClientTitle')}
+    </h2>
+    <div class="mt-5 rounded-2xl border border-line bg-surface-2/50 p-4">
+        <h3 class="text-sm font-bold">{t('install.needsTitle')}</h3>
+        <ul class="mt-2 list-disc space-y-2 pl-5 text-sm leading-relaxed text-muted">
+            <li>{t('install.needGame')}</li>
+            <li><Text text={t('install.manualJava')} /></li>
+            <li>{t('install.needLoader')}</li>
+            <li>{t('install.needPlugin')}</li>
+        </ul>
+        <CodeBlock value="java -version" lang={lang} language="bash" label={t('common.java')} class="mt-4" />
+        <a href={JAVA_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer" class="mt-3 inline-block text-sm font-semibold text-accent hover:text-accent-strong">
+            {t('install.javaLink')} ↗
+        </a>
+    </div>
+
+    <ol class="mt-6 space-y-8">
+        <li>
+            <h3 class="text-lg font-bold"><span class="mr-2 text-accent">1.</span>{t('install.step1Title')}</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted"><Text text={t(server ? 'install.serverSetup' : 'install.clientSetup')} /></p>
+            <p class="mt-3 break-words font-mono text-xs text-subtle">{windowsPath}</p>
+            <Button href={loaderUrl} variant="secondary" icon="download" download={directDownload} class="mt-4">
+                {t('install.downloadLoader')}
+            </Button>
+        </li>
+        <li>
+            <h3 class="text-lg font-bold"><span class="mr-2 text-accent">2.</span>{t('install.step2Title')}</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted"><Text text={t('install.step2Text')} /></p>
+            <p class="mt-2 text-sm leading-relaxed text-muted"><Text text={t('install.dependenciesHint')} /></p>
+            <Button href={`${localePath(lang, '')}#catalog`} variant="secondary" icon="layout-grid" class="mt-4">
+                {t('home.secondaryCta')}
+            </Button>
+            <CodeBlock value={tree} lang={lang} language="text" label={t('install.structureTitle')} copyable={false} class="mt-4" />
+            {example.missing.length > 0 && (
+                <p class="mt-3 text-sm text-warning">
+                    {t('detail.noJar')}: <code>{example.missing.join(', ')}</code>.
+                    {' '}{t('install.troubleshooting2A')}
+                </p>
+            )}
+        </li>
+        <li>
+            <h3 class="text-lg font-bold"><span class="mr-2 text-accent">3.</span>{t('install.launchTitle')}</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted"><Text text={t('install.pathsHint')} /></p>
+            <CodeBlock value={windowsCommand} lang={lang} language="powershell" label={`Windows · PowerShell · ${t(`install.${side}`)}`} class="mt-4" />
+            <CodeBlock value={linuxCommand} lang={lang} language="bash" label={`Linux · ${t(`install.${side}`)}`} class="mt-4" />
+            {server && (
+                <div class="mt-4">
+                    <p class="text-sm leading-relaxed text-muted"><Text text={t('install.serverLaunchText')} /></p>
+                    <CodeBlock value={`java -jar "${loaderName}" -nosteam`} lang={lang} language="bash" label={t('install.launchNoSteamLabel')} class="mt-3" />
+                </div>
+            )}
+            <p class="mt-4 text-sm leading-relaxed text-muted"><Text text={t('install.launchManualHint')} /></p>
+            <Button href="#verify" variant="ghost" iconAfter="chevron-down" class="mt-4">
+                {t('install.verifyTitle')}
+            </Button>
+        </li>
+    </ol>
+</section>

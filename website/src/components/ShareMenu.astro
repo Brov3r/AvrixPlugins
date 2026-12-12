@@ -17,35 +17,38 @@ const links = [
     { label: 'Telegram', href: `https://t.me/share/url?url=${encodedUrl}&text=${encodedTitle}`, icon: 'telegram' },
     { label: 'Reddit', href: `https://www.reddit.com/submit?url=${encodedUrl}&title=${encodedTitle}`, icon: 'reddit' }
 ];
-const itemClass = 'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-muted transition-colors hover:bg-surface-2 hover:text-fg';
 ---
 
-<details class="relative" data-share-menu>
-    <summary class="btn btn-secondary btn-sm cursor-pointer list-none" aria-label={t('detail.share')} title={t('detail.share')}>
+<details class="share-menu" data-share-menu>
+    <summary class="btn btn-secondary btn-sm share-toggle" aria-label={t('detail.share')} title={t('detail.share')}>
         <Icon name="share-2" class="size-4" />
-        <span class="hidden sm:inline">{t('detail.share')}</span>
+        <span class="share-label">{t('detail.share')}</span>
     </summary>
-    <div class="absolute right-0 top-full z-[80] mt-2 w-60 rounded-2xl border border-line bg-surface p-1.5 shadow-2xl shadow-black/40">
-        <button class:list={[itemClass]} type="button" data-share-copy data-url={url} data-copied-label={t('common.copied')}>
-            <Icon name="link" class="size-4 shrink-0" />
+    <div class="share-panel">
+        <button class="share-item" type="button" data-share-copy data-url={url} data-copied-label={t('common.copied')} data-error-label={t('common.error')}>
+            <Icon name="link" class="share-icon" />
             <span data-share-copy-label>{t('detail.copyLink')}</span>
         </button>
 
         {links.map((link) => (
-            <a class:list={[itemClass]} href={link.href} target="_blank" rel="noopener noreferrer">
-                <Icon name={link.icon} class="size-4 shrink-0" />
+            <a class="share-item" href={link.href} target="_blank" rel="noopener noreferrer">
+                <Icon name={link.icon} class="share-icon" />
                 <span>{link.label}</span>
             </a>
         ))}
 
-        <button class:list={[itemClass]} type="button" data-share-discord data-url={url} data-text={title} data-copied-label={t('common.copied')}>
-            <Icon name="discord" class="size-4 shrink-0" />
+        <button class="share-item" type="button" data-share-discord data-url={url} data-text={title} data-copied-label={t('common.copied')} data-error-label={t('common.error')}>
+            <Icon name="discord" class="share-icon" />
             <span data-share-discord-label>{t('detail.shareDiscord')}</span>
         </button>
+        <p class="share-status" data-share-status role="status" aria-live="polite"></p>
     </div>
 </details>
 
 <script>
+    const resetTimers = new WeakMap<HTMLElement, number>();
+    const menuSelector = '[data-share-menu], [data-detail-menu]';
+
     const copy = async (value: string): Promise<boolean> => {
         try {
             await navigator.clipboard.writeText(value);
@@ -56,24 +59,33 @@ const itemClass = 'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-le
         }
     };
 
-    const flashLabel = (button: HTMLButtonElement, selector: string) => {
-        const label = button.querySelector<HTMLElement>(selector);
-        const original = label?.textContent ?? '';
-        if (label) label.textContent = button.dataset.copiedLabel ?? '';
+    const announce = (button: HTMLButtonElement, copied: boolean) => {
+        const status = button.closest('[data-share-menu]')?.querySelector<HTMLElement>('[data-share-status]');
+        if (!status) return;
+        status.textContent = (copied ? button.dataset.copiedLabel : button.dataset.errorLabel) ?? '';
+        status.classList.toggle('text-success', copied);
+        window.clearTimeout(resetTimers.get(status));
 
-        window.setTimeout(() => {
-            if (label) label.textContent = original;
-        }, 1500);
+        resetTimers.set(status, window.setTimeout(() => {
+            status.textContent = '';
+            resetTimers.delete(status);
+        }, copied ? 2000 : 4000));
     };
 
     document.addEventListener('click', async (event) => {
         const target = event.target;
         if (!(target instanceof Element)) return;
 
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>(menuSelector)) {
+            if (!menu.contains(target)) menu.open = false;
+        }
+
         const copyButton = target.closest<HTMLButtonElement>('[data-share-copy]');
         if (copyButton) {
-            if (!await copy(copyButton.dataset.url ?? '')) return;
-            flashLabel(copyButton, '[data-share-copy-label]');
+            copyButton.disabled = true;
+            const copied = await copy(copyButton.dataset.url ?? '');
+            copyButton.disabled = false;
+            announce(copyButton, copied);
             return;
         }
 
@@ -81,25 +93,19 @@ const itemClass = 'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-le
         if (discordButton) {
             const url = discordButton.dataset.url ?? '';
             const text = discordButton.dataset.text ?? '';
-            const menu = discordButton.closest<HTMLDetailsElement>('[data-share-menu]');
-            if (menu) menu.open = false;
-
+            const copying = copy(`${text}\n${url}`);
             window.open('https://discord.com/app', '_blank', 'noopener,noreferrer');
-            await copy(`${text}\n${url}`);
-            flashLabel(discordButton, '[data-share-discord-label]');
-            return;
-        }
-
-        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-share-menu]')) {
-            if (!menu.contains(target)) menu.open = false;
+            announce(discordButton, await copying);
         }
     });
 
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
 
-        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-share-menu]')) {
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>(menuSelector)) {
+            if (!menu.open) continue;
             menu.open = false;
+            menu.querySelector<HTMLElement>('summary')?.focus();
         }
     });
 </script>

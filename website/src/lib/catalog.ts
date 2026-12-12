@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { isCatalogPlugin } from './plugin-text';
 
 import {
     DEFAULT_REPO,
@@ -29,6 +30,7 @@ function emptySnapshot(): Snapshot {
 }
 
 let cachedSnapshot: Snapshot | undefined;
+let catalogSnapshot: Snapshot | undefined;
 const pluginCache = new Map<string, CatalogItem | undefined>();
 
 function normalizeItem(item: CatalogItem): CatalogItem {
@@ -58,7 +60,7 @@ function normalizeItem(item: CatalogItem): CatalogItem {
  *
  * @returns validated catalog index
  */
-export function getSnapshot(): Snapshot {
+export function getAllProjects(): Snapshot {
     if (cachedSnapshot) return cachedSnapshot;
 
     const path = join(websiteRoot(), 'data', 'catalog-index.json');
@@ -71,10 +73,18 @@ export function getSnapshot(): Snapshot {
 
     try {
         const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<Snapshot>;
-        const items = Array.isArray(parsed.items) ? parsed.items.map(normalizeItem) : [];
+        const items = Array.isArray(parsed.items) ? parsed.items.map((entry) => {
+            const item = normalizeItem(entry);
+            // Older indexes omit README text; recover only the author's introduction from the detail file.
+            if (item.plugin.readmeIntro === undefined && item.plugin.info?.intro === undefined) {
+                item.plugin.readmeIntro = getPluginItem(item.id)?.plugin.info?.intro;
+            }
+            return item;
+        }) : [];
 
         cachedSnapshot = {
             generatedAt: parsed.generatedAt,
+            stale: parsed.stale,
             repo: parsed.repo ?? DEFAULT_REPO,
             sources: Array.isArray(parsed.sources) ? parsed.sources : [],
             items,
@@ -91,6 +101,23 @@ export function getSnapshot(): Snapshot {
     }
 
     return cachedSnapshot;
+}
+
+/** Return the public catalog without development-only templates. */
+export function getSnapshot(): Snapshot {
+    if (catalogSnapshot) return catalogSnapshot;
+    const snapshot = getAllProjects();
+    const items = snapshot.items.filter(isCatalogPlugin);
+    catalogSnapshot = {
+        ...snapshot,
+        items,
+        stats: {
+            plugins: items.length,
+            releases: items.reduce((total, item) => total + item.releases.length, 0),
+            downloads: items.reduce((total, item) => total + item.totalDownloads, 0)
+        }
+    };
+    return catalogSnapshot;
 }
 
 /**

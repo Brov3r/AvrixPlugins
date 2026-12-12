@@ -3,8 +3,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import Button from '../components/Button.astro';
 import CodeBlock from '../components/CodeBlock.astro';
 import Icon from '../components/Icon.astro';
+import ManualInstallPath from '../components/ManualInstallPath.astro';
+import PageContents from '../components/PageContents.astro';
 import Text from '../components/Text.astro';
-import { getSnapshot, versionOf } from '../lib/catalog';
+import { getSnapshot } from '../lib/catalog';
 import { createTranslator, localePath, type Lang } from '../lib/i18n';
 import {
     AVRIX_DOCS_URL,
@@ -23,54 +25,18 @@ const t = createTranslator(lang);
 const snapshot = getSnapshot();
 const loader = snapshot.externals?.loader;
 const loaderUrl = loader?.url ?? LOADER_RELEASES_URL;
-const items = snapshot.items;
-const clientExamples = items.filter((item) => item.plugin.side === 'client');
-const serverExamples = items.filter((item) => item.plugin.side === 'server');
-const clientExample = clientExamples[0];
-const serverExample = serverExamples[0] ?? items.find((item) => item.plugin.side === 'both');
-const secondServerExample = serverExamples[1];
-const exampleFileName = (item: (typeof items)[number] | undefined, fallback: string) => (
-    `${item?.id ?? fallback}-${(item?.latest ? versionOf(item.latest) : '') || 'X.Y.Z'}.jar`
-);
-const launcherName = `Avrix-Loader-${loader?.version ?? 'X.Y.Z'}.jar`;
+const assetName = loader?.url ? decodeURIComponent(new URL(loader.url).pathname.split('/').pop() ?? '') : '';
+const launcherName = loader?.name || (assetName.endsWith('.jar') ? assetName : 'Avrix-Loader-X.Y.Z.jar');
 const workshopWindows = String.raw`-pzexeconfig ..\..\workshop\content\108600\3833849848\mods\Avrix\libs\Avrix-windows.json`;
 const workshopLinux = '-pzexeconfig ../../../workshop/content/108600/3833849848/mods/Avrix/libs/Avrix-linux.json';
-const clientLaunch = `Set-Location "C:\\Program Files (x86)\\Steam\\steamapps\\common\\ProjectZomboid"\njava -jar ${launcherName}`;
-const serverLaunch = `java -jar ${launcherName} -nosteam`;
-const clientTree = `ProjectZomboid/\n├── ${launcherName}\n├── plugins/\n│   └── ${exampleFileName(clientExample, 'client-plugin')}\n└── ProjectZomboid64.exe`;
-const serverTree = `Project Zomboid Dedicated Server/\n├── ${launcherName}\n├── plugins/\n│   ├── ${exampleFileName(serverExample, 'server-plugin')}\n│   └── ${exampleFileName(secondServerExample, 'server-plugin-2')}\n└── start-server.bat`;
 const pageUrl = new URL(localePath(lang, 'install/'), Astro.site ?? Astro.url).href;
-
-const steps = [
-    {
-        goal: 'install.step1Goal',
-        title: 'install.step1Title',
-        text: 'install.step1Text',
-        icon: 'download',
-        action: 'loader'
-    },
-    {
-        goal: 'install.step2Goal',
-        title: 'install.step2Title',
-        text: 'install.step2Text',
-        icon: 'folder',
-        action: 'plugins'
-    },
-    {
-        goal: 'install.step3Goal',
-        title: 'install.step3Title',
-        text: 'install.step3Text',
-        icon: 'play'
-    }
+const contents = [
+    { id: 'workshop', label: t('install.launchWorkshopTitle') },
+    { id: 'manual-client', label: t('install.manualClientTitle') },
+    { id: 'dedicated-server', label: t('install.server') },
+    { id: 'verify', label: t('install.verifyTitle') },
+    { id: 'troubleshooting', label: t('install.troubleshootingTitle') }
 ];
-
-const needs = [
-    ['install.needGame', 'gamepad'],
-    ['install.needJava', 'cpu'],
-    ['install.needLoader', 'download'],
-    ['install.needPlugin', 'puzzle']
-];
-
 const faq = [
     ['install.troubleshooting1Q', 'install.troubleshooting1A'],
     ['install.troubleshooting2Q', 'install.troubleshooting2A'],
@@ -80,16 +46,10 @@ const faq = [
 const jsonLd = [
     {
         '@context': 'https://schema.org',
-        '@type': 'HowTo',
+        '@type': 'TechArticle',
         name: t('install.title'),
-        description: t('install.lead'),
-        url: pageUrl,
-        step: steps.map((step, index) => ({
-            '@type': 'HowToStep',
-            position: index + 1,
-            name: t(step.title),
-            text: t(step.text)
-        }))
+        description: t('install.choosePath'),
+        url: pageUrl
     }
 ];
 ---
@@ -110,207 +70,93 @@ const jsonLd = [
             <h1 class="mt-3 max-w-3xl text-balance text-4xl font-extrabold tracking-tight sm:text-5xl">
                 {t('install.title')}
             </h1>
-            <p class="mt-4 max-w-2xl text-lg leading-relaxed text-muted"><Text text={t('install.lead')} /></p>
-
-            <div class="mt-7 flex flex-wrap gap-3">
-                <Button href={loaderUrl} variant="primary" icon="download" download={Boolean(loader?.url)} class="w-full sm:w-auto">
-                    {t('install.downloadLoader')}
-                    {loader?.version && <span class="text-xs font-medium opacity-75">v{loader.version}</span>}
-                </Button>
-                <Button href={WORKSHOP_URL} variant="secondary" icon="steam" external class="w-full sm:w-auto">
-                    {t('nav.workshop')}
-                </Button>
-                <Button href={`${localePath(lang, '')}#catalog`} variant="secondary" icon="layout-grid" class="w-full sm:w-auto">
-                    {t('home.secondaryCta')}
-                </Button>
+            <p class="mt-4 max-w-2xl text-lg leading-relaxed text-muted"><Text text={t('install.choosePath')} /></p>
+            <div class="mt-7">
+                <PageContents lang={lang} entries={contents} />
             </div>
         </div>
     </section>
 
-    <section class="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
-        <div class="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-            <div class="rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
-                <h2 class="text-lg font-bold">{t('install.needsTitle')}</h2>
-                <ul class="mt-4 grid gap-3 sm:grid-cols-2">
-                    {needs.map(([key, icon]) => (
-                        <li class="flex items-start gap-2.5 text-sm text-muted">
-                            <Icon name={icon} class="mt-0.5 size-4 shrink-0 text-accent" />
-                            <span>{t(key)}</span>
-                        </li>
-                    ))}
-                </ul>
-            </div>
-
-            <div class="space-y-4">
-                <div class="flex gap-3 rounded-3xl border border-line bg-surface/60 p-5 text-sm text-muted sm:p-6">
-                    <span class="grid size-8 shrink-0 place-items-center rounded-full bg-accent/15 text-accent">
-                        <Icon name="info" class="size-4" />
-                    </span>
-                    <p class="leading-relaxed">{t('install.tip')}</p>
-                </div>
-                <div class="flex gap-3 rounded-3xl border border-warning/30 bg-warning/[0.06] p-5 text-sm text-muted sm:p-6">
-                    <span class="grid size-8 shrink-0 place-items-center rounded-full bg-warning/10 text-warning">
-                        <Icon name="alert-triangle" class="size-4" />
-                    </span>
-                    <div>
-                        <p class="font-semibold text-fg">{t('install.securityTitle')}</p>
-                        <p class="mt-1 leading-relaxed">{t('install.securityText')}</p>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <section class="mx-auto w-full max-w-6xl px-4 pb-14 sm:px-6 lg:px-8">
-        <div class="space-y-4">
-            {steps.map((step, index) => (
-                <article class="grid grid-cols-[auto_1fr] gap-4 rounded-3xl border border-line bg-surface/60 p-5 sm:gap-5 sm:p-6">
-                    <div class="flex flex-col items-center">
-                        <span class="grid size-10 place-items-center rounded-full border border-accent/35 bg-accent/10 text-sm font-extrabold text-accent">
-                            {index + 1}
-                        </span>
-                        {index < steps.length - 1 && <span class="mt-2 h-full w-px flex-1 bg-gradient-to-b from-accent/30 to-line"></span>}
-                    </div>
-
-                    <div class="min-w-0">
-                        <div class="flex flex-wrap items-center gap-2">
-                            <span class="text-[0.68rem] font-bold uppercase tracking-wider text-accent">{t(step.goal)}</span>
-                        </div>
-                        <h2 class="mt-1 flex items-center gap-2 text-lg font-bold">
-                            <Icon name={step.icon} class="size-5 text-subtle" />
-                            <span>{t(step.title)}</span>
-                        </h2>
-                        <p class="mt-2 max-w-3xl text-sm leading-relaxed text-muted"><Text text={t(step.text)} /></p>
-
-                        {step.action && (
-                            <div class="mt-4 flex flex-wrap gap-2">
-                                {step.action === 'loader' && (
-                                    <Button href={loaderUrl} variant="secondary" size="sm" icon="download" download={Boolean(loader?.url)}>
-                                        {t('install.downloadLoader')}
-                                    </Button>
-                                )}
-                                {step.action === 'plugins' && (
-                                    <Button href={`${localePath(lang, '')}#catalog`} variant="secondary" size="sm" icon="layout-grid">
-                                        {t('home.secondaryCta')}
-                                    </Button>
-                                )}
-                            </div>
-                        )}
-                    </div>
-                </article>
-            ))}
-        </div>
-    </section>
-
-    <section class="mx-auto w-full max-w-6xl px-4 pb-14 sm:px-6 lg:px-8">
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="max-w-2xl">
-                <h2 class="text-2xl font-bold tracking-tight">{t('install.launchTitle')}</h2>
-                <p class="mt-2 text-muted"><Text text={t('install.launchLead')} /></p>
-            </div>
-            <a
-                class="inline-flex items-center gap-1.5 text-sm font-semibold text-accent transition-colors hover:text-accent-strong"
-                href={AVRIX_DOCS_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-            >
-                <span>{t('install.launchDocs')}</span>
-                <Icon name="arrow-up-right" class="size-4" />
-            </a>
-        </div>
-
-        <div class="mt-6 grid gap-4 lg:grid-cols-2">
-            <article class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
-                <div class="flex flex-wrap items-center gap-2">
-                    <h3 class="flex items-center gap-2 text-lg font-bold">
-                        <Icon name="steam" class="size-5 text-accent" />
-                        <span>{t('install.launchWorkshopTitle')}</span>
-                    </h3>
-                    <span class="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[0.68rem] font-semibold text-accent">
-                        {t('install.launchWorkshopRecommended')}
-                    </span>
-                </div>
-                <p class="mt-3 text-sm leading-relaxed text-muted"><Text text={t('install.launchWorkshopText')} /></p>
-                <CodeBlock value={workshopWindows} lang={lang} language="bash" label="Windows" class="mt-4" />
-                <CodeBlock value={workshopLinux} lang={lang} language="bash" label="Linux" class="mt-3" />
-                <p class="mt-4 text-sm leading-relaxed text-muted"><Text text={t('install.launchWorkshopMods')} /></p>
-            </article>
-
-            <article class="min-w-0 rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
-                <h3 class="flex items-center gap-2 text-lg font-bold">
-                    <Icon name="terminal" class="size-5 text-accent" />
-                    <span>{t('install.launchManualTitle')}</span>
-                </h3>
-                <p class="mt-3 text-sm leading-relaxed text-muted"><Text text={t('install.launchManualText')} /></p>
-                <CodeBlock value={clientLaunch} lang={lang} language="powershell" label="PowerShell" class="mt-4" />
-                <CodeBlock value={serverLaunch} lang={lang} language="powershell" label={t('install.launchNoSteamLabel')} class="mt-3" />
-                <p class="mt-4 text-sm leading-relaxed text-muted"><Text text={t('install.launchManualHint')} /></p>
-            </article>
-        </div>
-    </section>
-
-    <section class="border-y border-line/60 bg-black/10 py-14">
-        <div class="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
-            <h2 class="text-2xl font-bold tracking-tight">{t('install.structureTitle')}</h2>
-            <p class="mt-2 max-w-2xl text-muted">{t('install.structureLead')}</p>
-
-            <div class="mt-6 grid gap-4 lg:grid-cols-2">
-                <article class="flex h-full min-w-0 flex-col rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
-                    <h3 class="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-fg">
-                        <Icon name="monitor" class="size-4 text-info" />
-                        {t('install.client')}
-                    </h3>
-                    <p class="mt-2 inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[0.68rem] text-subtle">
-                        <Icon name="folder" class="size-3 shrink-0" />
-                        <code class="min-w-0 whitespace-normal break-words">{t('install.clientPath')}</code>
-                    </p>
-                    <CodeBlock value={clientTree} lang={lang} language="text" class="mt-4 flex-1" />
-                </article>
-
-                <article class="flex h-full min-w-0 flex-col rounded-3xl border border-line bg-surface/60 p-5 sm:p-6">
-                    <h3 class="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-fg">
-                        <Icon name="server" class="size-4 text-success" />
-                        {t('install.server')}
-                    </h3>
-                    <p class="mt-2 inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[0.68rem] text-subtle">
-                        <Icon name="folder" class="size-3 shrink-0" />
-                        <code class="min-w-0 whitespace-normal break-words">{t('install.serverPath')}</code>
-                    </p>
-                    <CodeBlock value={serverTree} lang={lang} language="text" class="mt-4 flex-1" />
-                </article>
-            </div>
-        </div>
-    </section>
-
-    <section class="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
-        <div class="grid gap-8 lg:grid-cols-[0.8fr_1.2fr]">
+    <div class="mx-auto w-full max-w-6xl space-y-10 px-4 py-10 sm:px-6 lg:px-8">
+        <aside class="flex gap-3 rounded-2xl border border-warning/30 bg-warning/[0.06] p-5 text-sm text-muted">
+            <Icon name="alert-triangle" class="mt-0.5 size-5 shrink-0 text-warning" />
             <div>
-                <h2 class="text-2xl font-bold tracking-tight">{t('install.troubleshootingTitle')}</h2>
-                <p class="mt-2 text-sm text-muted">
-                    <a class="text-accent hover:text-accent-strong" href={STEAM_URL} target="_blank" rel="noopener noreferrer">
-                        {t('install.steamLink')}
-                    </a>
-                    {' · '}
-                    <a class="text-accent hover:text-accent-strong" href={JAVA_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">
-                        {t('install.javaLink')}
-                    </a>
-                </p>
-                <Button href={localePath(lang, 'faq/')} variant="ghost" size="sm" iconAfter="arrow-right" class="mt-4">
-                    {t('faq.all')}
-                </Button>
+                <p class="font-semibold text-fg">{t('install.securityTitle')}</p>
+                <p class="mt-1 leading-relaxed">{t('install.securityText')}</p>
             </div>
+        </aside>
 
-            <div class="divide-y divide-line overflow-hidden rounded-3xl border border-line bg-surface/50">
+        <section id="workshop" class="rounded-3xl border border-accent/30 bg-surface/60 p-5 sm:p-8">
+            <div class="flex flex-wrap items-center gap-3">
+                <h2 class="flex items-center gap-3 text-2xl font-bold tracking-tight">
+                    <Icon name="steam" class="size-6 shrink-0 text-accent" />
+                    {t('install.launchWorkshopTitle')}
+                </h2>
+                <span class="rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-xs font-semibold text-accent">
+                    {t('install.launchWorkshopRecommended')}
+                </span>
+            </div>
+            <div class="mt-5 rounded-2xl border border-line bg-surface-2/50 p-4">
+                <h3 class="text-sm font-bold">{t('install.needsTitle')}</h3>
+                <p class="mt-2 text-sm leading-relaxed text-muted"><Text text={t('install.workshopJava')} /></p>
+            </div>
+            <ol class="mt-6 space-y-7">
+                <li>
+                    <h3 class="text-lg font-bold"><span class="mr-2 text-accent">1.</span>{t('nav.workshop')}</h3>
+                    <p class="mt-2 text-sm leading-relaxed text-muted"><Text text={t('install.launchWorkshopText')} /></p>
+                    <Button href={WORKSHOP_URL} variant="primary" icon="steam" external class="mt-4">
+                        {t('nav.workshop')}
+                    </Button>
+                </li>
+                <li>
+                    <h3 class="text-lg font-bold"><span class="mr-2 text-accent">2.</span>{t('install.launchTitle')}</h3>
+                    <CodeBlock value={workshopWindows} lang={lang} language="text" label="Windows" class="mt-4" />
+                    <CodeBlock value={workshopLinux} lang={lang} language="text" label="Linux" class="mt-4" />
+                </li>
+                <li>
+                    <h3 class="text-lg font-bold"><span class="mr-2 text-accent">3.</span>{t('nav.plugins')}</h3>
+                    <p class="mt-2 text-sm leading-relaxed text-muted"><Text text={t('install.launchWorkshopMods')} /></p>
+                    <Button href="#verify" variant="ghost" iconAfter="chevron-down" class="mt-4">
+                        {t('install.verifyTitle')}
+                    </Button>
+                </li>
+            </ol>
+        </section>
+
+        <ManualInstallPath lang={lang} side="client" loaderName={launcherName} loaderUrl={loaderUrl} directDownload={Boolean(loader?.url)} />
+        <ManualInstallPath lang={lang} side="server" loaderName={launcherName} loaderUrl={loaderUrl} directDownload={Boolean(loader?.url)} />
+
+        <section id="verify" class="rounded-3xl border border-success/25 bg-success/[0.04] p-5 sm:p-8">
+            <h2 class="flex items-center gap-3 text-2xl font-bold tracking-tight">
+                <Icon name="check" class="size-6 shrink-0 text-success" />
+                {t('install.verifyTitle')}
+            </h2>
+            <p class="mt-3 max-w-3xl text-sm leading-relaxed text-muted"><Text text={t('install.verifyText')} /></p>
+            <a href={`${localePath(lang, 'faq/')}#notLoading`} class="mt-4 inline-block text-sm font-semibold text-accent hover:text-accent-strong">{t('faq.items.notLoading.q')}</a>
+        </section>
+
+        <section id="troubleshooting">
+            <h2 class="text-2xl font-bold tracking-tight">{t('install.troubleshootingTitle')}</h2>
+            <div class="mt-5 divide-y divide-line overflow-hidden rounded-3xl border border-line bg-surface/50">
                 {faq.map(([question, answer]) => (
-                    <details class="group p-5">
-                        <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-semibold transition-colors hover:text-accent">
+                    <details class="group">
+                        <summary class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 px-5 py-3 text-sm font-semibold transition-colors hover:text-accent">
                             <span>{t(question)}</span>
                             <Icon name="chevron-down" class="size-4 shrink-0 text-subtle transition-transform duration-200 group-open:rotate-180" />
                         </summary>
-                        <p class="mt-2.5 text-sm leading-relaxed text-muted"><Text text={t(answer)} /></p>
+                        <p class="px-5 pb-4 pt-1 text-sm leading-relaxed text-muted"><Text text={t(answer)} /></p>
                     </details>
                 ))}
             </div>
-        </div>
-    </section>
+            <div class="mt-5 flex flex-wrap gap-3">
+                <Button href={localePath(lang, 'faq/')} variant="secondary" iconAfter="arrow-right">{t('faq.all')}</Button>
+                <Button href={AVRIX_DOCS_URL} variant="ghost" icon="book-open" external>{t('install.launchDocs')}</Button>
+            </div>
+            <p class="mt-5 text-sm text-muted">
+                <a class="text-accent hover:text-accent-strong" href={STEAM_URL} target="_blank" rel="noopener noreferrer">{t('install.steamLink')}</a>
+                {' · '}
+                <a class="text-accent hover:text-accent-strong" href={JAVA_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">{t('install.javaLink')}</a>
+            </p>
+        </section>
+    </div>
 </BaseLayout>

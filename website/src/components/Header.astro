@@ -1,4 +1,6 @@
 ---
+import '../styles/navigation.css';
+
 import DiscordIcon from './DiscordIcon.astro';
 import Icon from './Icon.astro';
 import LanguageSwitcher from './LanguageSwitcher.astro';
@@ -20,7 +22,7 @@ const repositoryUrl = repoUrl(getSnapshot().repo);
 const links = [
     {
         key: 'nav.plugins',
-        href: `${localePath(lang, '')}#catalog`,
+        href: route === '' ? '#catalog' : `${localePath(lang, '')}#catalog`,
         icon: 'layout-grid',
         active: current === 'home' || current === 'plugins'
     },
@@ -43,121 +45,151 @@ const links = [
         active: current === 'faq'
     }
 ];
+
+const externalLinks = [
+    { key: 'nav.workshop', href: WORKSHOP_URL, icon: 'steam' },
+    { key: 'nav.github', href: repositoryUrl, icon: 'github' },
+    { key: 'nav.discord', href: DISCORD_URL, icon: 'discord' }
+];
+const externalLabel = externalLinks.map((link) => t(link.key)).join(' / ');
 ---
 
-<header class="sticky top-0 z-40 border-b border-line/80 bg-canvas/85 backdrop-blur-xl">
-    <div class="mx-auto flex min-h-16 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        <a class="flex items-center gap-2.5 text-[1.02rem] font-bold tracking-tight" href={localePath(lang, '')}>
-            <img class="size-8 rounded-lg" src={`${base}favicon.svg`} alt="" width="32" height="32" />
+<header class="site-header">
+    <div class="header-inner">
+        <a class="site-brand" href={localePath(lang, '')} data-site-home>
+            <img class="site-logo" src={`${base}favicon.svg`} alt="" width="32" height="32" />
             <span>Avrix<span class="text-accent">Plugins</span></span>
         </a>
 
-        <nav class="hidden items-center gap-1 lg:flex" aria-label={t('nav.main')}>
+        <nav class="header-nav" aria-label={t('nav.main')}>
             {links.map((link) => (
                 <a
                     href={link.href}
-                    class:list={[
-                        'flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold transition-colors',
-                        link.active ? 'bg-surface-2 text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg'
-                    ]}
+                    class="nav-desktop-link"
                     aria-current={link.active ? 'page' : undefined}
                 >
                     <Icon name={link.icon} class="size-4" />
                     <span>{t(link.key)}</span>
                 </a>
             ))}
-            <a
-                class="flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                href={WORKSHOP_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-            >
-                <Icon name="steam" class="size-4 text-[#66c0f4]" />
-                <span>{t('nav.workshop')}</span>
-            </a>
-            <a
-                class="flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                href={repositoryUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-            >
-                <Icon name="github" class="size-4" />
-                <span>{t('nav.github')}</span>
-            </a>
-            <a
-                class="flex items-center gap-2 rounded-full px-3.5 py-2 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                href={DISCORD_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-            >
-                <DiscordIcon class="size-4 text-[#5865F2]" />
-                <span>{t('nav.discord')}</span>
-            </a>
-            <LanguageSwitcher lang={lang} route={route} />
         </nav>
 
-        <div class="flex items-center gap-2 lg:hidden">
+        <div class="header-actions">
+            <details class="header-external" data-header-menu>
+                <summary class="icon-btn nav-toggle" aria-label={externalLabel} title={externalLabel}>
+                    <Icon name="external-link" class="size-4" />
+                </summary>
+                <nav class="nav-panel nav-external-panel" aria-label={externalLabel}>
+                    {externalLinks.map((link) => (
+                        <a class="nav-external-link"
+                            href={link.href} target="_blank" rel="noopener noreferrer" title={t('common.openExternal')}>
+                            {link.icon === 'discord' ? <DiscordIcon class="nav-discord-icon" /> : <Icon name={link.icon} class="size-4" />}
+                            <span>{t(link.key)}</span>
+                            <Icon name="external-link" class="nav-external-icon" />
+                        </a>
+                    ))}
+                </nav>
+            </details>
             <LanguageSwitcher lang={lang} route={route} />
-            <details class="relative" data-mobile-menu>
-                <summary class="icon-btn cursor-pointer list-none" aria-label={t('nav.menu')} title={t('nav.menu')}>
+            <details class="header-mobile" data-mobile-menu data-header-menu>
+                <summary class="icon-btn nav-toggle" aria-label={t('nav.menu')} title={t('nav.menu')}>
                     <Icon name="menu" class="size-5" />
                 </summary>
-                <div class="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-2xl border border-line bg-surface p-1.5 shadow-2xl shadow-black/40">
+                <nav class="nav-panel nav-mobile-panel" aria-label={t('nav.main')}>
                     {links.map((link) => (
                         <a
                             href={link.href}
-                            class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                            class="nav-mobile-link"
                             aria-current={link.active ? 'page' : undefined}
                         >
                             <Icon name={link.icon} class="size-4" />
                             <span>{t(link.key)}</span>
                         </a>
                     ))}
-                    <a
-                        class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                        href={WORKSHOP_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                    >
-                        <Icon name="steam" class="size-4 text-[#66c0f4]" />
-                        <span>{t('nav.workshop')}</span>
-                    </a>
-                    <a
-                        class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                        href={repositoryUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                    >
-                        <Icon name="github" class="size-4" />
-                        <span>{t('nav.github')}</span>
-                    </a>
-                    <a
-                        class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
-                        href={DISCORD_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                    >
-                        <DiscordIcon class="size-4 text-[#5865F2]" />
-                        <span>{t('nav.discord')}</span>
-                    </a>
-                </div>
+                    <div class="nav-divider">
+                        {externalLinks.map((link) => (
+                            <a class="nav-mobile-link"
+                                href={link.href} target="_blank" rel="noopener noreferrer" title={t('common.openExternal')}>
+                                {link.icon === 'discord' ? <DiscordIcon class="nav-discord-icon" /> : <Icon name={link.icon} class="size-4" />}
+                                <span>{t(link.key)}</span>
+                                <Icon name="external-link" class="nav-external-icon" />
+                            </a>
+                        ))}
+                    </div>
+                </nav>
             </details>
         </div>
     </div>
 </header>
 
 <script>
+    const closeMenu = (menu: HTMLDetailsElement, restoreFocus = false) => {
+        if (!menu.open) return;
+        menu.open = false;
+        if (restoreFocus) menu.querySelector<HTMLElement>('summary')?.focus();
+    };
+
     document.addEventListener('click', (event) => {
-        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-mobile-menu]')) {
-            if (!menu.contains(event.target as Node)) menu.open = false;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+
+        const link = target.closest<HTMLAnchorElement>('[data-header-menu] a');
+        const parent = link?.closest<HTMLDetailsElement>('[data-header-menu]');
+        if (link && parent && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+            const url = new URL(link.href);
+            closeMenu(parent, true);
+            if (url.pathname === location.pathname && url.search === location.search && url.hash) {
+                const destination = document.getElementById(decodeURIComponent(url.hash.slice(1)));
+                if (destination) {
+                    if (!destination.hasAttribute('tabindex')) destination.tabIndex = -1;
+                    destination.focus({ preventScroll: true });
+                }
+            }
+        }
+
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-header-menu]')) {
+            if (!menu.contains(target)) closeMenu(menu);
+        }
+    });
+
+    document.addEventListener('toggle', (event) => {
+        const menu = event.target;
+        if (!(menu instanceof HTMLDetailsElement) || !menu.open || !menu.matches('[data-header-menu], [data-lang-menu]')) return;
+        for (const other of document.querySelectorAll<HTMLDetailsElement>('[data-header-menu], [data-lang-menu]')) {
+            if (other !== menu) other.open = false;
+        }
+    }, true);
+
+    document.addEventListener('focusin', (event) => {
+        if (!(event.target instanceof Node)) return;
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-header-menu]')) {
+            if (!menu.contains(event.target)) closeMenu(menu);
+        }
+    });
+
+    window.matchMedia('(min-width: 1280px)').addEventListener('change', (event) => {
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-header-menu]')) {
+            const hidden = event.matches ? menu.hasAttribute('data-mobile-menu') : !menu.hasAttribute('data-mobile-menu');
+            if (!hidden) continue;
+            const restoreFocus = menu.contains(document.activeElement);
+            closeMenu(menu);
+            if (restoreFocus) {
+                const destination = event.matches
+                    ? document.querySelector<HTMLElement>('header nav a[aria-current]')
+                    : document.querySelector<HTMLElement>('[data-mobile-menu] summary');
+                destination?.focus();
+            }
         }
     });
 
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
 
-        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-mobile-menu]')) {
-            menu.open = false;
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-header-menu]')) {
+            if (menu.open) {
+                event.preventDefault();
+                closeMenu(menu, true);
+            }
         }
     });
 </script>

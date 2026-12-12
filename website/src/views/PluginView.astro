@@ -2,9 +2,8 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Badge from '../components/Badge.astro';
 import Button from '../components/Button.astro';
-import FreshnessBadge from '../components/FreshnessBadge.astro';
 import Icon from '../components/Icon.astro';
-import PluginCard from '../components/PluginCard.astro';
+import RelatedCards from '../components/RelatedCards.astro';
 import ScreenshotGallery from '../components/ScreenshotGallery.astro';
 import ShaCopy from '../components/ShaCopy.astro';
 import ShareMenu from '../components/ShareMenu.astro';
@@ -17,26 +16,26 @@ import {
     formatConstraint,
     formatDate,
     formatDownloads,
-    getItem,
     getSnapshot,
-    licenseUrl,
-    pluginRepo,
     pluginRoute,
     rawUrl,
     releasesUrlFor,
     repoLabel,
     repoUrl,
     sideOf,
-    sourceUrl,
-    taglineOf,
     versionOf,
     type CatalogItem,
     type Release
 } from '../lib/catalog';
 import { categoriesOf, categoryDefinition } from '../lib/categories';
+import { compatibilityLabel, isRepository } from '../lib/catalog-shared';
+import { pluginDependencies } from '../lib/dependencies';
 import { feedbackUrl } from '../lib/feedback';
 import { createTranslator, localePath, type Lang } from '../lib/i18n';
-import { renderMarkdown } from '../lib/markdown';
+import { isGalleryOnlyReadmeSection, renderMarkdown } from '../lib/markdown';
+import { assetDownloads, isCatalogPlugin, isOfficialPlugin, readmePreview } from '../lib/plugin-text';
+import { relatedPlugins, trustedCatalogItems } from '../lib/related.server';
+import '../styles/plugin-detail.css';
 import {
     JAVA_DOWNLOAD_URL,
     LOADER_RELEASES_URL,
@@ -51,27 +50,39 @@ interface Props {
 const { lang, item } = Astro.props;
 const t = createTranslator(lang);
 const plugin = item.plugin;
+const isTemplate = !isCatalogPlugin(item);
 const metadata = plugin.metadata ?? {};
 const dependencies = metadata.dependencies ?? {};
 const authors = Array.isArray(metadata.authors) ? metadata.authors : [];
 const side = sideOf(plugin);
 const accent = accentOf(plugin);
-const version = versionOf(item.latest);
-const updated = item.latest ? formatDate(item.latest.publishedAt, lang) : null;
+const latest = isTemplate ? null : item.latest;
+const jar = isTemplate ? null : item.jar;
+const releases = isTemplate ? [] : item.releases;
+const version = versionOf(latest ? { ...latest, assets: jar ? [jar] : [] } : null);
+const updated = latest ? formatDate(latest.publishedAt, lang) : null;
 const authorLabel = formatAuthors(authors);
-const license = String(metadata.license ?? '');
-const repository = pluginRepo(item);
-const repositoryUrl = plugin.source ? sourceUrl(repository, plugin.source) : repoUrl(repository);
+const license = typeof metadata.license === 'string' ? metadata.license.trim() : '';
+const repository = isRepository(plugin.repo) ? plugin.repo : null;
+const official = isOfficialPlugin(item);
+const sourcePath = plugin.source?.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') ?? '';
+const repositoryUrl = repository
+    ? `${repoUrl(repository)}${sourcePath ? `/tree/HEAD/${sourcePath.split('/').map(encodeURIComponent).join('/')}` : ''}`
+    : '';
 const pageUrl = new URL(localePath(lang, pluginRoute(item)), Astro.site ?? Astro.url).href;
-const fallbackImage = new URL(`${import.meta.env.BASE_URL}favicon.svg`, Astro.site ?? Astro.url).href;
-const images = (plugin.images ?? []).map((path) => rawUrl(repository, path));
-const videos = (plugin.videos ?? []).map((path) => (
-    /^https?:\/\//i.test(path) ? path : rawUrl(repository, path)
-));
+const fallbackImage = new URL(`${import.meta.env.BASE_URL}social.png`, Astro.site ?? Astro.url).href;
+const mediaUrl = (path: string): string => (
+    /^https?:\/\//i.test(path) ? path : repository ? rawUrl(repository, path) : ''
+);
+const images = (plugin.images ?? []).map(mediaUrl).filter(Boolean);
+const videos = (plugin.videos ?? []).map(mediaUrl).filter(Boolean);
 const image = images[0] ?? fallbackImage;
-const tagline = taglineOf(plugin);
-const description = plugin.info?.intro || metadata.description || plugin.description || tagline;
-const sections = plugin.info?.sections ?? [];
+const readmeDescription = readmePreview(item);
+const sections = (plugin.info?.sections ?? []).filter((section) => !isGalleryOnlyReadmeSection(section.markdown, {
+    source: plugin.source,
+    readmePath: plugin.readmePath,
+    images: images.length ? plugin.images : []
+}));
 const sideIcon = side === 'client' ? 'monitor' : side === 'server' ? 'server' : side === 'both' ? 'layers' : 'circle-help';
 const sideVariant = side === 'other' ? 'muted' : side;
 const categoryBadges = categoriesOf(plugin)
@@ -83,11 +94,16 @@ const categoryBadges = categoriesOf(plugin)
     }));
 const iconUrl = /^https?:\/\//i.test(plugin.icon ?? '') ? plugin.icon : null;
 
-const markdownBase = `https://github.com/${repository.owner}/${repository.name}/blob/main/`;
-const markdownPrefix = plugin.source ? `${plugin.source}/` : '';
+const markdownBase = repository ? `${repoUrl(repository)}/blob/HEAD/` : '';
+const readmePath = plugin.readmePath?.replace(/\\/g, '/').replace(/^\/+/, '');
+const readmeDirectory = readmePath
+    ? readmePath.slice(0, readmePath.lastIndexOf('/') + 1)
+    : sourcePath ? `${sourcePath}/` : '';
+const markdownPrefix = readmeDirectory.split('/').map(encodeURIComponent).join('/');
 const resolveLink = (url: string): string => {
     if (/^(https?:|mailto:)/i.test(url) || url.startsWith('#')) return url;
     if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return '';
+    if (!markdownBase) return '';
 
     const relative = url.startsWith('/') ? url.slice(1) : `${markdownPrefix}${url.replace(/^\.\//, '')}`;
 
@@ -98,84 +114,76 @@ const resolveLink = (url: string): string => {
     }
 };
 
-const releaseNotes = item.latest ? renderMarkdown(item.latest.body, { resolveLink }) : '';
+const releaseNotes = latest ? renderMarkdown(latest.body, { resolveLink }) : '';
 
 const KNOWN_DEPENDENCIES: Record<string, { label: string; href?: string; icon: string }> = {
-    'avrix-loader': { label: 'Avrix Loader', href: LOADER_RELEASES_URL, icon: 'download' },
-    'project-zomboid': { label: 'Project Zomboid', href: STEAM_URL, icon: 'gamepad' }
+    'project-zomboid': { label: 'Project Zomboid', href: STEAM_URL, icon: 'gamepad' },
+    'avrix-loader': { label: 'Avrix Loader', href: LOADER_RELEASES_URL, icon: 'layers' }
 };
 
-const dependencyRows = Object.entries(dependencies).map(([id, constraint]) => {
-    const catalogItem = getItem(id);
-    const internal = catalogItem && catalogItem.id !== item.id
-        ? localePath(lang, pluginRoute(catalogItem))
-        : '';
-    const external = KNOWN_DEPENDENCIES[id]?.href;
-
-    return {
+const compatibilityRows = Object.entries(KNOWN_DEPENDENCIES).map(([id, details]) => ({
+    id,
+    ...details,
+    external: true,
+    value: compatibilityLabel(item, id, t('catalog.anyVersion'))
+}));
+const javaRequirement = typeof dependencies.java === 'string' && dependencies.java.trim()
+    ? formatConstraint(dependencies.java, t('catalog.anyVersion'))
+    : '';
+const catalogItems = getSnapshot().items;
+const dependencyCatalog = repository ? trustedCatalogItems(catalogItems) : [];
+const requiredPlugins = pluginDependencies(item, dependencyCatalog)
+    .filter(({ id }) => id !== 'java')
+    .map(({ id, constraint, item: dependency }) => ({
         id,
-        label: KNOWN_DEPENDENCIES[id]?.label ?? catalogItem?.plugin.name ?? id,
-        href: internal || external,
-        external: !internal && Boolean(external),
-        icon: KNOWN_DEPENDENCIES[id]?.icon ?? 'package',
-        value: formatConstraint(constraint, t('catalog.anyVersion'))
-    };
-});
-
-if (!dependencies['project-zomboid']) {
-    dependencyRows.unshift({
-        id: 'project-zomboid',
-        label: 'Project Zomboid',
-        href: STEAM_URL,
-        external: true,
-        icon: 'gamepad',
-        value: t('catalog.anyVersion')
-    });
-}
-
-const links = [
-    { label: t('detail.source'), href: repositoryUrl, icon: 'github' },
-    ...(item.latest ? [{ label: t('detail.openRelease'), href: item.latest.htmlUrl, icon: 'external-link' }] : []),
-    ...(item.latest ? [{ label: t('common.allReleases'), href: releasesUrlFor(item), icon: 'list-ordered' }] : []),
-    { label: 'Avrix Loader', href: LOADER_RELEASES_URL, icon: 'download' }
+        label: dependency?.plugin.name ?? id,
+        href: dependency ? localePath(lang, pluginRoute(dependency)) : '',
+        value: constraint.split(', ').map((value) => formatConstraint(value, t('catalog.anyVersion'))).join(', ')
+    }));
+const moreLinks = [
+    ...(latest ? [{ label: t('detail.openRelease'), href: latest.htmlUrl, icon: 'external-link' }] : []),
+    ...(latest && repository ? [{ label: t('common.allReleases'), href: releasesUrlFor(item), icon: 'list-ordered' }] : []),
+    ...(repository ? [
+        { label: t('detail.bug'), href: feedbackUrl(item, 'bug'), icon: 'bug' },
+        { label: t('detail.feature'), href: feedbackUrl(item, 'feature'), icon: 'lightbulb' }
+    ] : [])
+];
+const installSteps = [
+    'detail.installLoader',
+    requiredPlugins.length > 0 ? 'detail.installDependencies' : 'detail.installStep2',
+    'detail.installStep3'
 ];
 
-const installSteps = ['detail.installStep1', 'detail.installStep2', 'detail.installStep3'];
+const releaseJar = (release: Release) => {
+    if (release.tag === latest?.tag) return jar ?? undefined;
+    const candidates = release.assets.filter((asset) => (
+        /\.jar$/i.test(asset.name) && !/-(sources|javadoc)\.jar$/i.test(asset.name)
+    ));
+    const identity = String(metadata.id || plugin.id || item.id).toLowerCase();
+    const matching = candidates.filter((asset) => {
+        const name = asset.name.toLowerCase();
+        return name === `${identity}.jar`
+            || (name.startsWith(identity) && /^[-_.]v?\d/.test(name.slice(identity.length)));
+    });
+    if (matching.length === 1) return matching[0];
+    return candidates.length === 1 ? candidates[0] : undefined;
+};
 
-const releaseJar = (release: Release) => release.assets.find((asset) => (
-    /\.jar$/i.test(asset.name) && !/-(sources|javadoc)\.jar$/i.test(asset.name)
-));
-
-const ownCategories = new Set(categoriesOf(plugin));
-const related = getSnapshot().items
-    .filter((other) => other.id !== item.id)
-    .map((other) => ({
-        item: other,
-        overlap: categoriesOf(other.plugin).filter((category) => ownCategories.has(category)).length
-    }))
-    .filter((entry) => entry.overlap > 0)
-    .sort((left, right) => (
-        right.overlap - left.overlap
-        || String(right.item.latest?.publishedAt ?? '').localeCompare(String(left.item.latest?.publishedAt ?? ''))
-    ))
-    .slice(0, 3)
-    .map((entry) => entry.item);
+const related = relatedPlugins(item, catalogItems);
 const jsonLd = [
     {
         '@context': 'https://schema.org',
-        '@type': 'SoftwareApplication',
+        '@type': isTemplate ? 'SoftwareSourceCode' : 'SoftwareApplication',
         name: plugin.name,
         applicationCategory: 'GameApplication',
-        operatingSystem: 'Windows',
-        description: tagline,
+        ...(readmeDescription ? { description: readmeDescription } : {}),
         url: pageUrl,
         image,
-        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
         ...(version ? { softwareVersion: version } : {}),
-        ...(item.jar ? { downloadUrl: item.jar.url } : {}),
-        license: licenseUrl(repository),
-        author: authors.map((name) => ({ '@type': 'Person', name })),
-        codeRepository: repositoryUrl
+        ...(jar ? { downloadUrl: jar.url } : {}),
+        ...(license ? { license } : {}),
+        ...(authors.length ? { author: authors.map((name) => ({ '@type': 'Person', name })) } : {}),
+        ...(repositoryUrl ? { codeRepository: repositoryUrl } : {})
     }
 ];
 ---
@@ -183,17 +191,18 @@ const jsonLd = [
 <BaseLayout
     lang={lang}
     title={t('meta.pluginTitle', { name: plugin.name })}
-    description={tagline}
+    description={readmeDescription}
     route={pluginRoute(item)}
     current="plugins"
     type="article"
     image={image}
-    withLightbox
+    withLightbox={images.length > 0 || videos.length > 0}
+    downloadItems={jar ? [item, ...related] : related}
     jsonLd={jsonLd}
 >
-    <div class="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-        <nav class="mb-5 flex items-center justify-between gap-3 text-sm text-muted">
-            <a class="inline-flex items-center gap-2 transition-colors hover:text-fg" href={`${localePath(lang, '')}#catalog`}>
+    <div class="detail-page">
+        <nav class="detail-nav">
+            <a class="detail-back" href={`${localePath(lang, '')}#catalog`} data-catalog-back>
                 <Icon name="arrow-left" class="size-4" />
                 <span>{t('detail.back')}</span>
             </a>
@@ -201,24 +210,23 @@ const jsonLd = [
         </nav>
 
         <section
-            class="relative overflow-hidden rounded-3xl border border-line bg-surface/70 p-5 sm:p-7"
+            class="detail-hero"
             style={`--accent: ${accent}`}
         >
             <div
-                class="pointer-events-none absolute inset-0"
+                class="detail-glow"
                 style={`background: radial-gradient(520px 280px at 8% 0%, color-mix(in srgb, ${accent} 16%, transparent), transparent 70%)`}
             ></div>
 
-            <div class="relative flex flex-col gap-5 sm:flex-row sm:items-start">
+            <div class="detail-identity">
                 <span
-                    class="relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-3xl border text-2xl font-extrabold"
+                    class="detail-avatar"
                     style={`border-color: color-mix(in srgb, ${accent} 35%, transparent); background: color-mix(in srgb, ${accent} 14%, transparent); color: ${accent}`}
                     aria-hidden="true"
                 >
                     {String(plugin.glyph || plugin.name || '?').charAt(0).toUpperCase()}
                     {iconUrl && (
                         <img
-                            class="absolute inset-0 size-full object-cover"
                             src={iconUrl}
                             alt=""
                             loading="eager"
@@ -228,140 +236,223 @@ const jsonLd = [
                     )}
                 </span>
 
-                <div class="min-w-0 flex-1">
-                    <div class="flex flex-wrap gap-1.5">
+                <div class="detail-identity-main">
+                    <div class="detail-badges">
                         <Badge variant={sideVariant} icon={sideIcon}>{t(`side.${side}`)}</Badge>
+                        {official ? (
+                            <span class="badge badge-official">
+                                <Icon name="badge-check" class="size-3.5 shrink-0" />
+                                {t('catalog.official')}
+                            </span>
+                        ) : (
+                            <Badge variant="muted" icon="external-link">{t('catalog.externalSource')}</Badge>
+                        )}
                         {categoryBadges.map((badge) => (
                             <Badge variant="muted" icon={badge.icon}>{badge.label}</Badge>
                         ))}
-                        <FreshnessBadge item={item} lang={lang} />
-                        {item.latest?.prerelease && <Badge variant="muted" icon="clock">{t('catalog.preRelease')}</Badge>}
+                        {latest?.prerelease && <Badge variant="muted" icon="clock">{t('catalog.preRelease')}</Badge>}
                     </div>
 
-                    <h1 class="mt-2 text-balance text-3xl font-extrabold tracking-tight sm:text-4xl">{plugin.name}</h1>
-                    <p class="mt-2 max-w-3xl text-base leading-relaxed text-muted">{tagline}</p>
-
-                    <a
-                        class="mt-3 inline-flex items-center gap-1.5 text-xs text-subtle transition-colors hover:text-accent"
-                        href={repoUrl(repository)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={t('detail.source')}
-                    >
-                        <Icon name="github" class="size-3.5" />
-                        <span>{repoLabel(repository)}</span>
-                    </a>
+                    <h1 class="detail-title">{plugin.name}</h1>
                 </div>
             </div>
+            {readmeDescription && <div class="prose detail-intro"><p>{readmeDescription}</p></div>}
 
-            <div class="relative mt-6 flex flex-wrap items-center gap-2 border-t border-line pt-5">
-                {item.jar && item.latest ? (
-                    <Button href={item.jar.url} variant="primary" icon="download" download class="w-full sm:w-auto">
-                        {t('common.download')}
-                        {version && <span class="text-xs font-medium opacity-75">v{version}</span>}
+            <div id="plugin-actions" class="detail-actions">
+                {isTemplate ? (
+                    repositoryUrl && <Button href={repositoryUrl} variant="primary" icon="code" external class="detail-primary-action">
+                        {t('developers.templateAction')}
                     </Button>
+                ) : jar && latest ? (
+                    <a class="btn btn-primary detail-primary-action" href={jar.url} download data-download-id={item.id}>
+                        <Icon name="download" class="size-4" />
+                        {t('common.download')}
+                        {version && <span class="detail-download-version">v{version}</span>}
+                    </a>
                 ) : (
-                    <span class="btn btn-secondary w-full cursor-not-allowed opacity-60 sm:w-auto" aria-disabled="true">
+                    <span class="btn btn-secondary detail-primary-action detail-unavailable" aria-disabled="true">
                         <Icon name="clock" class="size-4" />
-                        <span>{t('detail.noRelease')}</span>
+                        <span>{t(latest ? 'detail.noJar' : 'detail.noRelease')}</span>
                     </span>
                 )}
-                <Button href={repositoryUrl} variant="secondary" icon="github" external class="w-full sm:w-auto">
-                    {t('detail.source')}
-                </Button>
-                {item.latest && (
-                    <Button href={releasesUrlFor(item)} variant="secondary" icon="list-ordered" external class="w-full sm:w-auto">
-                        {t('common.allReleases')}
+                {!isTemplate && repositoryUrl && (
+                    <Button href={repositoryUrl} variant="secondary" icon="github" external title={repoLabel(repository)} class="rounded-full">
+                        GitHub
                     </Button>
                 )}
-                <Button href={feedbackUrl(item, 'bug')} variant="secondary" icon="bug" external class="w-full sm:w-auto">
-                    {t('detail.bug')}
-                </Button>
-                <Button href={feedbackUrl(item, 'feature')} variant="secondary" icon="lightbulb" external class="w-full sm:w-auto">
-                    {t('detail.feature')}
-                </Button>
+                {moreLinks.length > 0 && <details class="detail-more" data-detail-menu>
+                    <summary class="btn btn-secondary detail-more-trigger">
+                        {t('detail.more')}
+                        <Icon name="chevron-down" class="size-4" />
+                    </summary>
+                    <div class="detail-more-links">
+                        {moreLinks.map((link) => (
+                            <a class="detail-more-link" href={link.href} target="_blank" rel="noopener noreferrer">
+                                <Icon name={link.icon} class="size-4 shrink-0" />
+                                <span>{link.label}</span>
+                            </a>
+                        ))}
+                    </div>
+                </details>}
             </div>
 
-            <dl class="relative mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-line pt-5 sm:grid-cols-3 xl:grid-cols-6">
-                <div class="text-center">
-                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
-                        <Icon name="user" class="size-3" />
-                        <span>{t('common.author')}</span>
-                    </dt>
-                    <dd class="mt-0.5 truncate font-bold" title={authors.join(', ')}>{authorLabel || '—'}</dd>
-                </div>
-                <div class="text-center">
-                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
-                        <Icon name="tag" class="size-3" />
-                        <span>{t('common.version')}</span>
-                    </dt>
-                    <dd class="mt-0.5 truncate font-bold tabular-nums">{version ? `v${version}` : (item.latest?.tag ?? '—')}</dd>
-                </div>
-                <div class="text-center">
-                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
-                        <Icon name="badge-check" class="size-3" />
-                        <span>{t('common.license')}</span>
-                    </dt>
-                    <dd class="mt-0.5 truncate font-bold">
-                        {license ? (
-                            <a class="transition-colors hover:text-accent" href={licenseUrl(repository)} target="_blank" rel="noopener noreferrer">{license}</a>
-                        ) : '—'}
-                    </dd>
-                </div>
-                <div class="text-center">
-                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
-                        <Icon name="calendar" class="size-3" />
-                        <span>{t('common.updated')}</span>
-                    </dt>
-                    <dd class="mt-0.5 truncate font-bold" data-relative-date={item.latest?.publishedAt} title={updated ?? ''}>{updated ?? '—'}</dd>
-                </div>
-                <div class="text-center">
-                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
-                        <Icon name="download" class="size-3" />
-                        <span>{t('common.downloads')}</span>
-                    </dt>
-                    <dd class="mt-0.5 truncate font-bold tabular-nums" title={String(item.totalDownloads)}>{formatDownloads(item.totalDownloads, lang)}</dd>
-                </div>
-                <div class="text-center">
-                    <dt class="flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle">
-                        <Icon name="list-ordered" class="size-3" />
-                        <span>{t('common.releases')}</span>
-                    </dt>
-                    <dd class="mt-0.5 font-bold tabular-nums">{item.releases.length}</dd>
-                </div>
+            <dl class:list={[
+                'detail-metrics',
+                isTemplate && 'detail-metrics-template'
+            ]}>
+                {(!isTemplate || authorLabel) && (
+                    <div>
+                        <dt>
+                            <Icon name="user" class="size-3" />
+                            <span>{t('common.author')}</span>
+                        </dt>
+                        <dd title={authors.join(', ')}>{authorLabel || '—'}</dd>
+                    </div>
+                )}
+                {!isTemplate && (
+                    <div>
+                        <dt>
+                            <Icon name="tag" class="size-3" />
+                            <span>{t('common.version')}</span>
+                        </dt>
+                        <dd class="tabular-nums">{version ? `v${version}` : (latest?.tag ?? '—')}</dd>
+                    </div>
+                )}
+                {(!isTemplate || license) && (
+                    <div>
+                        <dt>
+                            <Icon name="badge-check" class="size-3" />
+                            <span>{t('common.license')}</span>
+                        </dt>
+                        <dd>
+                            {license || '—'}
+                        </dd>
+                    </div>
+                )}
+                {!isTemplate && (
+                    <>
+                        <div>
+                            <dt>
+                                <Icon name="calendar" class="size-3" />
+                                <span>{t('common.updated')}</span>
+                            </dt>
+                            <dd>
+                                {latest && updated ? (
+                                    <time datetime={latest.publishedAt} data-relative-date={latest.publishedAt} title={updated}>{updated}</time>
+                                ) : '—'}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>
+                                <Icon name="download" class="size-3" />
+                                <span>{t('common.downloads')}</span>
+                            </dt>
+                            <dd class="tabular-nums" title={String(item.totalDownloads)}>{formatDownloads(item.totalDownloads, lang)}</dd>
+                        </div>
+                        <div>
+                            <dt>
+                                <Icon name="list-ordered" class="size-3" />
+                                <span>{t('common.releases')}</span>
+                            </dt>
+                            <dd class="detail-metric-count tabular-nums">{releases.length}</dd>
+                        </div>
+                    </>
+                )}
             </dl>
         </section>
 
-        <div class="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
-            <div class="min-w-0 space-y-10">
-                <section id="about">
-                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
-                        <Icon name="info" class="size-4 text-accent" />
-                        <span>{t('detail.about')}</span>
+        <div class="detail-columns">
+            <aside class="detail-aside">
+                <section class="detail-requirements">
+                    <h2 class="detail-heading detail-heading-centered">
+                        <Icon name="shield-check" class="size-4 text-accent" />
+                        <span>{t('detail.requirements')}</span>
                     </h2>
-                    <p class="mt-3 text-base leading-relaxed text-muted">{description}</p>
+                    <dl class="detail-compat">
+                        {compatibilityRows.map((row) => (
+                            <div>
+                                <dt>
+                                    <a class="detail-compat-link" href={row.href} target={row.external ? '_blank' : undefined} rel={row.external ? 'noopener noreferrer' : undefined} title={row.external ? t('common.openExternal') : undefined}>
+                                        <span class="detail-compat-icon">
+                                            <Icon name={row.icon} class="size-4 shrink-0" />
+                                        </span>
+                                        <span class="detail-compat-name">{row.label}</span>
+                                    </a>
+                                </dt>
+                                <dd>{row.value}</dd>
+                            </div>
+                        ))}
+                        {javaRequirement && <div class="detail-java">
+                            <dt>
+                                <a href={JAVA_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">
+                                    <Icon name="cpu" class="size-4 shrink-0 text-accent" />
+                                    <span>{t('common.java')}</span>
+                                    <Icon name="arrow-up-right" class="size-3" />
+                                </a>
+                            </dt>
+                            <dd>{javaRequirement}</dd>
+                        </div>}
+                    </dl>
+
+                    {requiredPlugins.length > 0 && (
+                        <div class="mt-5">
+                            <h3 class="detail-required-title">{t('catalog.requires')}</h3>
+                            <dl class="detail-libraries">
+                                {requiredPlugins.map((row) => (
+                                    <div>
+                                        <dt>
+                                            {row.href ? (
+                                                <a class="detail-library-name" href={row.href}>
+                                                    <Icon name="package" class="size-4 shrink-0" />
+                                                    <span class="detail-library-label">{row.label}</span>
+                                                    <Icon name="arrow-right" class="size-3 shrink-0" />
+                                                </a>
+                                            ) : (
+                                                <span class="detail-library-name">
+                                                    <Icon name="package" class="size-4 shrink-0 text-accent" />
+                                                    <span class="detail-library-label">{row.label}</span>
+                                                </span>
+                                            )}
+                                        </dt>
+                                        <dd>{row.value}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                        </div>
+                    )}
+                    <p class="detail-java-note">{t('detail.javaNote')}</p>
                 </section>
 
-                {sections.length > 0 && (
-                    <section id="documentation">
-                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
-                            <Icon name="book-open" class="size-4 text-accent" />
-                            <span>{t('detail.documentation')}</span>
+                {jar && (
+                    <section class="detail-file-panel">
+                        <h2 class="detail-heading detail-heading-file">
+                            <span class="inline-flex items-center gap-2">
+                                <Icon name="file-archive" class="size-4 text-accent" />
+                                {t('detail.file')}
+                            </span>
+                            <span class="detail-file-size">{formatBytes(jar.size, lang)}</span>
                         </h2>
-                        <div class="mt-4 space-y-7">
-                            {sections.map((section) => (
-                                <article>
-                                    <h3 class="text-lg font-bold tracking-tight">{section.title}</h3>
-                                    <div class="prose mt-2" set:html={renderMarkdown(section.markdown, { resolveLink })}></div>
-                                </article>
-                            ))}
-                        </div>
+                        <p class="detail-file-name">{jar.name}</p>
+                        {jar.sha256 ? (
+                            <details class="mt-4">
+                                <summary class="detail-sha-toggle">{t('common.sha256')}</summary>
+                                <div class="mt-3">
+                                    <ShaCopy sha={jar.sha256} lang={lang} />
+                                    <p class="detail-sha-note">{t('detail.shaNote')}</p>
+                                </div>
+                            </details>
+                        ) : (
+                            <p class="detail-sha-unavailable">{t('detail.shaUnavailable')}</p>
+                        )}
                     </section>
                 )}
+                {!official && <p class="detail-external-note">{t('detail.externalNotice')}</p>}
+            </aside>
 
+            <div class="detail-content">
                 {images.length > 0 && (
                     <section id="screenshots">
-                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                        <h2 class="detail-heading">
                             <Icon name="image" class="size-4 text-accent" />
                             <span>{t('detail.screenshots')}</span>
                         </h2>
@@ -373,7 +464,7 @@ const jsonLd = [
 
                 {videos.length > 0 && (
                     <section id="videos">
-                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                        <h2 class="detail-heading">
                             <Icon name="video" class="size-4 text-accent" />
                             <span>{t('detail.videos')}</span>
                         </h2>
@@ -383,60 +474,138 @@ const jsonLd = [
                     </section>
                 )}
 
-                <section id="notes">
-                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                {!isTemplate && (
+                    <section id="install" class="detail-install">
+                        <h2 class="detail-heading">
+                            <Icon name="wrench" class="size-4 text-accent" />
+                            <span>{t('detail.install')}</span>
+                        </h2>
+                        <ol class="detail-install-steps">
+                            {installSteps.map((key, index) => (
+                                <li>
+                                    <span class="detail-step-number">{index + 1}</span>
+                                    <span><Text text={t(key)} /></span>
+                                </li>
+                            ))}
+                        </ol>
+                        <a class="detail-link detail-install-link" href={localePath(lang, 'install/')}>
+                            <span>{t('detail.installGuide')}</span>
+                            <Icon name="arrow-right" class="size-4" />
+                        </a>
+                    </section>
+                )}
+
+                {latest && <section id="notes">
+                    <h2 class="detail-heading">
                         <Icon name="newspaper" class="size-4 text-accent" />
                         <span>{t('detail.notes')}</span>
                     </h2>
-                    {item.latest ? (
-                        <>
-                            <div class="mt-3 flex flex-wrap items-center gap-3 text-sm text-muted">
-                                <a class="font-semibold text-accent hover:text-accent-strong" href={item.latest.htmlUrl} target="_blank" rel="noopener noreferrer">{item.latest.tag}</a>
-                                <span>{formatDate(item.latest.publishedAt, lang)}</span>
-                            </div>
-                            <div class="prose mt-3" set:html={releaseNotes || `<p class="text-muted">${t('detail.noNotes')}</p>`}></div>
-                            {releaseNotes && <p class="mt-3 text-xs text-subtle">{t('detail.releaseNotesFromGithub')}</p>}
-                        </>
-                    ) : (
-                        <div class="mt-3 rounded-2xl border border-line bg-surface/50 p-4 text-sm text-muted">{t('detail.noRelease')}</div>
-                    )}
-                </section>
+                    <details class="detail-accordion mt-3">
+                        <summary class="detail-accordion-head">
+                            <span class="detail-release-heading">
+                                <span class="detail-release-tags">
+                                    <span class="detail-release-tag">{latest.tag}</span>
+                                    <Badge variant="muted" icon="circle-check">{t('detail.latestRelease')}</Badge>
+                                </span>
+                                <time class="detail-release-date" datetime={latest.publishedAt}>{updated}</time>
+                            </span>
+                            <span class="detail-toggle-icon" aria-hidden="true">
+                                <Icon name="chevron-down" class="detail-chevron" />
+                            </span>
+                        </summary>
+                        <div class="detail-release-content">
+                            {releaseNotes ? <div class="prose" set:html={releaseNotes}></div> : <p class="text-sm text-muted">{t('detail.noNotes')}</p>}
+                            <a class="detail-release-source" href={latest.htmlUrl} target="_blank" rel="noopener noreferrer">
+                                {t('detail.releaseNotesFromGithub')}
+                                <Icon name="arrow-up-right" class="size-3.5" />
+                            </a>
+                        </div>
+                    </details>
+                </section>}
 
-                {item.releases.length > 0 && (
+                {sections.length > 0 && (
+                    <section id="documentation">
+                        <h2 class="detail-heading">
+                            <Icon name="book-open" class="size-4 text-accent" />
+                            <span>{t('detail.documentation')}</span>
+                        </h2>
+                        <div class="mt-4 space-y-7">
+                            {sections.map((section) => (
+                                <article>
+                                    {section.title.trim() && <h3 class="detail-section-title">{section.title}</h3>}
+                                    <div class:list={['prose', section.title.trim() && 'mt-2']} set:html={renderMarkdown(section.markdown, { resolveLink, readme: true })}></div>
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+                )}
+
+                {releases.length > 0 && (
                     <section id="releases">
-                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
+                        <h2 class="detail-heading">
                             <Icon name="list-ordered" class="size-4 text-accent" />
                             <span>{t('detail.releaseHistory')}</span>
                         </h2>
-                        <ol class="mt-4 space-y-2">
-                            {item.releases.map((release) => {
-                                const jar = releaseJar(release);
+                        <ol class="mt-4 space-y-3">
+                            {releases.map((release) => {
+                                const releaseAsset = releaseJar(release);
+                                const isLatestRelease = release.tag === latest?.tag;
+                                const notes = !isLatestRelease && release.body.trim()
+                                    ? renderMarkdown(release.body, { resolveLink })
+                                    : '';
                                 return (
-                                    <li class="rounded-2xl border border-line bg-surface/50 p-4">
-                                        <div class="flex flex-wrap items-center gap-2">
-                                            <a class="text-sm font-semibold text-accent transition-colors hover:text-accent-strong" href={release.htmlUrl} target="_blank" rel="noopener noreferrer">
-                                                {release.tag}
-                                            </a>
-                                            {release === item.latest && (
-                                                <Badge variant="muted" icon="circle-check">{t('detail.latestRelease')}</Badge>
-                                            )}
-                                            {release.prerelease && (
-                                                <Badge variant="muted" icon="clock">{t('catalog.preRelease')}</Badge>
-                                            )}
-                                            <span class="ml-auto text-xs text-subtle">{formatDate(release.publishedAt, lang)}</span>
-                                        </div>
-                                        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-subtle">
-                                            {jar ? (
-                                                <a class="inline-flex items-center gap-1.5 font-medium text-muted transition-colors hover:text-accent" href={jar.url} download>
-                                                    <Icon name="download" class="size-3.5" />
-                                                    <span>{jar.name}</span>
-                                                </a>
-                                            ) : (
-                                                <span>{t('detail.noJar')}</span>
-                                            )}
-                                            {jar && <span>{formatBytes(jar.size, lang)}</span>}
-                                            {jar && <span>{t('detail.assetDownloads', { count: formatDownloads(jar.downloads, lang) })}</span>}
-                                        </div>
+                                    <li>
+                                        <details class="detail-accordion">
+                                            <summary class="detail-accordion-head">
+                                                <span class="detail-release-heading">
+                                                    <span class="detail-release-tags">
+                                                        <span class="detail-release-tag">{release.tag}</span>
+                                                        {isLatestRelease && (
+                                                            <Badge variant="muted" icon="circle-check">{t('detail.latestRelease')}</Badge>
+                                                        )}
+                                                        {release.prerelease && (
+                                                            <Badge variant="muted" icon="clock">{t('catalog.preRelease')}</Badge>
+                                                        )}
+                                                    </span>
+                                                    <time class="detail-release-date" datetime={release.publishedAt}>
+                                                        {formatDate(release.publishedAt, lang)}
+                                                    </time>
+                                                </span>
+                                                <span class="detail-toggle-icon" aria-hidden="true">
+                                                    <Icon name="chevron-down" class="detail-chevron" />
+                                                </span>
+                                            </summary>
+                                            <div class="detail-release-content space-y-4">
+                                                {releaseAsset ? (
+                                                    <div class="detail-release-file">
+                                                        <p class="detail-release-file-label">{t('detail.file')}</p>
+                                                        <p class="detail-release-file-name">{releaseAsset.name}</p>
+                                                        <div class="detail-release-file-stats">
+                                                            <span>{t('common.size')}: {formatBytes(releaseAsset.size, lang)}</span>
+                                                            <span>{assetDownloads(releaseAsset.downloads, lang, t)}</span>
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <p class="text-sm text-muted">{t('detail.noJar')}</p>
+                                                )}
+                                                <div class="detail-release-actions">
+                                                    {releaseAsset && (
+                                                        <Button href={releaseAsset.url} variant="secondary" size="sm" icon="download" download class="rounded-full">
+                                                            {t('common.download')}
+                                                        </Button>
+                                                    )}
+                                                    <Button href={release.htmlUrl} variant="ghost" size="sm" icon="github" external class="detail-release-github">
+                                                        {t('detail.openRelease')}
+                                                    </Button>
+                                                </div>
+                                                {isLatestRelease ? (
+                                                    <a class="detail-link" href="#notes">
+                                                        {t('detail.notes')}
+                                                        <Icon name="arrow-up-right" class="size-3.5" />
+                                                    </a>
+                                                ) : notes && <div class="prose" set:html={notes}></div>}
+                                            </div>
+                                        </details>
                                     </li>
                                 );
                             })}
@@ -444,136 +613,16 @@ const jsonLd = [
                     </section>
                 )}
             </div>
-
-            <aside class="space-y-4">
-                {item.jar && (
-                    <section class="rounded-3xl border border-line bg-surface/60 p-5">
-                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
-                            <Icon name="file-archive" class="size-4 text-accent" />
-                            <span>{t('detail.file')}</span>
-                        </h2>
-                        <a
-                            class="mt-3 block break-all font-mono text-xs text-muted transition-colors hover:text-accent"
-                            href={item.jar.url}
-                            download
-                            title={item.jar.name}
-                        >
-                            {item.jar.name}
-                            <Icon name="download" class="ml-1 inline size-3.5 align-[-2px]" />
-                        </a>
-                        <div class="mt-3 flex items-center justify-between gap-3 border-b border-dashed border-line pb-3 text-xs text-subtle">
-                            <span class="flex items-center gap-1.5"><Icon name="hard-drive" class="size-3.5" /> {t('common.size')}</span>
-                            <strong class="text-fg">{formatBytes(item.jar.size, lang)}</strong>
-                        </div>
-                        {item.jar.sha256 ? (
-                            <div class="mt-3">
-                                <ShaCopy sha={item.jar.sha256} lang={lang} />
-                                <p class="mt-2 text-xs leading-relaxed text-subtle">{t('detail.shaNote')}</p>
-                            </div>
-                        ) : (
-                            <p class="mt-3 text-xs leading-relaxed text-subtle">{t('detail.shaNote')}</p>
-                        )}
-                    </section>
-                )}
-
-                <section class="rounded-3xl border border-line bg-surface/60 p-5">
-                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
-                        <Icon name="shield-check" class="size-4 text-accent" />
-                        <span>{t('detail.requirements')}</span>
-                    </h2>
-                    <dl class="mt-3 space-y-2.5 text-sm">
-                        {dependencyRows.map((row) => (
-                            <div class="flex items-baseline justify-between gap-3 border-b border-dashed border-line pb-2.5 last:border-0 last:pb-0">
-                                <dt>
-                                    {row.href ? (
-                                        <a
-                                            class="inline-flex items-center gap-1.5 text-muted transition-colors hover:text-accent"
-                                            href={row.href}
-                                            target={row.external ? '_blank' : undefined}
-                                            rel={row.external ? 'noopener noreferrer' : undefined}
-                                        >
-                                            <Icon name={row.icon} class="size-3.5 shrink-0" />
-                                            <span>{row.label}</span>
-                                            <Icon name={row.external ? 'arrow-up-right' : 'arrow-right'} class="size-3" />
-                                        </a>
-                                    ) : (
-                                        <span class="inline-flex items-center gap-1.5 text-muted">
-                                            <Icon name={row.icon} class="size-3.5 shrink-0" />
-                                            <span>{row.label}</span>
-                                        </span>
-                                    )}
-                                </dt>
-                                <dd class="text-right font-semibold">{row.value}</dd>
-                            </div>
-                        ))}
-                        <div class="flex items-baseline justify-between gap-3 border-b border-dashed border-line pb-2.5 last:border-0 last:pb-0">
-                            <dt>
-                                <a class="inline-flex items-center gap-1.5 text-muted transition-colors hover:text-accent" href={JAVA_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">
-                                    <Icon name="cpu" class="size-3.5 shrink-0" />
-                                    <span>{t('common.java')}</span>
-                                    <Icon name="arrow-up-right" class="size-3" />
-                                </a>
-                            </dt>
-                            <dd class="text-right font-semibold">25+</dd>
-                        </div>
-                    </dl>
-                </section>
-
-                <section class="rounded-3xl border border-line bg-surface/60 p-5">
-                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
-                        <Icon name="wrench" class="size-4 text-accent" />
-                        <span>{t('detail.install')}</span>
-                    </h2>
-                    <ol class="mt-3 space-y-2.5 text-sm text-muted">
-                        {installSteps.map((key, index) => (
-                            <li class="flex gap-2.5">
-                                <span class="grid size-5 shrink-0 place-items-center rounded-full border border-line-strong bg-surface-2 text-[0.65rem] font-bold text-fg">{index + 1}</span>
-                                <span><Text text={t(key)} /></span>
-                            </li>
-                        ))}
-                    </ol>
-                    <a class="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-accent transition-colors hover:text-accent-strong" href={localePath(lang, 'install/')}>
-                        <span>{t('detail.installGuide')}</span>
-                        <Icon name="arrow-right" class="size-4" />
-                    </a>
-                </section>
-
-                <section class="rounded-3xl border border-line bg-surface/60 p-5">
-                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg">
-                        <Icon name="link" class="size-4 text-accent" />
-                        <span>{t('detail.links')}</span>
-                    </h2>
-                    <ul class="mt-2 space-y-0.5">
-                        {links.map((link) => (
-                            <li>
-                                <a
-                                    class="flex items-center gap-2 border-b border-dashed border-line py-2 text-sm text-muted transition-colors last:border-0 hover:text-accent"
-                                    href={link.href}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                >
-                                    <Icon name={link.icon} class="size-4 shrink-0" />
-                                    <span class="min-w-0 flex-1 truncate">{link.label}</span>
-                                    <Icon name="arrow-up-right" class="size-3.5 shrink-0 opacity-60" />
-                                </a>
-                            </li>
-                        ))}
-                    </ul>
-                </section>
-
-            </aside>
         </div>
 
         {related.length > 0 && (
-            <section class="mt-12 border-t border-line pt-8">
-                <h2 class="flex items-center gap-2 text-lg font-bold tracking-tight">
+            <section class="detail-related">
+                <h2 class="detail-related-title">
                     <Icon name="layers" class="size-5 text-accent" />
                     <span>{t('detail.related')}</span>
                 </h2>
                 <div class="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                    {related.map((relatedItem, index) => (
-                        <PluginCard item={relatedItem} lang={lang} order={index} />
-                    ))}
+                    <RelatedCards items={related} lang={lang} />
                 </div>
             </section>
         )}

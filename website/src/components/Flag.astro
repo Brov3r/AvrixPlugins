@@ -6,11 +6,11 @@ interface Props {
     class?: string;
 }
 
-const { code, class: className = 'h-3.5 w-5' } = Astro.props;
+const { code, class: className = 'flag-size' } = Astro.props;
 const src = flagUrl(code);
 ---
 
-<span class:list={['relative grid shrink-0 place-items-center overflow-hidden rounded-[3px] bg-surface-3 text-[0.5rem] font-bold uppercase text-subtle ring-1 ring-black/25', className]} aria-hidden="true">
+<span class:list={['locale-flag', className]} aria-hidden="true">
     <span>{code}</span>
-    {src && <img class="absolute inset-0 h-full w-full object-cover" src={src} alt="" loading="lazy" decoding="async" onerror="this.remove()" />}
+    {src && <img class="flag-image" src={src} alt="" loading="lazy" decoding="async" onerror="this.remove()" />}
 </span>

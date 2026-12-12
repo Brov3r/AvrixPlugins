@@ -1,5 +1,6 @@
 ---
 import Icon from './Icon.astro';
+import '../styles/dropdown.css';
 
 interface DropdownOption {
     value: string;
@@ -30,6 +31,7 @@ const {
 } = Astro.props;
 
 const selected = options.find((option) => option.value === value) ?? options[0];
+const listboxId = `dropdown-${name}-${crypto.randomUUID()}`;
 ---
 
 <div
@@ -42,47 +44,51 @@ const selected = options.find((option) => option.value === value) ?? options[0];
         <span class="mb-1.5 block text-[0.68rem] font-bold uppercase tracking-wider text-subtle">{label}</span>
     )}
 
-    <details class="group relative" data-dropdown-details>
+    <details class="group/dropdown relative" data-dropdown-details>
         <summary
-            class="flex h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-full border border-line bg-surface-2 px-4 text-sm text-fg transition-colors hover:border-line-strong"
-            aria-label={ariaLabel ?? label ?? name}
+            class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-full border border-line bg-surface-2 px-4 py-2 text-sm text-fg transition-colors hover:border-line-strong"
+            aria-label={`${ariaLabel ?? label ?? name}: ${selected?.label ?? value}`}
+            data-dropdown-trigger-label={ariaLabel ?? label ?? name}
             aria-haspopup="listbox"
+            aria-controls={listboxId}
+            aria-expanded="false"
         >
             <span class="flex min-w-0 items-center gap-2">
                 {icon && <Icon name={icon} class="size-4 shrink-0 text-subtle" />}
-                <span class="truncate" data-dropdown-label>{selected?.label ?? value}</span>
+                <span class="break-words [overflow-wrap:anywhere]" data-dropdown-label>{selected?.label ?? value}</span>
             </span>
-            <Icon name="chevron-down" class="size-4 shrink-0 text-subtle transition-transform duration-200 group-open:rotate-180" />
+            <Icon name="chevron-down" class="size-4 shrink-0 text-subtle transition-transform duration-200 group-open/dropdown:rotate-180" />
         </summary>
 
         <div
             class:list={[
-                'absolute top-full z-50 mt-2 max-h-64 w-max min-w-full max-w-[16rem] overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-2xl shadow-black/40',
+                'absolute top-full z-50 mt-2 max-h-64 w-max min-w-full max-w-[min(16rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-1.5 shadow-2xl shadow-black/40',
                 align === 'right' ? 'right-0' : 'left-0'
             ]}
             role="listbox"
+            id={listboxId}
             aria-label={ariaLabel ?? label ?? name}
         >
             {options.map((option) => (
                 <button
                     type="button"
-                    class="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm text-muted transition-colors hover:bg-surface-2 hover:text-fg"
                     role="option"
                     aria-selected={option.value === selected?.value ? 'true' : 'false'}
+                    tabindex="-1"
                     data-dropdown-option
                     data-value={option.value}
                     data-label={option.label}
                 >
-                    <span class="flex min-w-0 items-center gap-2">
-                        <span class="truncate">{option.label}</span>
-                        {option.count !== undefined && (
-                            <span class="rounded-full bg-white/5 px-1.5 py-0.5 text-[0.65rem] font-bold tabular-nums text-subtle">
-                                {option.count}
-                            </span>
-                        )}
-                    </span>
+                    {option.count === undefined ? (
+                        <span class="dd-label">{option.label}</span>
+                    ) : (
+                        <span class="dd-row">
+                            <span class="dd-label">{option.label}</span>
+                            <span class="dd-count">{option.count}</span>
+                        </span>
+                    )}
                     <span data-dropdown-check hidden={option.value !== selected?.value}>
-                        <Icon name="check" class="size-4 shrink-0 text-accent" />
+                        <Icon name="check" class="dd-check" />
                     </span>
                 </button>
             ))}
@@ -91,24 +97,91 @@ const selected = options.find((option) => option.value === value) ?? options[0];
 </div>
 
 <script>
+    const typeahead = new WeakMap<HTMLElement, { text: string; time: number }>();
+    const getOptions = (root: HTMLElement) => Array.from(
+        root.querySelectorAll<HTMLButtonElement>('[data-dropdown-option]:not(:disabled)')
+    );
+
+    const positionList = (details: HTMLDetailsElement) => {
+        const list = details.querySelector<HTMLElement>('[role="listbox"]');
+        if (!details.open || !list) return;
+        const trigger = details.getBoundingClientRect();
+        const width = document.documentElement.clientWidth;
+        const height = window.visualViewport?.height ?? window.innerHeight;
+        const availableWidth = Math.max(0, width - 32);
+        list.style.minWidth = `${Math.min(trigger.width, availableWidth)}px`;
+        list.style.maxWidth = `${Math.min(Math.max(256, trigger.width), availableWidth)}px`;
+        list.style.left = '';
+        list.style.right = '';
+
+        // Keep either alignment inside the viewport, including narrow sort and
+        // page-size controls near a phone's edge.
+        const bounds = list.getBoundingClientRect();
+        const left = Math.max(16, Math.min(bounds.left, width - bounds.width - 16));
+        list.style.left = `${left - trigger.left}px`;
+        list.style.right = 'auto';
+
+        const below = height - trigger.bottom - 24;
+        const above = trigger.top - 24;
+        const openAbove = below < Math.min(list.scrollHeight, 176) && above > below;
+        list.style.top = openAbove ? 'auto' : '100%';
+        list.style.bottom = openAbove ? '100%' : 'auto';
+        list.style.marginTop = openAbove ? '0' : '8px';
+        list.style.marginBottom = openAbove ? '8px' : '0';
+        list.style.maxHeight = `${Math.max(0, Math.min(256, openAbove ? above : below))}px`;
+    };
+
+    const close = (details: HTMLDetailsElement, restoreFocus = false) => {
+        const summary = details.querySelector<HTMLElement>('summary');
+        const focusedOption = details.querySelector('[data-dropdown-option]:focus');
+        details.open = false;
+        summary?.setAttribute('aria-expanded', 'false');
+        if (restoreFocus || focusedOption) summary?.focus({ preventScroll: true });
+        const root = details.closest<HTMLElement>('[data-dropdown]');
+        if (root) typeahead.delete(root);
+    };
+
+    const focusOption = (root: HTMLElement, option: HTMLButtonElement | undefined) => {
+        if (!option) return;
+        const details = root.querySelector<HTMLDetailsElement>('[data-dropdown-details]');
+        if (details) positionList(details);
+        const previous = root.querySelector<HTMLButtonElement>('[data-dropdown-option][tabindex="0"]');
+        if (previous !== option) {
+            if (previous) previous.tabIndex = -1;
+            option.tabIndex = 0;
+        }
+        option.focus({ preventScroll: true });
+        option.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+
     const setValue = (root: HTMLElement, value: string) => {
         const details = root.querySelector<HTMLDetailsElement>('[data-dropdown-details]');
         const label = root.querySelector<HTMLElement>('[data-dropdown-label]');
-        const options = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-dropdown-option]'));
-        const option = options.find((item) => item.dataset.value === value) ?? options[0];
+        const option = root.querySelector<HTMLButtonElement>(`[data-dropdown-option][data-value="${CSS.escape(value)}"]`)
+            ?? root.querySelector<HTMLButtonElement>('[data-dropdown-option]');
         if (!option) return;
 
-        root.dataset.dropdownValue = option.dataset.value ?? value;
-        if (label) label.textContent = option.dataset.label ?? option.textContent?.trim() ?? '';
-
-        for (const item of options) {
-            const active = item === option;
-            item.setAttribute('aria-selected', String(active));
-            const check = item.querySelector<HTMLElement>('[data-dropdown-check]');
-            if (check) check.hidden = !active;
+        const nextValue = option.dataset.value ?? value;
+        const nextLabel = option.dataset.label ?? option.textContent?.trim() ?? '';
+        if (root.dataset.dropdownValue !== nextValue) root.dataset.dropdownValue = nextValue;
+        if (label && label.textContent !== nextLabel) label.textContent = nextLabel;
+        const summary = details?.querySelector<HTMLElement>('summary');
+        if (summary) {
+            const ariaLabel = `${summary.dataset.dropdownTriggerLabel ?? ''}: ${option.dataset.label ?? ''}`;
+            if (summary.getAttribute('aria-label') !== ariaLabel) summary.setAttribute('aria-label', ariaLabel);
         }
 
-        if (details) details.open = false;
+        const previous = root.querySelector<HTMLButtonElement>('[data-dropdown-option][aria-selected="true"]');
+        if (previous !== option) {
+            previous?.setAttribute('aria-selected', 'false');
+            const previousCheck = previous?.querySelector<HTMLElement>('[data-dropdown-check]');
+            if (previousCheck && !previousCheck.hidden) previousCheck.hidden = true;
+            option.setAttribute('aria-selected', 'true');
+            const nextCheck = option.querySelector<HTMLElement>('[data-dropdown-check]');
+            if (nextCheck?.hidden) nextCheck.hidden = false;
+        }
+
+        if (details) close(details);
     };
 
     document.addEventListener('click', (event) => {
@@ -120,6 +193,7 @@ const selected = options.find((option) => option.value === value) ?? options[0];
 
             if (option && root) {
                 setValue(root, option.dataset.value ?? '');
+                root.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
                 root.dispatchEvent(new CustomEvent('dropdown:change', {
                     bubbles: true,
                     detail: {
@@ -133,15 +207,96 @@ const selected = options.find((option) => option.value === value) ?? options[0];
 
         for (const details of document.querySelectorAll<HTMLDetailsElement>('[data-dropdown-details]')) {
             const root = details.closest<HTMLElement>('[data-dropdown]');
-            if (root && target instanceof Node && !root.contains(target)) details.open = false;
+            if (root && target instanceof Node && !root.contains(target)) close(details);
+        }
+    });
+
+    document.addEventListener('toggle', (event) => {
+        const details = event.target;
+        if (!(details instanceof HTMLDetailsElement) || !details.matches('[data-dropdown-details]')) return;
+        const root = details.closest<HTMLElement>('[data-dropdown]');
+        details.querySelector('summary')?.setAttribute('aria-expanded', String(details.open));
+        if (!root || !details.open) return;
+        positionList(details);
+
+        for (const other of document.querySelectorAll<HTMLDetailsElement>('[data-dropdown-details]')) {
+            if (other !== details && other.open) close(other);
+        }
+
+        if (document.activeElement === details.querySelector('summary')) {
+            const options = getOptions(root);
+            focusOption(root, options.find((item) => item.getAttribute('aria-selected') === 'true') ?? options[0]);
+        }
+    }, true);
+
+    document.addEventListener('focusin', (event) => {
+        if (!(event.target instanceof Node)) return;
+        for (const details of document.querySelectorAll<HTMLDetailsElement>('[data-dropdown-details][open]')) {
+            if (!details.contains(event.target)) close(details);
         }
     });
 
     document.addEventListener('keydown', (event) => {
-        if (event.key !== 'Escape') return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        if (event.key === 'Escape') {
+            const opened = document.querySelector<HTMLDetailsElement>('[data-dropdown-details][open]');
+            if (opened) {
+                event.preventDefault();
+                close(opened, true);
+                return;
+            }
+        }
+        const root = target.closest<HTMLElement>('[data-dropdown]');
+        const details = root?.querySelector<HTMLDetailsElement>('[data-dropdown-details]');
+        if (!root || !details) return;
 
-        for (const details of document.querySelectorAll<HTMLDetailsElement>('[data-dropdown-details]')) {
-            details.open = false;
+        if (event.key === 'Tab' && details.open) {
+            // Let the browser move from the trigger to the next/previous control,
+            // rather than leaving focus in a now-hidden option.
+            close(details, true);
+            return;
+        }
+
+        const options = getOptions(root);
+        if (!options.length) return;
+        const index = options.findIndex((option) => option === target);
+        const selected = options.findIndex((option) => option.getAttribute('aria-selected') === 'true');
+        const wasOpen = details.open;
+
+        if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+            event.preventDefault();
+            details.open = true;
+            details.querySelector('summary')?.setAttribute('aria-expanded', 'true');
+            const next = event.key === 'Home' ? 0
+                : event.key === 'End' ? options.length - 1
+                : !wasOpen || index < 0 ? (selected >= 0 ? selected : event.key === 'ArrowUp' ? options.length - 1 : 0)
+                : event.key === 'ArrowDown' ? (index + 1) % options.length
+                : (index - 1 + options.length) % options.length;
+            focusOption(root, options[next]);
+            return;
+        }
+
+        if ((event.key === 'Enter' || event.key === ' ') && index >= 0) {
+            event.preventDefault();
+            options[index].click();
+            return;
+        }
+
+        if (event.key.length !== 1 || event.key === ' ' || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+        event.preventDefault();
+        const previous = typeahead.get(root);
+        const character = event.key.toLocaleLowerCase();
+        const text = previous && performance.now() - previous.time < 700 ? previous.text + character : character;
+        typeahead.set(root, { text, time: performance.now() });
+        const prefix = [...text].every((letter) => letter === character) ? character : text;
+        const start = prefix.length === 1 ? index + 1 : Math.max(index, 0);
+        const match = options.map((_, offset) => options[(start + offset + options.length) % options.length])
+            .find((option) => (option.dataset.label ?? '').trim().toLocaleLowerCase().startsWith(prefix));
+        if (match) {
+            details.open = true;
+            details.querySelector('summary')?.setAttribute('aria-expanded', 'true');
+            focusOption(root, match);
         }
     });
 
@@ -151,6 +306,15 @@ const selected = options.find((option) => option.value === value) ?? options[0];
             ? event.target.closest<HTMLElement>('[data-dropdown]')
             : null;
 
-        if (root && detail?.value) setValue(root, detail.value);
+        if (root && typeof detail?.value === 'string') setValue(root, detail.value);
     });
+
+    const repositionLists = () => {
+        for (const details of document.querySelectorAll<HTMLDetailsElement>('[data-dropdown-details][open]')) {
+            positionList(details);
+        }
+    };
+    window.addEventListener('resize', repositionLists);
+    window.addEventListener('scroll', repositionLists, { passive: true });
+    window.visualViewport?.addEventListener('resize', repositionLists);
 </script>

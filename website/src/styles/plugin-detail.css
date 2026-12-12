@@ -1,0 +1,349 @@
+@reference './global.css';
+
+.detail-page {
+    @apply mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10;
+}
+
+.detail-nav {
+    @apply mb-5 flex items-center justify-between gap-3 text-sm text-muted;
+}
+
+.detail-back {
+    @apply inline-flex min-h-11 items-center gap-2 transition-colors hover:text-fg;
+}
+
+.detail-hero {
+    @apply relative rounded-3xl border border-line bg-surface/70 p-5 sm:p-6;
+}
+
+.detail-glow {
+    @apply pointer-events-none absolute inset-0 rounded-3xl;
+}
+
+.detail-identity {
+    @apply relative flex items-start gap-4;
+}
+
+.detail-avatar {
+    @apply relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-2xl border text-xl font-extrabold sm:size-16;
+}
+
+.detail-avatar > img {
+    @apply absolute inset-0 size-full object-cover;
+}
+
+.detail-identity-main {
+    @apply min-w-0 flex-1;
+}
+
+.detail-badges {
+    @apply flex flex-wrap gap-1.5;
+}
+
+.detail-title {
+    @apply mt-2 break-words text-2xl font-extrabold tracking-tight sm:text-3xl;
+}
+
+.detail-intro {
+    @apply relative mt-3 max-w-3xl;
+}
+
+.detail-actions {
+    @apply relative mt-4 flex flex-wrap items-start gap-2;
+}
+
+.detail-primary-action {
+    @apply w-full rounded-full sm:w-auto;
+}
+
+.detail-download-version {
+    @apply text-xs font-medium opacity-75;
+}
+
+.detail-unavailable {
+    @apply cursor-not-allowed opacity-60;
+}
+
+.detail-more {
+    @apply sm:relative;
+}
+
+.detail-more-trigger {
+    @apply flex min-h-11 cursor-pointer list-none rounded-full;
+}
+
+.detail-more-links {
+    @apply absolute left-0 top-full z-[80] mt-2 w-64 max-w-[calc(100vw-3rem)] rounded-2xl border border-line bg-surface p-1.5 shadow-2xl shadow-black/40 sm:left-auto sm:right-0;
+}
+
+.detail-more-link {
+    @apply flex min-h-11 items-center gap-2 rounded-full px-3 py-2.5 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-fg;
+}
+
+.detail-metrics {
+    @apply relative mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-line pt-5;
+}
+
+.detail-metrics:not(.detail-metrics-template) {
+    @apply sm:grid-cols-3 xl:grid-cols-6;
+}
+
+.detail-metrics-template {
+    @apply mx-auto sm:max-w-md;
+}
+
+.detail-metrics > div {
+    @apply text-center;
+}
+
+.detail-metrics dt {
+    @apply flex items-center justify-center gap-1.5 text-[0.68rem] font-bold uppercase tracking-wider text-subtle;
+}
+
+.detail-metrics dd {
+    @apply mt-0.5 font-bold text-fg;
+}
+
+.detail-metrics dd:not(.detail-metric-count) {
+    @apply truncate;
+}
+
+.detail-columns {
+    @apply mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start;
+}
+
+.detail-aside {
+    @apply min-w-0 space-y-4 lg:col-start-2 lg:row-start-1;
+}
+
+.detail-requirements {
+    @apply rounded-3xl bg-surface/60 p-5;
+}
+
+.detail-heading {
+    @apply flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-fg;
+}
+
+.detail-heading-centered {
+    @apply justify-center text-center;
+}
+
+.detail-heading-file {
+    @apply justify-between gap-3;
+}
+
+.detail-compat {
+    @apply mt-4 grid grid-cols-2 gap-3 text-center text-sm;
+}
+
+.detail-compat > div:not(.detail-java) {
+    @apply flex min-w-0 flex-col justify-between rounded-2xl bg-surface-2/60 px-2 py-4;
+}
+
+.detail-compat-link {
+    @apply flex flex-col items-center gap-2 rounded-xl text-muted transition-colors hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent;
+}
+
+.detail-compat-icon {
+    @apply grid size-9 place-items-center rounded-full bg-surface text-accent;
+}
+
+.detail-compat-name {
+    @apply text-xs font-medium leading-relaxed;
+}
+
+.detail-compat > div:not(.detail-java) > dd {
+    @apply mt-2 break-words font-bold leading-relaxed text-fg;
+}
+
+.detail-java {
+    @apply col-span-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl bg-surface-2/40 px-3 py-3;
+}
+
+.detail-java a {
+    @apply inline-flex items-center gap-1.5 text-muted transition-colors hover:text-accent;
+}
+
+.detail-java dd {
+    @apply font-bold text-fg;
+}
+
+.detail-required-title {
+    @apply text-center text-xs font-bold text-muted;
+}
+
+.detail-libraries {
+    @apply mt-3 grid gap-2 text-center text-sm sm:grid-cols-2 lg:grid-cols-1;
+}
+
+.detail-libraries > div {
+    @apply min-w-0 rounded-2xl bg-surface-2/60 px-3 py-3;
+}
+
+.detail-libraries dt {
+    @apply break-words;
+}
+
+.detail-libraries dd {
+    @apply mt-1 break-words font-bold leading-relaxed text-fg;
+}
+
+.detail-library-name {
+    @apply inline-flex max-w-full items-center justify-center gap-2;
+}
+
+a.detail-library-name {
+    @apply font-semibold text-accent transition-colors hover:text-accent-strong;
+}
+
+span.detail-library-name {
+    @apply font-medium text-muted;
+}
+
+.detail-library-label {
+    @apply min-w-0 break-words;
+}
+
+.detail-java-note {
+    @apply mx-auto mt-4 max-w-sm text-center text-xs leading-relaxed text-subtle;
+}
+
+.detail-file-panel {
+    @apply rounded-3xl border border-line bg-surface/60 p-5;
+}
+
+.detail-file-size {
+    @apply shrink-0 font-normal tracking-normal text-muted;
+}
+
+.detail-file-name {
+    @apply mt-3 break-all font-mono text-xs leading-relaxed text-muted;
+}
+
+.detail-sha-toggle {
+    @apply flex min-h-11 cursor-pointer items-center text-xs font-semibold text-muted hover:text-fg;
+}
+
+.detail-sha-note {
+    @apply mt-2 text-xs leading-relaxed text-subtle;
+}
+
+.detail-sha-unavailable {
+    @apply mt-3 text-xs text-subtle;
+}
+
+.detail-external-note {
+    @apply px-1 text-xs leading-relaxed text-muted;
+}
+
+.detail-content {
+    @apply min-w-0 space-y-8 lg:col-start-1 lg:row-start-1;
+}
+
+.detail-install {
+    @apply rounded-3xl border border-line bg-surface/50 p-5;
+}
+
+.detail-install-steps {
+    @apply mt-4 space-y-3 text-sm leading-relaxed text-muted;
+}
+
+.detail-install-steps > li {
+    @apply flex gap-2.5;
+}
+
+.detail-step-number {
+    @apply mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border border-line-strong bg-surface-2 text-[0.65rem] font-bold text-fg;
+}
+
+.detail-link {
+    @apply inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:text-accent-strong;
+}
+
+.detail-install-link {
+    @apply mt-4 transition-colors;
+}
+
+.detail-accordion {
+    @apply rounded-3xl bg-surface/70 open:bg-surface;
+}
+
+.detail-accordion-head {
+    @apply flex min-h-20 cursor-pointer list-none items-center gap-3 rounded-3xl p-4 hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-5;
+}
+
+.detail-accordion-head::-webkit-details-marker {
+    display: none;
+}
+
+.detail-release-heading {
+    @apply flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-2;
+}
+
+.detail-release-tags {
+    @apply flex min-w-0 flex-wrap items-center gap-2;
+}
+
+.detail-release-tag {
+    @apply break-all text-sm font-bold text-fg;
+}
+
+.detail-release-date {
+    @apply shrink-0 text-xs text-muted;
+}
+
+.detail-toggle-icon {
+    @apply grid size-9 shrink-0 place-items-center rounded-full bg-surface-2 text-fg;
+}
+
+.detail-chevron {
+    @apply size-5 motion-safe:transition-transform motion-safe:duration-200;
+}
+
+.detail-accordion[open] > .detail-accordion-head .detail-chevron {
+    @apply rotate-180;
+}
+
+.detail-release-content {
+    @apply px-4 pb-5 pt-1 sm:px-5;
+}
+
+.detail-release-source {
+    @apply mt-4 inline-flex items-center gap-1.5 text-xs text-accent hover:text-accent-strong;
+}
+
+.detail-section-title {
+    @apply text-lg font-bold tracking-tight;
+}
+
+.detail-release-file {
+    @apply rounded-2xl bg-surface-2/60 p-3;
+}
+
+.detail-release-file-label {
+    @apply text-xs font-semibold text-subtle;
+}
+
+.detail-release-file-name {
+    @apply mt-1 break-all font-mono text-xs leading-relaxed text-fg;
+}
+
+.detail-release-file-stats {
+    @apply mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted;
+}
+
+.detail-release-actions {
+    @apply flex flex-wrap gap-2;
+}
+
+.detail-release-github {
+    @apply max-w-full rounded-full whitespace-normal text-left;
+}
+
+.detail-related {
+    @apply mt-12 border-t border-line pt-8;
+}
+
+.detail-related-title {
+    @apply flex items-center gap-2 text-lg font-bold tracking-tight;
+}

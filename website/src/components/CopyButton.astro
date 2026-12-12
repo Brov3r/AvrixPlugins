@@ -8,27 +8,123 @@ interface Props {
     class?: string;
 }
 
-const { value, lang, class: className = 'size-8' } = Astro.props;
+const { value, lang, class: className = '' } = Astro.props;
 const t = createTranslator(lang);
 ---
 
 <button
     type="button"
-    class:list={['inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface-2/90 px-2 text-subtle transition-colors duration-200 hover:text-fg', className]}
+    class:list={['inline-flex min-h-11 min-w-11 max-w-full w-auto shrink-0 items-center justify-center gap-1.5 rounded-full bg-surface-2/90 px-3 py-2 text-sm text-subtle transition-colors duration-200 hover:text-fg', className]}
     data-code-copy
     data-code={value}
     data-copy-label={t('common.copy')}
     data-copied-label={t('common.copied')}
+    data-failed-label={t('common.copyFailed')}
     aria-label={t('common.copy')}
     title={t('common.copy')}
 >
-    <span data-code-icon="copy"><Icon name="copy" class="size-4" /></span>
-    <span class="hidden" data-code-icon="check"><Icon name="check" class="size-4 text-success" /></span>
-    <span class="hidden whitespace-nowrap text-[0.68rem] font-bold text-success" data-code-text>{t('common.copied')}</span>
-    <span class="sr-only" data-code-label>{t('common.copy')}</span>
+    <span class="flex shrink-0 items-center justify-center" data-code-icon="copy"><Icon name="copy" class="size-4" /></span>
+    <span class="hidden flex shrink-0 items-center justify-center" data-code-icon="check"><Icon name="check" class="size-4 text-success" /></span>
+    <span class="hidden min-w-0 whitespace-normal text-sm font-semibold text-success [overflow-wrap:anywhere]" data-code-text>{t('common.copied')}</span>
+    <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-code-label></span>
 </button>
+<span class="hidden basis-full py-1 pr-2 text-xs leading-relaxed text-warning" data-copy-error role="status"></span>
+
+<script>
+    const resetTimers = new WeakMap<HTMLButtonElement, number>();
+    const pending = new WeakSet<HTMLButtonElement>();
+
+    function legacyCopy(value: string): void {
+        const focused = document.activeElement;
+        const selection = document.getSelection();
+        const ranges = selection
+            ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange())
+            : [];
+        const input = document.createElement('textarea');
+        input.value = value;
+        input.readOnly = true;
+        input.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+        document.body.append(input);
+        try {
+            input.select();
+            if (!document.execCommand('copy')) throw new Error('Clipboard copy was rejected');
+        } finally {
+            input.remove();
+            if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+            selection?.removeAllRanges();
+            for (const range of ranges) selection?.addRange(range);
+        }
+    }
+
+    document.addEventListener('click', async (event) => {
+        if (!(event.target instanceof Element)) return;
+        const button = event.target.closest<HTMLButtonElement>('[data-code-copy]');
+        if (!button || pending.has(button)) return;
+        pending.add(button);
+        window.clearTimeout(resetTimers.get(button));
+
+        const label = button.querySelector<HTMLElement>('[data-code-label]');
+        const errorText = button.nextElementSibling;
+        const copyIcon = button.querySelector<HTMLElement>('[data-code-icon="copy"]');
+        const checkIcon = button.querySelector<HTMLElement>('[data-code-icon="check"]');
+        const copiedText = button.querySelector<HTMLElement>('[data-code-text]');
+        const copyLabel = button.dataset.copyLabel ?? '';
+        const reset = () => {
+            delete button.dataset.copied;
+            copyIcon?.classList.remove('hidden');
+            checkIcon?.classList.add('hidden');
+            copiedText?.classList.add('hidden');
+            button.setAttribute('aria-label', copyLabel);
+            button.title = copyLabel;
+            if (label) label.textContent = '';
+        };
+        reset();
+        if (errorText instanceof HTMLElement && errorText.hasAttribute('data-copy-error')) {
+            errorText.classList.add('hidden');
+        }
+
+        try {
+            const value = button.dataset.code ?? '';
+            try {
+                if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
+                await navigator.clipboard.writeText(value);
+            } catch {
+                legacyCopy(value);
+            }
+
+            if (!button.isConnected) return;
+            const message = button.dataset.copiedLabel ?? '';
+            if (label) label.textContent = message;
+            copyIcon?.classList.add('hidden');
+            checkIcon?.classList.remove('hidden');
+            copiedText?.classList.remove('hidden');
+            button.dataset.copied = 'true';
+            button.setAttribute('aria-label', message);
+            button.title = message;
+            resetTimers.set(button, window.setTimeout(() => {
+                reset();
+                resetTimers.delete(button);
+            }, 1800));
+        } catch (error) {
+            const message = button.dataset.failedLabel ?? '';
+            button.setAttribute('aria-label', message);
+            button.title = message;
+            if (errorText instanceof HTMLElement && errorText.hasAttribute('data-copy-error')) {
+                errorText.textContent = message;
+                errorText.classList.remove('hidden');
+            }
+            console.warn('Could not copy text to the clipboard', error);
+        } finally {
+            pending.delete(button);
+        }
+    });
+</script>
 
 <style>
+    [data-code-copy][data-copied="true"] {
+        background: color-mix(in srgb, var(--color-success) 12%, var(--color-surface-2));
+    }
+
     @keyframes copy-button-pop {
         0% {
             transform: scale(0.94);

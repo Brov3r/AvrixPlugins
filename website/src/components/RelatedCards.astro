@@ -1,0 +1,168 @@
+---
+import { getSnapshot, type CatalogItem } from '../lib/catalog';
+import { compactCard } from '../lib/catalog-cards';
+import { pluginRoute } from '../lib/catalog-shared';
+import { cachedDependencyNames } from '../lib/dependency-names.server';
+import { createTranslator, localePath, type Lang } from '../lib/i18n';
+import { readmePreview } from '../lib/plugin-text';
+
+interface Props {
+    items: CatalogItem[];
+    lang: Lang;
+}
+
+const { items, lang } = Astro.props;
+const t = createTranslator(lang);
+const cards = items.map((item) => {
+    const card = compactCard(item);
+    // Escaping an attribute does not make an executable URL safe.
+    const url = card.jar?.url ?? '';
+    const safeDownload = /^https?:\/\//i.test(url) && URL.canParse(url);
+    return safeDownload ? card : { ...card, jar: null };
+});
+const names = cachedDependencyNames(getSnapshot().items);
+const displayedDependencies = new Set(cards.flatMap((item) => (
+    Object.keys(item.plugin.metadata?.dependencies ?? {})
+        .filter((id) => !['project-zomboid', 'avrix-loader', 'java'].includes(id))
+)));
+const dependencyNames = [...displayedDependencies]
+    .filter((id) => names.has(id))
+    .map((id) => [id, names.get(id)!]);
+// JSON lives in a raw-text element: HTML entities would corrupt its values.
+const payload = JSON.stringify({ lang, items: cards, dependencyNames })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+---
+
+<div data-related-cards style="display: contents">
+    {cards.map((item) => {
+        const href = localePath(lang, pluginRoute(item));
+        const intro = readmePreview(item);
+        return (
+            <article class="card">
+                <h3>
+                    <a href={href}>{item.plugin.name}</a>
+                </h3>
+                {intro && <p>{intro}</p>}
+                <footer>
+                    {item.jar && item.latest && (
+                        <a class="btn btn-primary btn-sm" href={item.jar.url} data-download-id={item.id} download>
+                            {t('common.download')}
+                        </a>
+                    )}
+                    <a class="btn btn-secondary btn-sm" href={href}>{t('common.details')}</a>
+                </footer>
+            </article>
+        );
+    })}
+    <script type="application/json" data-related-payload set:html={payload} />
+</div>
+
+<style is:global>
+    [data-related-cards] > .card {
+        animation: none;
+    }
+
+    [data-related-cards] > .card:not([data-card]) > h3 {
+        font-size: 1rem;
+        font-weight: 700;
+        line-height: 1.375;
+        letter-spacing: -0.025em;
+    }
+
+    [data-related-cards] > .card:not([data-card]) > p {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        font-size: 0.875rem;
+        line-height: 1.625;
+        color: var(--color-muted);
+    }
+
+    [data-related-cards] > .card:not([data-card]) > footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-block-start: auto;
+    }
+
+    [data-related-cards] > .card:not([data-card]) > footer > a {
+        flex: 1 1 7rem;
+        min-width: 0;
+    }
+</style>
+
+<script>
+    import { renderPluginCard } from '../lib/card-render';
+    import type { CatalogItem } from '../lib/catalog-shared';
+    import { createDictionaryTranslator, isLocale, type Lang } from '../lib/locales';
+    import { onPageLoad } from '../lib/page-load';
+    import { localizeRelativeDates } from '../lib/relative-date';
+
+    interface RelatedPayload {
+        lang: Lang;
+        items: CatalogItem[];
+        dependencyNames: [string, string][];
+    }
+
+    let generation = 0;
+
+    async function enhance(root: HTMLElement, current: number): Promise<void> {
+        const data = root.querySelector<HTMLScriptElement>('script[data-related-payload]');
+        if (!data) return;
+
+        try {
+            const payload = JSON.parse(data.textContent ?? '') as RelatedPayload;
+            if (!isLocale(payload.lang) || !Array.isArray(payload.items)
+                || !Array.isArray(payload.dependencyNames)) {
+                throw new Error('Related cards payload is invalid');
+            }
+
+            const { lang, items, dependencyNames } = payload;
+            const module = await import(`../i18n/${lang}.json`);
+            // A slow dictionary import must never update a superseded language or page.
+            if (current !== generation || !root.isConnected) return;
+
+            const t = createDictionaryTranslator((module.default ?? module) as Record<string, unknown>);
+            if (t('catalog.new') === 'catalog.new') {
+                throw new Error('Related cards dictionary is unavailable');
+            }
+
+            const template = document.createElement('template');
+            const names = new Map(dependencyNames);
+            template.innerHTML = items.map((item, index) => (
+                renderPluginCard(item, lang, index, t, { dependencyNames: names })
+            )).join('');
+            localizeRelativeDates(template.content, lang);
+
+            const focused = document.activeElement;
+            const focusedLink = focused instanceof HTMLAnchorElement && root.contains(focused)
+                ? { href: focused.href, download: focused.hasAttribute('download') }
+                : null;
+            root.replaceChildren(template.content);
+
+            if (focusedLink) {
+                const replacement = [...root.querySelectorAll<HTMLAnchorElement>('a[href]')]
+                    .find((link) => link.href === focusedLink.href
+                        && link.hasAttribute('download') === focusedLink.download);
+                replacement?.focus({ preventScroll: true });
+            }
+        } catch (error) {
+            // Keep every server-rendered link usable when data or dictionary loading fails.
+            if (current === generation && root.isConnected) {
+                console.warn('Could not enhance related plugin cards', error);
+            }
+        }
+    }
+
+    onPageLoad('related-cards', () => {
+        const current = ++generation;
+        for (const root of document.querySelectorAll<HTMLElement>('[data-related-cards]')) {
+            void enhance(root, current);
+        }
+    });
+</script>

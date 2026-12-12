@@ -11,24 +11,27 @@ const { sha, lang } = Astro.props;
 const t = createTranslator(lang);
 ---
 
-<button
-    class="file-sha"
-    type="button"
-    data-sha-copy
-    data-sha={sha}
-    data-copy-label={t('common.copy')}
-    data-copied-label={t('common.copied')}
-    aria-label={t('detail.copySha')}
-    title={t('detail.copySha')}
->
-    <span class="file-sha__label">
-        <Icon name="fingerprint" class="size-3" />
+<div class="rounded-2xl border border-line bg-surface-2 p-3">
+    <span class="flex items-center gap-1.5 text-xs font-bold text-subtle">
+        <Icon name="fingerprint" class="size-3.5" />
         <span>{t('common.sha256')}</span>
     </span>
-    <code class="min-w-0 flex-1 break-all text-left font-mono text-[0.7rem] leading-relaxed text-muted">{sha}</code>
-    <Icon name="copy" class="size-4 shrink-0" />
-    <span class="sr-only" data-sha-label>{t('common.copy')}</span>
-</button>
+    <code class="mt-2 block break-all font-mono text-[0.7rem] leading-relaxed text-muted">{sha}</code>
+    <button
+        class="btn btn-secondary btn-sm mt-3 rounded-full data-[copied=true]:border-success/40 data-[copied=true]:text-success"
+        type="button"
+        data-sha-copy
+        data-sha={sha}
+        data-copy-label={t('common.copy')}
+        data-copied-label={t('common.copied')}
+        data-error-label={t('common.error')}
+        aria-label={t('detail.copySha')}
+        title={t('detail.copySha')}
+    >
+        <Icon name="copy" class="size-4 shrink-0" />
+        <span class="text-xs font-medium" data-sha-label role="status" aria-live="polite">{t('common.copy')}</span>
+    </button>
+</div>
 
 <script>
     const resetTimers = new WeakMap<HTMLButtonElement, number>();
@@ -41,23 +44,27 @@ const t = createTranslator(lang);
         const value = button?.dataset.sha;
         if (!button || !value) return;
 
+        const label = button.querySelector<HTMLElement>('[data-sha-label]');
+        window.clearTimeout(resetTimers.get(button));
+        button.disabled = true;
+        let copied = false;
         try {
             await navigator.clipboard.writeText(value);
+            copied = true;
         } catch (error) {
             console.warn('Could not copy the SHA-256 checksum', error);
-            return;
+        } finally {
+            button.disabled = false;
         }
 
-        const label = button.querySelector<HTMLElement>('[data-sha-label]');
-        button.dataset.copied = 'true';
-        if (label) label.textContent = button.dataset.copiedLabel ?? 'Copied';
+        button.dataset.copied = String(copied);
+        if (label) label.textContent = (copied ? button.dataset.copiedLabel : button.dataset.errorLabel) ?? '';
 
-        window.clearTimeout(resetTimers.get(button));
         const timer = window.setTimeout(() => {
             delete button.dataset.copied;
             if (label) label.textContent = button.dataset.copyLabel ?? '';
             resetTimers.delete(button);
-        }, 1600);
+        }, copied ? 2000 : 4000);
 
         resetTimers.set(button, timer);
     });

@@ -1,10 +1,10 @@
 ---
 import PluginView from '../../views/PluginView.astro';
-import { getPluginItem, getSnapshot, type CatalogItem } from '../../lib/catalog';
+import { getPluginItem, getAllProjects, type CatalogItem } from '../../lib/catalog';
 import { DEFAULT_LOCALE } from '../../lib/locales';
 
 export function getStaticPaths() {
-    return getSnapshot().items
+    return getAllProjects().items
         .map((item) => ({ id: item.id, item: getPluginItem(item.id) }))
         .filter((entry) => Boolean(entry.item))
         .map((entry) => ({

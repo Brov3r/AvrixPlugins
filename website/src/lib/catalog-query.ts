@@ -1,10 +1,14 @@
 import { categoryRank } from './categories';
-import { freshnessFrom } from './catalog-shared';
+import { freshnessFrom, satisfiesConstraint } from './catalog-shared';
 
 export const SIDE_FILTERS = ['all', 'client', 'server', 'both', 'other'] as const;
 export const SORT_OPTIONS = ['newest', 'name', 'category', 'downloads', 'releases'] as const;
 export const RELEASE_FILTERS = ['all', 'released', 'unreleased'] as const;
 export const FRESH_FILTERS = ['all', 'new', 'updated'] as const;
+export const DEFAULT_PAGE_SIZE = 9;
+export const PAGE_SIZES = [9, 18, 36, 72];
+
+const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 export type SideFilter = (typeof SIDE_FILTERS)[number];
 export type SortOption = (typeof SORT_OPTIONS)[number];
@@ -32,6 +36,10 @@ export interface CatalogCardData {
     categories: string[];
     gameMin: string;
     loaderMin: string;
+    /** Raw dependency constraint; null is unknown, omission preserves the legacy minimum behavior. */
+    gameConstraint?: string | null;
+    /** Raw dependency constraint; null is unknown, omission preserves the legacy minimum behavior. */
+    loaderConstraint?: string | null;
     updated: string;
     downloads: number;
     releases: number;
@@ -81,8 +89,11 @@ export function compareVersions(left: string, right: string): number {
     return 0;
 }
 
-function matchesVersion(minimum: string, selected: string): boolean {
+function matchesVersion(minimum: string, selected: string, constraint?: string | null): boolean {
     if (selected === 'all') return true;
+    if (constraint !== undefined) {
+        return constraint !== null && constraint.trim() !== '' && satisfiesConstraint(selected, constraint);
+    }
     if (!minimum) return true;
 
     return compareVersions(selected, minimum) >= 0;
@@ -96,12 +107,13 @@ function matchesVersion(minimum: string, selected: string): boolean {
  * @returns true when the card should be visible
  */
 export function matchesFilters(card: CatalogCardData, filters: CatalogFilters): boolean {
-    if (filters.side !== 'all' && card.side !== filters.side && card.side !== 'both') return false;
+    const sharedSide = card.side === 'both' && (filters.side === 'client' || filters.side === 'server');
+    if (filters.side !== 'all' && card.side !== filters.side && !sharedSide) return false;
     if (filters.release === 'released' && !card.released) return false;
     if (filters.release === 'unreleased' && card.released) return false;
     if (filters.fresh !== 'all' && freshnessFrom(card.updated, card.releases) !== filters.fresh) return false;
-    if (!matchesVersion(card.gameMin, filters.game)) return false;
-    if (!matchesVersion(card.loaderMin, filters.loader)) return false;
+    if (!matchesVersion(card.gameMin, filters.game, card.gameConstraint)) return false;
+    if (!matchesVersion(card.loaderMin, filters.loader, card.loaderConstraint)) return false;
 
     if (filters.author !== 'all') {
         const wanted = filters.author.toLowerCase();
@@ -128,13 +140,13 @@ export function sortCards(cards: CatalogCardData[], sort: SortOption): CatalogCa
 
     switch (sort) {
         case 'name':
-            sorted.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }));
+            sorted.sort((left, right) => NAME_COLLATOR.compare(left.name, right.name));
             break;
         case 'category':
             sorted.sort((left, right) => {
                 const rank = categoryRank(left.categories[0] ?? '') - categoryRank(right.categories[0] ?? '');
                 if (rank !== 0) return rank;
-                return left.name.localeCompare(right.name, undefined, { sensitivity: 'base' })
+                return NAME_COLLATOR.compare(left.name, right.name)
                     || left.order - right.order;
             });
             break;
@@ -147,8 +159,8 @@ export function sortCards(cards: CatalogCardData[], sort: SortOption): CatalogCa
         default:
             sorted.sort((left, right) => {
                 if (left.updated && right.updated) {
-                    const difference = right.updated.localeCompare(left.updated);
-                    return difference !== 0 ? difference : left.order - right.order;
+                    if (left.updated !== right.updated) return left.updated > right.updated ? -1 : 1;
+                    return left.order - right.order;
                 }
                 if (left.updated) return -1;
                 if (right.updated) return 1;
@@ -161,6 +173,40 @@ export function sortCards(cards: CatalogCardData[], sort: SortOption): CatalogCa
 
 function pick<T extends string>(value: string | null, allowed: readonly T[], fallback: T): T {
     return value && (allowed as readonly string[]).includes(value) ? value as T : fallback;
+}
+
+/**
+ * Reads a positive, safe integer page number from a URL value.
+ *
+ * @param value raw page parameter
+ * @returns requested page or the first page for invalid values
+ */
+export function parsePage(value: string | null): number {
+    if (!value || !/^\d+$/.test(value)) return 1;
+    const page = Number(value);
+    return Number.isSafeInteger(page) && page > 0 ? page : 1;
+}
+
+/**
+ * Clamps a page to the result count and describes its slice and controls.
+ *
+ * @param total number of matching results
+ * @param pageSize selected number of results per page
+ * @param requestedPage requested positive page number
+ * @returns normalized pagination state with an exclusive slice end
+ */
+export function paginationState(total: number, pageSize: number, requestedPage: number) {
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(Math.max(1, requestedPage), pages);
+    const start = (page - 1) * pageSize;
+    return {
+        page,
+        pages,
+        start,
+        end: Math.min(start + pageSize, total),
+        visible: total > DEFAULT_PAGE_SIZE,
+        controls: pages > 1
+    };
 }
 
 /**
