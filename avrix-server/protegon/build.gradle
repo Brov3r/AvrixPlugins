@@ -3,6 +3,10 @@ version = '2.1.0'
 def pluginVersion = version.toString()
 
 dependencies {
+    // Avrix API is built from the local module and supplied at runtime by its own plugin JAR.
+    compileOnly project(':avrix-both:avrix-api')
+    testImplementation project(':avrix-both:avrix-api')
+
     testImplementation 'org.assertj:assertj-core:4.0.0-M1'
 }
 

@@ -12,7 +12,7 @@ repositories {
 dependencies {
     // LixUI renders the client overlay. LWJGL and SLF4J are supplied by Project Zomboid
     // and the loader, so only the framework itself is bundled into the plugin JAR.
-    implementation('com.github.Brov3r:LixUI:v1.0.0') {
+    api('com.github.Brov3r:LixUI:v1.0.0') {
         exclude group: 'org.lwjgl'
         exclude group: 'org.slf4j'
     }
