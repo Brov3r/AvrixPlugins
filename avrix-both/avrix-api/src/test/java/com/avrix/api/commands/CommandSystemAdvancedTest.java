@@ -1,5 +1,6 @@
 package com.avrix.api.commands;
 
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.SubscribeEvent;
 import org.junit.jupiter.api.AfterEach;
@@ -93,14 +94,14 @@ class CommandSystemAdvancedTest {
         AtomicReference<CommandDescriptor> unregistered = new AtomicReference<>();
 
         Object listener = new Object() {
-            @SubscribeEvent(custom = "OnCommandRegistered")
+            @SubscribeEvent(AvrixEvents.COMMAND_REGISTERED)
             void onRegistered(CommandDescriptor descriptor) {
                 if ("alpha".equals(descriptor.name())) {
                     registered.set(descriptor);
                 }
             }
 
-            @SubscribeEvent(custom = "OnCommandUnregistered")
+            @SubscribeEvent(AvrixEvents.COMMAND_UNREGISTERED)
             void onUnregistered(CommandDescriptor descriptor) {
                 if ("alpha".equals(descriptor.name())) {
                     unregistered.set(descriptor);

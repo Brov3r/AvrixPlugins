@@ -13,7 +13,6 @@ import zombie.core.raknet.UdpConnection;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Mixin that adds registered Avrix commands to the native {@code /help} output.
@@ -32,7 +31,7 @@ public class HelpCommandMixin {
     }
 
     /**
-     * Appends Avrix commands to the native help output or replaces an unknown-command result.
+     * Appends Avrix commands to the native help list.
      *
      * @param callback injection callback carrying the native help text
      */
@@ -51,15 +50,6 @@ public class HelpCommandMixin {
         String original = callback.getReturnValue();
 
         if (argument != null) {
-            String extra = describeCommands(argument, source, lineSeparator);
-            if (extra.isEmpty()) {
-                return;
-            }
-            if (original != null && original.startsWith("Unknown command /")) {
-                callback.setReturnValue(extra);
-            } else {
-                callback.setReturnValue((original != null ? original : "") + extra);
-            }
             return;
         }
 
@@ -88,44 +78,6 @@ public class HelpCommandMixin {
                     .append(label(descriptor))
                     .append(" : ")
                     .append(describe(descriptor));
-        }
-        return result.toString();
-    }
-
-    private static String describeCommands(String name, CommandSource source, String lineSeparator) {
-        String normalized = name.strip().toLowerCase(Locale.ROOT);
-        String typedPrefix = CommandManager.getLeadingPrefix(normalized);
-        String trigger = typedPrefix != null
-                ? normalized.substring(typedPrefix.length()).stripLeading()
-                : normalized;
-
-        List<CommandDescriptor> matches = new ArrayList<>();
-        for (CommandDescriptor descriptor : CommandManager.getDescriptors().values()) {
-            if (typedPrefix != null && !typedPrefix.equals(descriptor.prefix())) {
-                continue;
-            }
-            if (!descriptor.name().equalsIgnoreCase(trigger) && !descriptor.aliases().contains(trigger)) {
-                continue;
-            }
-            if (CommandManager.canExecute(descriptor, source)) {
-                matches.add(descriptor);
-            }
-        }
-        if (matches.isEmpty()) {
-            return "";
-        }
-
-        StringBuilder result = new StringBuilder();
-        result.append(lineSeparator).append("Custom server commands:");
-        for (CommandDescriptor descriptor : matches) {
-            result.append(lineSeparator)
-                    .append("* ")
-                    .append(label(descriptor))
-                    .append(" : ")
-                    .append(describe(descriptor));
-            if (!descriptor.usage().isBlank()) {
-                result.append(" — ").append(descriptor.usage());
-            }
         }
         return result.toString();
     }

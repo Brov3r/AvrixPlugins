@@ -1,5 +1,9 @@
 package com.avrix.api.lua.script;
 
+import com.avrix.api.events.AvrixEvents;
+import com.avrix.api.events.EventManager;
+import com.avrix.api.scheduler.ScheduledTask;
+import com.avrix.api.scheduler.Scheduler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import se.krka.kahlua.vm.KahluaTable;
@@ -8,16 +12,18 @@ import zombie.Lua.LuaManager;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Predicate;
 
 /**
  * Loads custom Lua files and keeps them working across Project Zomboid Lua resets.
@@ -25,6 +31,10 @@ import java.util.Set;
  * Scripts are executed after game and mod Lua files have finished loading, so they can see
  * and override their globals. A {@code require} hook resolves custom modules before falling
  * back to the game implementation.
+ * Each nonempty batch of completed load requests publishes {@link AvrixEvents#LUA_SCRIPT_LOADS_FINISHED}
+ * once per affected environment, on the current Lua thread after releasing the loader lock. The event
+ * carries the VM generation, environment name, and successful and failed request counts. Empty groups,
+ * duplicate submissions and cancelled requests are excluded. Listeners can submit work for a later batch.
  * <p>
  * Example:
  * <pre>{@code
@@ -37,16 +47,22 @@ import java.util.Set;
 public final class LuaScriptLoader {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LuaScriptLoader.class);
-    private static final Object LOCK = new Object();
+    static final Object LOCK = new Object();
+    private static final Object SCHEDULER_OWNER = new Object();
     private static final LuaScriptEnvironment SHARED =
             new LuaScriptEnvironment("shared", LuaEnvironmentPolicy.shared(), true);
     private static final Map<String, LuaScriptEnvironment> ENVIRONMENTS = new LinkedHashMap<>();
-    private static final List<LoadRequest> REQUESTS = new ArrayList<>();
-    private static final Set<LoadRequest> APPLIED_REQUESTS = new HashSet<>();
+    private static final Map<LoadRequest, LoadRequest> REQUESTS = new LinkedHashMap<>();
+    private static final Deque<LoadRequest> PENDING_REQUESTS = new ArrayDeque<>();
 
     private static volatile List<LuaScriptSource> sources = List.of();
     private static KahluaTable appliedEnvironment;
+    private static long environmentGeneration;
+    private static boolean environmentInitializationPending;
     private static boolean latePhaseReady;
+    private static boolean draining;
+    private static boolean publishing;
+    private static ScheduledTask scheduledDrain;
 
     private LuaScriptLoader() {
         throw new UnsupportedOperationException("Utility class cannot be instantiated");
@@ -92,7 +108,7 @@ public final class LuaScriptLoader {
     }
 
     /**
-     * Removes a custom Lua source and closes it.
+     * Removes a custom Lua source, cancels requests bound to it and closes it.
      *
      * @param source source to remove
      * @return {@code true} if the source was registered
@@ -108,6 +124,7 @@ public final class LuaScriptLoader {
                 return false;
             }
             sources = List.copyOf(updated);
+            forgetRequests(request -> request.source() == source);
             closeQuietly(source);
             invalidateResolutions();
             return true;
@@ -139,8 +156,11 @@ public final class LuaScriptLoader {
             }
             LuaScriptEnvironment environment = new LuaScriptEnvironment(name, policy, false);
             ENVIRONMENTS.put(name, environment);
-            if (isReady() && isLuaThread()) {
+            if (isReady() && isLuaThread() && LuaManager.env == appliedEnvironment) {
                 environment.initialize(LuaManager.env);
+            } else {
+                environmentInitializationPending = true;
+                scheduleDrainLocked();
             }
             return environment;
         }
@@ -171,8 +191,7 @@ public final class LuaScriptLoader {
                 return false;
             }
             environment.invalidate();
-            REQUESTS.removeIf(request -> request.environment() == environment);
-            APPLIED_REQUESTS.removeIf(request -> request.environment() == environment);
+            forgetRequests(request -> request.environment() == environment);
             return true;
         }
     }
@@ -384,15 +403,22 @@ public final class LuaScriptLoader {
      */
     public static void onLuaEnvironmentCreated() {
         synchronized (LOCK) {
+            if (!isReady() || !isLuaThread()) {
+                return;
+            }
             try {
                 appliedEnvironment = LuaManager.env;
+                environmentGeneration++;
                 latePhaseReady = false;
-                APPLIED_REQUESTS.clear();
-                LuaVisibilityTracker.reset(LuaManager.env);
+                cancelScheduledDrainLocked();
+                PENDING_REQUESTS.clear();
+                PENDING_REQUESTS.addAll(REQUESTS.values());
+                environmentInitializationPending = true;
                 SHARED.invalidate();
                 for (LuaScriptEnvironment environment : ENVIRONMENTS.values()) {
                     environment.invalidate();
                 }
+                LuaVisibilityTracker.reset(appliedEnvironment);
             } catch (Exception | LinkageError ex) {
                 LOGGER.error("Failed to initialize Lua script state", ex);
             }
@@ -404,15 +430,12 @@ public final class LuaScriptLoader {
      */
     public static void onLuaEnvironmentReady() {
         synchronized (LOCK) {
-            if (LuaManager.env == null) {
+            if (!isReady() || !isLuaThread() || LuaManager.env != appliedEnvironment) {
                 return;
             }
             try {
                 LuaVisibilityTracker.captureAvrixExposureKeys();
-                SHARED.initialize(LuaManager.env);
-                for (LuaScriptEnvironment environment : ENVIRONMENTS.values()) {
-                    environment.initialize(LuaManager.env);
-                }
+                initializeEnvironmentsLocked();
             } catch (Exception | LinkageError ex) {
                 LOGGER.error("Failed to prepare Lua script environments", ex);
             }
@@ -423,31 +446,57 @@ public final class LuaScriptLoader {
      * Runtime hook called before {@code LuaManager.LoadDirBase}.
      */
     public static void onLoadDirBegin() {
-        LuaVisibilityTracker.beginLoadDir();
+        synchronized (LOCK) {
+            if (isLuaThread()) {
+                LuaVisibilityTracker.beginLoadDir();
+            }
+        }
     }
 
     /**
-     * Runtime hook called for every Lua file loaded by {@code LuaManager.LoadDirBase}.
+     * Runtime hook called before the game loads a Lua file during {@code LuaManager.LoadDirBase}.
      *
      * @param filename absolute Lua file path
      */
     public static void onLuaFileLoaded(String filename) {
-        LuaVisibilityTracker.onRunLua(filename);
+        synchronized (LOCK) {
+            if (isLuaThread()) {
+                LuaVisibilityTracker.onRunLua(filename);
+            }
+        }
+    }
+
+    /**
+     * Runtime hook called when a game Lua file returns to its caller.
+     */
+    public static void onLuaFileLoadEnd() {
+        synchronized (LOCK) {
+            if (isLuaThread()) {
+                LuaVisibilityTracker.onRunLuaEnd();
+            }
+        }
     }
 
     /**
      * Runtime hook called after {@code LuaManager.LoadDirBase}.
      */
     public static void onLoadDirEnd() {
-        LuaVisibilityTracker.endLoadDir();
+        synchronized (LOCK) {
+            if (isLuaThread()) {
+                LuaVisibilityTracker.endLoadDir();
+            }
+        }
     }
 
     /**
      * Runtime hook called when the game triggers {@code OnGameBoot}.
      */
     public static void onGameBoot() {
-        LuaVisibilityTracker.finishLuaLoad();
         synchronized (LOCK) {
+            if (!isLuaThread()) {
+                return;
+            }
+            LuaVisibilityTracker.finishLuaLoad();
             latePhaseReady = true;
         }
         drainLate();
@@ -459,50 +508,143 @@ public final class LuaScriptLoader {
     public static void applyPending() {
         synchronized (LOCK) {
             latePhaseReady = true;
-            applyPendingLocked();
+            if (!isLuaThread()) {
+                scheduleDrainLocked();
+                return;
+            }
         }
+        drainLate();
     }
 
     /**
      * Applies pending requests only after the late load phase has started.
      */
     public static void drainLate() {
+        boolean reentrant = Thread.holdsLock(LOCK);
+        LoadBatch batch;
         synchronized (LOCK) {
-            if (!latePhaseReady) {
+            if (!latePhaseReady || draining || !hasPendingWorkLocked() || !isReady() || !isLuaThread()) {
                 return;
             }
-            applyPendingLocked();
+            if (reentrant || publishing) {
+                scheduleDrainLocked();
+                return;
+            }
+            batch = applyPendingLocked();
+            publishing = batch != null;
+        }
+        if (batch != null) {
+            publishBatch(batch);
         }
     }
 
-    private static void applyPendingLocked() {
-        if (!isReady() || !isLuaThread()) {
-            return;
-        }
+    private static boolean hasPendingWorkLocked() {
+        return environmentInitializationPending || !PENDING_REQUESTS.isEmpty() || LuaManager.env != appliedEnvironment;
+    }
+
+    private static LoadBatch applyPendingLocked() {
         if (LuaManager.env != appliedEnvironment) {
             onLuaEnvironmentCreated();
             onLuaEnvironmentReady();
             latePhaseReady = true;
         }
+        if (environmentInitializationPending && !initializeEnvironmentsLocked()) {
+            return null;
+        }
+        if (PENDING_REQUESTS.isEmpty()) {
+            return null;
+        }
+
+        long generation = environmentGeneration;
+        Map<LuaScriptEnvironment, LoadCounts> counts = new LinkedHashMap<>();
+        draining = true;
         try {
-            if (!SHARED.isInitialized()) {
-                SHARED.initialize(LuaManager.env);
-            }
-            for (LuaScriptEnvironment environment : ENVIRONMENTS.values()) {
-                if (!environment.isInitialized()) {
-                    environment.initialize(LuaManager.env);
+            while (!PENDING_REQUESTS.isEmpty() && isCurrentEnvironment(generation)) {
+                LoadRequest request = PENDING_REQUESTS.removeFirst();
+                RequestOutcome outcome = execute(request, generation);
+                if (outcome != RequestOutcome.SKIPPED && isCurrentRequest(request, generation)) {
+                    counts.computeIfAbsent(request.environment(), ignored -> new LoadCounts()).record(outcome);
                 }
             }
-        } catch (Exception | LinkageError ex) {
-            LOGGER.error("Failed to prepare Lua script environments", ex);
+        } finally {
+            draining = false;
+        }
+        return counts.isEmpty() || !isCurrentEnvironment(generation) ? null : new LoadBatch(generation, counts);
+    }
+
+    private static void publishBatch(LoadBatch batch) {
+        try {
+            for (Map.Entry<LuaScriptEnvironment, LoadCounts> entry : batch.counts().entrySet()) {
+                LuaScriptEnvironment environment = entry.getKey();
+                synchronized (LOCK) {
+                    if (!isCurrentEnvironment(batch.generation())) {
+                        return;
+                    }
+                    if (!isRegistered(environment)) {
+                        continue;
+                    }
+                }
+                LoadCounts counts = entry.getValue();
+                EventManager.publish(AvrixEvents.LUA_SCRIPT_LOADS_FINISHED,
+                        batch.generation(), environment.name(), counts.succeeded, counts.failed);
+            }
+        } finally {
+            synchronized (LOCK) {
+                publishing = false;
+            }
+        }
+    }
+
+    private static void scheduleDrainLocked() {
+        if (scheduledDrain != null || !latePhaseReady || !hasPendingWorkLocked() || !isReady()) {
+            return;
+        }
+        KahluaThread thread = LuaManager.thread;
+        if (thread == null || thread.debugOwnerThread == null || thread.reset) {
             return;
         }
 
-        List<LoadRequest> snapshot = new ArrayList<>(REQUESTS);
-        for (LoadRequest request : snapshot) {
-            if (APPLIED_REQUESTS.add(request)) {
-                execute(request);
+        long generation = environmentGeneration;
+        try {
+            scheduledDrain = Scheduler.get().runNextTick(SCHEDULER_OWNER, () -> drainScheduled(generation));
+        } catch (RejectedExecutionException ex) {
+            LOGGER.debug("Cannot schedule Lua script loads after scheduler shutdown", ex);
+        }
+    }
+
+    private static void drainScheduled(long generation) {
+        synchronized (LOCK) {
+            if (generation != environmentGeneration) {
+                return;
             }
+            scheduledDrain = null;
+        }
+        // A client loading thread may still own Lua. The existing Lua queue hook can drain later.
+        drainLate();
+    }
+
+    private static void cancelScheduledDrainLocked() {
+        if (scheduledDrain != null) {
+            scheduledDrain.cancel();
+            scheduledDrain = null;
+        }
+    }
+
+    private static boolean initializeEnvironmentsLocked() {
+        try {
+            if (!SHARED.isInitialized()) {
+                SHARED.initialize(appliedEnvironment);
+            }
+            for (LuaScriptEnvironment environment : ENVIRONMENTS.values()) {
+                if (!environment.isInitialized()) {
+                    environment.initialize(appliedEnvironment);
+                }
+            }
+            environmentInitializationPending = false;
+            return true;
+        } catch (Exception | LinkageError ex) {
+            LOGGER.error("Failed to prepare Lua script environments", ex);
+            return false;
         }
     }
 
@@ -511,8 +653,9 @@ public final class LuaScriptLoader {
      */
     public static void unregisterAll() {
         synchronized (LOCK) {
+            cancelScheduledDrainLocked();
             REQUESTS.clear();
-            APPLIED_REQUESTS.clear();
+            PENDING_REQUESTS.clear();
             for (LuaScriptEnvironment environment : ENVIRONMENTS.values()) {
                 environment.invalidate();
             }
@@ -527,6 +670,8 @@ public final class LuaScriptLoader {
             SHARED.invalidate();
             LuaVisibilityTracker.reset(null);
             appliedEnvironment = null;
+            environmentGeneration++;
+            environmentInitializationPending = true;
             latePhaseReady = false;
         }
     }
@@ -592,23 +737,66 @@ public final class LuaScriptLoader {
 
     private static void register(LoadRequest request) {
         synchronized (LOCK) {
-            REQUESTS.add(request);
-            if (latePhaseReady && isReady() && isLuaThread()) {
-                applyPendingLocked();
+            if (!isRegistered(request.environment())
+                    || (request.source() != null && !sources.contains(request.source()))
+                    || REQUESTS.putIfAbsent(request, request) != null) {
+                return;
+            }
+            PENDING_REQUESTS.addLast(request);
+            if (!latePhaseReady || draining) {
+                return;
+            }
+            if (!isLuaThread()) {
+                scheduleDrainLocked();
+                return;
             }
         }
+        drainLate();
     }
 
-    private static void execute(LoadRequest request) {
-        switch (request.type()) {
-            case SINGLE -> executeSingle(request, request.modules().get(0));
-            case MULTIPLE -> request.modules().forEach(module -> executeSingle(request, module));
-            case GROUP -> executeGroup(request);
-            default -> throw new IllegalStateException("Unknown load request type: " + request.type());
+    private static boolean isRegistered(LuaScriptEnvironment environment) {
+        return environment == SHARED || ENVIRONMENTS.get(environment.name()) == environment;
+    }
+
+    private static void forgetRequests(Predicate<LoadRequest> predicate) {
+        REQUESTS.keySet().removeIf(predicate);
+        PENDING_REQUESTS.removeIf(predicate);
+    }
+
+    private static boolean isCurrentEnvironment(long generation) {
+        return generation == environmentGeneration && LuaManager.env == appliedEnvironment && isLuaThread();
+    }
+
+    private static boolean isCurrentRequest(LoadRequest request, long generation) {
+        // A Lua callback can remove the request and register a new, equal one in the same drain.
+        return isCurrentEnvironment(generation) && REQUESTS.get(request) == request;
+    }
+
+    private static RequestOutcome execute(LoadRequest request, long generation) {
+        try {
+            return switch (request.type()) {
+                case SINGLE -> RequestOutcome.completed(executeSingle(request, request.modules().getFirst()));
+                case MULTIPLE -> executeModules(request, generation);
+                case GROUP -> executeGroup(request, generation);
+            };
+        } catch (RuntimeException | LinkageError ex) {
+            LOGGER.error("Failed to process a Lua load request in environment '{}'", request.environment().name(), ex);
+            return RequestOutcome.FAILED;
         }
     }
 
-    private static void executeSingle(LoadRequest request, String moduleName) {
+    private static RequestOutcome executeModules(LoadRequest request, long generation) {
+        boolean succeeded = true;
+        for (String moduleName : request.modules()) {
+            if (!isCurrentRequest(request, generation)) {
+                return RequestOutcome.SKIPPED;
+            }
+            succeeded &= executeSingle(request, moduleName);
+        }
+        return RequestOutcome.completed(succeeded);
+    }
+
+    private static boolean executeSingle(LoadRequest request, String moduleName) {
         LuaScriptResult result;
         if (request.source() == null) {
             result = request.environment().loadModule(moduleName);
@@ -617,7 +805,7 @@ public final class LuaScriptLoader {
             if (path == null) {
                 LOGGER.warn("Invalid Lua module name '{}' in environment '{}'",
                         moduleName, request.environment().name());
-                return;
+                return false;
             }
             LuaScriptModule module = new LuaScriptModule(
                     request.source(), path, request.source().id() + "!/" + path);
@@ -628,14 +816,15 @@ public final class LuaScriptLoader {
             LOGGER.warn("Failed to load Lua module '{}' in environment '{}': {}",
                     moduleName, request.environment().name(), result.error().getMessage());
         }
+        return result.isSuccess();
     }
 
-    private static void executeGroup(LoadRequest request) {
+    private static RequestOutcome executeGroup(LoadRequest request, long generation) {
         LuaScriptSource source = request.source();
         if (source == null) {
             LOGGER.warn("Cannot load Lua group in environment '{}': source is missing",
                     request.environment().name());
-            return;
+            return RequestOutcome.FAILED;
         }
 
         List<String> paths;
@@ -643,18 +832,27 @@ public final class LuaScriptLoader {
             paths = new ArrayList<>(source.list(request.directory()));
         } catch (IOException | RuntimeException ex) {
             LOGGER.error("Failed to list Lua files in source '{}'", source.id(), ex);
-            return;
+            return RequestOutcome.FAILED;
+        }
+        if (paths.isEmpty()) {
+            return RequestOutcome.SKIPPED;
         }
         paths.sort(String.CASE_INSENSITIVE_ORDER);
 
+        boolean succeeded = true;
         for (String path : paths) {
+            if (!isCurrentRequest(request, generation)) {
+                return RequestOutcome.SKIPPED;
+            }
             LuaScriptModule module = new LuaScriptModule(source, path, source.id() + "!/" + path);
             LuaScriptResult result = request.environment().loadModule(module);
             if (!result.isSuccess()) {
+                succeeded = false;
                 LOGGER.warn("Failed to load Lua module '{}' in environment '{}': {}",
                         module.id(), request.environment().name(), result.error().getMessage());
             }
         }
+        return RequestOutcome.completed(succeeded);
     }
 
     private static void invalidateResolutions() {
@@ -673,11 +871,9 @@ public final class LuaScriptLoader {
                 && LuaManager.platform != null;
     }
 
-    private static boolean isLuaThread() {
+    static boolean isLuaThread() {
         KahluaThread thread = LuaManager.thread;
-        return thread == null
-                || thread.debugOwnerThread == null
-                || thread.debugOwnerThread == Thread.currentThread();
+        return thread != null && thread.debugOwnerThread == Thread.currentThread() && !thread.reset;
     }
 
     private static String normalizeEntryPath(String path) {
@@ -700,6 +896,35 @@ public final class LuaScriptLoader {
         } catch (IOException ex) {
             LOGGER.warn("Failed to close Lua script source '{}'", source.id(), ex);
         }
+    }
+
+    private enum RequestOutcome {
+        /** The request completed successfully. */
+        SUCCEEDED,
+        /** The request completed with a load failure. */
+        FAILED,
+        /** The request was skipped and does not contribute to the published totals. */
+        SKIPPED;
+
+        private static RequestOutcome completed(boolean succeeded) {
+            return succeeded ? SUCCEEDED : FAILED;
+        }
+    }
+
+    private static final class LoadCounts {
+        private int succeeded;
+        private int failed;
+
+        private void record(RequestOutcome outcome) {
+            if (outcome == RequestOutcome.SUCCEEDED) {
+                succeeded++;
+            } else {
+                failed++;
+            }
+        }
+    }
+
+    private record LoadBatch(long generation, Map<LuaScriptEnvironment, LoadCounts> counts) {
     }
 
     /**

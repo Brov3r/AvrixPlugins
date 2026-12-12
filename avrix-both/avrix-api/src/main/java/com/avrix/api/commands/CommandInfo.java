@@ -58,10 +58,10 @@ public @interface CommandInfo {
     String usage() default "";
 
     /**
-     * Custom string permission nodes that may authorize this command.
+     * Server-side Avrix permission nodes that may authorize this command.
      * <p>
      * Access is granted when at least one non-blank node matches. When both permissions and capabilities
-     * are declared, either group may grant access.
+     * are declared, either group may grant server-side access. Client execution does not evaluate these nodes.
      *
      * @return array of permission strings
      */
@@ -101,8 +101,7 @@ public @interface CommandInfo {
     /**
      * Allows this command to replace an existing Project Zomboid command with the same name.
      * <p>
-     * If {@code false}, registration is rejected when the primary name or an alias conflicts
-     * with a vanilla game command.
+     * If {@code false}, a conflicting slash primary name rejects the registration and a conflicting alias is skipped.
      *
      * @return {@code true} to allow replacing a vanilla command
      */

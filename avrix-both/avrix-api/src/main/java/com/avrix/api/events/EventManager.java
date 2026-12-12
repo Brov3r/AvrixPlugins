@@ -3,6 +3,8 @@ package com.avrix.api.events;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.annotation.AnnotationTypeMismatchException;
+import java.lang.annotation.IncompleteAnnotationException;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Method;
@@ -18,6 +20,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Thread-safe central event dispatcher for Avrix and Project Zomboid events.
@@ -117,7 +121,15 @@ public final class EventManager {
                         continue;
                     }
 
-                    String eventName = resolveEventName(annotation);
+                    String eventName;
+                    try {
+                        eventName = normalizeEventName(annotation.value());
+                    } catch (AnnotationTypeMismatchException | IncompleteAnnotationException ex) {
+                        LOGGER.warn("Ignoring legacy @SubscribeEvent on '{}.{}': use @SubscribeEvent(\"eventName\")"
+                                        + " and recompile the plugin against the current Avrix API",
+                                listenerClass.getName(), method.getName());
+                        continue;
+                    }
                     if (eventName == null) {
                         LOGGER.warn("Ignoring listener method '{}' in class '{}': event name is blank",
                                 method.getName(), listenerClass.getName());
@@ -237,25 +249,13 @@ public final class EventManager {
     }
 
     /**
-     * Invokes all subscribers for the specified {@link Event}.
+     * Publishes a named event synchronously to Java listeners on the calling thread.
+     * Null or blank names are ignored.
      *
-     * @param event event contract
-     * @param args  positional event arguments
-     */
-    public static void invoke(Event event, Object... args) {
-        if (event == null) {
-            return;
-        }
-        invoke(event.getName(), args);
-    }
-
-    /**
-     * Core dispatch method called directly from mixins and plugin code.
-     *
-     * @param eventName string identifier of the event
+     * @param eventName case-sensitive name, ignoring leading and trailing whitespace
      * @param args      positional event arguments
      */
-    public static void invoke(String eventName, Object... args) {
+    public static void publish(String eventName, Object... args) {
         String key = normalizeEventName(eventName);
         if (key == null) {
             return;
@@ -272,82 +272,50 @@ public final class EventManager {
     }
 
     /**
-     * Publishes a typed event to Java listeners.
+     * Captures the current subscribers for a publication with a separate argument per listener.
+     * The returned publisher dispatches synchronously when called.
      *
-     * @param event event contract
-     * @param args  positional event arguments
+     * @param eventName case-sensitive name, ignoring leading and trailing whitespace
+     * @return publisher accepting an argument factory, or {@code null} if there are no subscribers
      */
-    public static void publish(Event event, Object... args) {
-        invoke(event, args);
-    }
-
-    /**
-     * Publishes a named event to Java listeners.
-     *
-     * @param eventName event name
-     * @param args      positional event arguments
-     */
-    public static void publish(String eventName, Object... args) {
-        invoke(eventName, args);
-    }
-
-    /**
-     * Publishes a typed event to Java listeners and then forwards it to Project Zomboid Lua callbacks.
-     *
-     * @param event event contract
-     * @param args  positional event arguments
-     * @return {@code true} if the event was forwarded to Lua
-     */
-    public static boolean publishBoth(Event event, Object... args) {
-        if (event == null) {
-            return false;
+    public static Consumer<Supplier<?>> preparePerListenerPublish(String eventName) {
+        String key = normalizeEventName(eventName);
+        HandlerInvoker[] array = key == null ? null : HANDLERS.get(key);
+        if (array == null) {
+            return null;
         }
-        invoke(event, args);
-        return PzEventBridge.forwardToLua(event.getName(), args);
+        return argument -> {
+            for (HandlerInvoker invoker : array) {
+                if (invoker.parameterTypes().length == 0) {
+                    invoker.invoke(null);
+                } else {
+                    invoker.invoke(new Object[]{argument.get()});
+                }
+            }
+        };
     }
 
     /**
      * Publishes a named event to Java listeners and then forwards it to Project Zomboid Lua callbacks.
      *
-     * @param eventName event name
+     * @param eventName case-sensitive name, ignoring leading and trailing whitespace
      * @param args      positional event arguments
      * @return {@code true} if the event was forwarded to Lua
      */
     public static boolean publishBoth(String eventName, Object... args) {
-        invoke(eventName, args);
+        publish(eventName, args);
         return PzEventBridge.forwardToLua(eventName, args);
-    }
-
-    /**
-     * Forwards a typed event to Project Zomboid Lua callbacks without notifying Java listeners.
-     *
-     * @param event event contract
-     * @param args  positional event arguments
-     * @return {@code true} if the event was forwarded to Lua
-     */
-    public static boolean publishToLua(Event event, Object... args) {
-        return event != null && PzEventBridge.forwardToLua(event.getName(), args);
     }
 
     /**
      * Forwards a named event to Project Zomboid Lua callbacks without notifying Java listeners.
      *
-     * @param eventName event name
+     * @param eventName case-sensitive name, ignoring leading and trailing whitespace
      * @param args      positional event arguments
      * @return {@code true} if the event was forwarded to Lua
      */
     public static boolean publishToLua(String eventName, Object... args) {
         return PzEventBridge.forwardToLua(eventName, args);
-    }
-
-    /**
-     * Creates a lightweight custom event by name.
-     *
-     * @param eventName unique custom event name
-     * @return immutable event instance
-     */
-    public static Event createEvent(String eventName) {
-        return Event.custom(eventName);
     }
 
     /**
@@ -373,11 +341,12 @@ public final class EventManager {
     /**
      * Checks whether the given name is currently known to Project Zomboid.
      *
-     * @param eventName event name
+     * @param eventName case-sensitive name, ignoring leading and trailing whitespace
      * @return {@code true} if the event name is present in the game catalog
      */
     public static boolean isGameEvent(String eventName) {
-        return eventName != null && PzEventCatalog.getEventNames().contains(eventName.strip());
+        String key = normalizeEventName(eventName);
+        return key != null && PzEventCatalog.getEventNames().contains(key);
     }
 
     /**
@@ -419,15 +388,7 @@ public final class EventManager {
         return Collections.unmodifiableSet(new HashSet<>(HANDLERS.keySet()));
     }
 
-    private static String resolveEventName(SubscribeEvent annotation) {
-        String custom = annotation.custom().strip();
-        if (!custom.isEmpty()) {
-            return custom;
-        }
-        return normalizeEventName(annotation.value().getName());
-    }
-
-    private static String normalizeEventName(String eventName) {
+    static String normalizeEventName(String eventName) {
         if (eventName == null) {
             return null;
         }

@@ -1,7 +1,10 @@
 package com.avrix.api.permissions;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import zombie.ZomboidFileSystem;
 import zombie.characters.Role;
+import zombie.core.Core;
 import zombie.debug.DebugType;
 import zombie.debug.LogSeverity;
 import zombie.network.GameServer;
@@ -18,9 +21,11 @@ import java.sql.Statement;
 import java.sql.Types;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -30,8 +35,11 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public final class DatabasePermissionsHelper {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(DatabasePermissionsHelper.class);
     private static final ReentrantLock DATABASE_LOCK = new ReentrantLock();
+    private static final ThreadLocal<Role> CONFIGURED_ROLE_SAVE = new ThreadLocal<>();
     private static volatile Connection permissionConnection;
+    private static volatile boolean worldOpen;
 
     private DatabasePermissionsHelper() {
         throw new UnsupportedOperationException("Utility class");
@@ -51,7 +59,7 @@ public final class DatabasePermissionsHelper {
             if (permissionConnection != null && !permissionConnection.isClosed()) {
                 return permissionConnection;
             }
-            if (!GameServer.server || GameServer.udpEngine == null
+            if (!worldOpen || !GameServer.server || GameServer.udpEngine == null
                     || GameServer.serverName == null || ZomboidFileSystem.instance == null) {
                 return null;
             }
@@ -83,6 +91,7 @@ public final class DatabasePermissionsHelper {
     public static void closeConnection() {
         DATABASE_LOCK.lock();
         try {
+            worldOpen = false;
             if (permissionConnection != null) {
                 try {
                     permissionConnection.close();
@@ -197,6 +206,11 @@ public final class DatabasePermissionsHelper {
                             fallback_role TEXT DEFAULT 'user'
                         )
                     """);
+            stat.executeUpdate("""
+                        CREATE TABLE IF NOT EXISTS yaml_managed_roles (
+                            role INTEGER NOT NULL PRIMARY KEY
+                        )
+                    """);
 
             // Normalize legacy mixed-case identifiers/nodes before adding case-insensitive logic.
             stat.executeUpdate("""
@@ -245,6 +259,7 @@ public final class DatabasePermissionsHelper {
                 }
             }
         } catch (SQLException e) {
+            RoleDefinitionEvents.persistenceFailed();
             DebugType.Multiplayer.printException(
                     e, "Failed to initialize ExtendedRole database schema", LogSeverity.Error);
         }
@@ -307,12 +322,224 @@ public final class DatabasePermissionsHelper {
         });
     }
 
+    static RoleAccount findRoleAccount(Connection conn, String identifier) throws SQLException {
+        String key = PermissionsManager.normalizeIdentifier(identifier);
+        if (key.isEmpty()) {
+            return null;
+        }
+        // The native INTEGER PRIMARY KEY aliases rowid; rowid also works without an explicit ID column.
+        try (PreparedStatement stat = conn.prepareStatement("""
+                SELECT w.rowid AS account_rowid, w.username, w.steamid, w.role, r.name AS role_name
+                FROM whitelist w LEFT JOIN role r ON r.id = w.role
+                WHERE w.world = ? AND (w.username = ? COLLATE NOCASE OR w.steamid = ? COLLATE NOCASE)
+                ORDER BY CASE WHEN w.username = ? COLLATE NOCASE THEN 0 ELSE 1 END, w.rowid
+                LIMIT 1
+                """)) {
+            stat.setString(1, Core.gameSaveWorld);
+            stat.setString(2, key);
+            stat.setString(3, key);
+            stat.setString(4, key);
+            try (ResultSet rs = stat.executeQuery()) {
+                if (rs.next()) {
+                    return readRoleAccount(rs);
+                }
+            }
+        }
+        if (key.chars().allMatch(character -> character < 128)) {
+            return null;
+        }
+        // SQLite's NOCASE handles ASCII only, while Avrix also normalizes non-ASCII usernames.
+        try (PreparedStatement stat = conn.prepareStatement("""
+                SELECT w.rowid AS account_rowid, w.username, w.steamid, w.role, r.name AS role_name
+                FROM whitelist w LEFT JOIN role r ON r.id = w.role
+                WHERE w.world = ? ORDER BY w.rowid
+                """)) {
+            stat.setString(1, Core.gameSaveWorld);
+            try (ResultSet rs = stat.executeQuery()) {
+                while (rs.next()) {
+                    if (key.equals(PermissionsManager.normalizeIdentifier(rs.getString("username")))) {
+                        return readRoleAccount(rs);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static RoleAccount readRoleAccount(ResultSet row) throws SQLException {
+        return new RoleAccount(row.getLong("account_rowid"), row.getString("username"), row.getString("steamid"),
+                row.getInt("role"), row.getString("role_name"));
+    }
+
+    static void setWorldOpen(boolean open) {
+        worldOpen = open;
+    }
+
+    static boolean saveRoleAssignment(Connection conn, RoleAccount account, String steamId,
+                                      Role role, TemporaryRoleEntry temporary) {
+        return executeLocked("Failed to persist role assignment for " + account.username(), () -> {
+            executeStatement(conn, "SAVEPOINT avrix_role_assignment");
+            try {
+                int roleId = resolveRoleId(conn, role);
+                if (roleId <= 0 || !updateAccountRole(conn, account, roleId)) {
+                    throw new SQLException("The role or account no longer matches the saved assignment");
+                }
+                try (PreparedStatement stat = conn.prepareStatement("""
+                        DELETE FROM player_temporary_roles
+                        WHERE identifier = ? OR identifier = ? OR identifier = ?
+                        """)) {
+                    stat.setString(1, PermissionsManager.normalizeIdentifier(account.username()));
+                    stat.setString(2, PermissionsManager.normalizeIdentifier(account.steamId()));
+                    stat.setString(3, PermissionsManager.normalizeIdentifier(steamId));
+                    stat.executeUpdate();
+                }
+                if (temporary != null && !saveTemporaryRole(conn, account.username(), temporary.roleName(),
+                        temporary.expiration(), temporary.fallbackRole())) {
+                    throw new SQLException("Could not save the temporary role");
+                }
+                executeStatement(conn, "RELEASE SAVEPOINT avrix_role_assignment");
+            } catch (SQLException | RuntimeException ex) {
+                rollbackSavepoint(conn, "avrix_role_assignment", ex);
+                throw ex;
+            }
+        });
+    }
+
+    private static boolean updateAccountRole(Connection conn, RoleAccount account, int roleId) throws SQLException {
+        String sql = "UPDATE whitelist SET role = ? WHERE rowid = ? AND role = ?";
+        try (PreparedStatement stat = conn.prepareStatement(sql)) {
+            stat.setInt(1, roleId);
+            stat.setLong(2, account.rowId());
+            stat.setInt(3, account.roleId());
+            return stat.executeUpdate() == 1;
+        }
+    }
+
+    static ExpiryResult expireTemporaryRole(Connection conn, String identifier, TemporaryRoleEntry expected) {
+        DATABASE_LOCK.lock();
+        try {
+            executeStatement(conn, "SAVEPOINT avrix_role_expiry");
+            try {
+                RoleAccount account = findRoleAccount(conn, identifier);
+                boolean revert = account != null && account.matchesTemporaryRole(expected);
+                try (PreparedStatement stat = conn.prepareStatement("""
+                        DELETE FROM player_temporary_roles
+                        WHERE identifier = ? AND TRIM(role) = ? AND expiration = ?
+                          AND COALESCE(NULLIF(TRIM(fallback_role), ''), 'user') = ?
+                        """)) {
+                    stat.setString(1, identifier);
+                    stat.setString(2, expected.roleName());
+                    stat.setLong(3, expected.expiration().toEpochMilli());
+                    stat.setString(4, expected.fallbackRole());
+                    if (stat.executeUpdate() == 0) {
+                        executeStatement(conn, "RELEASE SAVEPOINT avrix_role_expiry");
+                        return ExpiryResult.STALE;
+                    }
+                }
+                if (revert) {
+                    int fallbackId = findRoleId(conn, expected.fallbackRole());
+                    if (fallbackId <= 0 || !updateAccountRole(conn, account, fallbackId)) {
+                        throw new SQLException("Could not restore fallback role " + expected.fallbackRole());
+                    }
+                }
+                executeStatement(conn, "RELEASE SAVEPOINT avrix_role_expiry");
+                return revert ? ExpiryResult.REVERTED : ExpiryResult.STALE;
+            } catch (SQLException ex) {
+                rollbackSavepoint(conn, "avrix_role_expiry", ex);
+                throw ex;
+            }
+        } catch (SQLException ex) {
+            LOGGER.error("Failed to expire temporary role for '{}'", identifier, ex);
+            return ExpiryResult.RETRY;
+        } finally {
+            DATABASE_LOCK.unlock();
+        }
+    }
+
+    private static int findRoleId(Connection conn, String name) throws SQLException {
+        try (PreparedStatement stat = conn.prepareStatement("SELECT id FROM role WHERE name = ? COLLATE NOCASE")) {
+            stat.setString(1, name);
+            try (ResultSet rs = stat.executeQuery()) {
+                return rs.next() ? rs.getInt("id") : -1;
+            }
+        }
+    }
+
+    enum ExpiryResult {
+        /**
+         * The expired assignment was removed and the fallback role restored.
+         */
+        REVERTED,
+        /**
+         * The assignment no longer matches the stored role or expiry record.
+         */
+        STALE,
+        /**
+         * The database operation failed and can be retried on a later pass.
+         */
+        RETRY
+    }
+
+    record RoleAccount(long rowId, String username, String steamId, int roleId, String roleName) {
+        boolean matchesTemporaryRole(TemporaryRoleEntry expected) {
+            // Older records may predate assignment of a persistent vanilla role ID.
+            return roleId == -1 || expected.roleName().equalsIgnoreCase(roleName);
+        }
+    }
+
+    static Set<String> loadYamlRoleNames(Connection conn) throws SQLException {
+        Set<String> names = new HashSet<>();
+        DATABASE_LOCK.lock();
+        String sql = "SELECT r.name FROM yaml_managed_roles y JOIN role r ON r.id = y.role";
+        try (Statement stat = conn.createStatement(); ResultSet rows = stat.executeQuery(sql)) {
+            while (rows.next()) {
+                names.add(PermissionsManager.normalizeIdentifier(rows.getString(1)));
+            }
+        } finally {
+            DATABASE_LOCK.unlock();
+        }
+        return names;
+    }
+
+    static void saveConfiguredRole(Connection conn, ExtendedRole role, boolean owned, Runnable saveNativeRole)
+            throws SQLException {
+        DATABASE_LOCK.lock();
+        int previousId = role.getId();
+        try {
+            executeStatement(conn, "SAVEPOINT avrix_yaml_role");
+            try {
+                CONFIGURED_ROLE_SAVE.set(role);
+                saveNativeRole.run();
+                if (role.getId() <= 0) {
+                    throw new SQLException("No role ID was assigned to " + role.getName());
+                }
+                saveCustomRoleDataInternal(conn, role, role.getId());
+                if (owned) {
+                    try (PreparedStatement stat = conn.prepareStatement(
+                            "INSERT OR IGNORE INTO yaml_managed_roles (role) VALUES (?)")) {
+                        stat.setInt(1, role.getId());
+                        stat.executeUpdate();
+                    }
+                }
+                executeStatement(conn, "RELEASE SAVEPOINT avrix_yaml_role");
+            } catch (SQLException | RuntimeException ex) {
+                rollbackSavepoint(conn, "avrix_yaml_role", ex);
+                role.setId(previousId);
+                throw ex;
+            } finally {
+                CONFIGURED_ROLE_SAVE.remove();
+            }
+        } finally {
+            DATABASE_LOCK.unlock();
+        }
+    }
+
     /**
      * Synchronizes temporary roles on server boot: reverts expired roles in the whitelist and loads
      * active ones into memory.
      * <p>
-     * Expired records are only deleted after the fallback role was successfully written. If the fallback role is
-     * unavailable, the record is kept so a later expiry pass can retry the revert.
+     * Stale records are discarded. Expired assignments that still match the whitelist are removed together
+     * with the fallback update or kept for a later retry if the fallback is unavailable.
      *
      * @param conn      active SQLite connection
      * @param targetMap destination in-memory temporary role map
@@ -345,76 +572,22 @@ public final class DatabasePermissionsHelper {
             }
 
             for (TemporaryRoleRow row : rows) {
-                if (row.expiration().toEpochMilli() > now) {
-                    targetMap.put(row.identifier(), new TemporaryRoleEntry(
-                            row.roleName(), row.expiration(), row.fallbackRole()
-                    ));
-                    continue;
-                }
-
-                if (revertExpiredTemporaryRole(conn, row)) {
-                    deleteTemporaryRole(conn, row.identifier());
-                } else {
-                    DebugType.Multiplayer.warn(
-                            "Temporary role '%s' for user '%s' expired but fallback role '%s' could not be applied",
-                            row.roleName(), row.identifier(), row.fallbackRole()
-                    );
+                TemporaryRoleEntry entry = new TemporaryRoleEntry(row.roleName(), row.expiration(), row.fallbackRole());
+                try {
+                    RoleAccount account = findRoleAccount(conn, row.identifier());
+                    boolean current = account != null && account.matchesTemporaryRole(entry);
+                    if (current && row.expiration().toEpochMilli() > now) {
+                        targetMap.put(row.identifier(), entry);
+                    } else if (expireTemporaryRole(conn, row.identifier(), entry) == ExpiryResult.RETRY) {
+                        targetMap.put(row.identifier(), entry);
+                    }
+                } catch (SQLException ex) {
+                    LOGGER.error("Could not read the current role for '{}'", row.identifier(), ex);
+                    targetMap.put(row.identifier(), entry);
                 }
             }
         } finally {
             DATABASE_LOCK.unlock();
-        }
-    }
-
-    /**
-     * Reverts an expired temporary role in the whitelist for the current world.
-     *
-     * @param conn active SQLite connection
-     * @param row  expired temporary role row
-     * @return {@code true} if the fallback was applied or the user is not present in the whitelist
-     */
-    private static boolean revertExpiredTemporaryRole(Connection conn, TemporaryRoleRow row) {
-        String fallback = row.fallbackRole() != null && !row.fallbackRole().isBlank()
-                ? row.fallbackRole().strip()
-                : "user";
-
-        int fallbackRoleId;
-        try (PreparedStatement stat = conn.prepareStatement(
-                "SELECT id FROM role WHERE name = ? COLLATE NOCASE")) {
-            stat.setString(1, fallback);
-            try (ResultSet rs = stat.executeQuery()) {
-                if (!rs.next()) {
-                    return false;
-                }
-                fallbackRoleId = rs.getInt("id");
-            }
-        } catch (SQLException e) {
-            DebugType.Multiplayer.printException(
-                    e, "Failed to resolve fallback role '" + fallback + "'", LogSeverity.Error);
-            return false;
-        }
-
-        try (PreparedStatement stat = conn.prepareStatement("""
-                UPDATE whitelist
-                SET role = ?
-                WHERE username = ? COLLATE NOCASE OR steamid = ? COLLATE NOCASE
-                """)) {
-            stat.setInt(1, fallbackRoleId);
-            stat.setString(2, row.identifier());
-            stat.setString(3, row.identifier());
-            int updated = stat.executeUpdate();
-            if (updated == 0) {
-                DebugType.Multiplayer.warn(
-                        "Temporary role entry for user '%s' has no matching whitelist account",
-                        row.identifier()
-                );
-            }
-            return true;
-        } catch (SQLException e) {
-            DebugType.Multiplayer.printException(
-                    e, "Failed to revert expired temporary role for user '" + row.identifier() + "'",
-                    LogSeverity.Error);
-            return false;
         }
     }
 
@@ -644,6 +817,10 @@ public final class DatabasePermissionsHelper {
         if (conn == null || !(role instanceof ExtendedRole extendedRole)) {
             return false;
         }
+        if (CONFIGURED_ROLE_SAVE.get() == role) {
+            // The enclosing configuration save writes the extension data in the same transaction.
+            return true;
+        }
 
         int roleId = resolveRoleId(conn, role);
         if (roleId <= 0) {
@@ -654,7 +831,7 @@ public final class DatabasePermissionsHelper {
         try {
             executeStatement(conn, "SAVEPOINT avrix_role_data");
             try {
-                saveCustomRoleDataInternal(conn, role, extendedRole, roleId);
+                saveCustomRoleDataInternal(conn, extendedRole, roleId);
                 executeStatement(conn, "RELEASE SAVEPOINT avrix_role_data");
                 return true;
             } catch (SQLException e) {
@@ -677,14 +854,12 @@ public final class DatabasePermissionsHelper {
      *
      * @param conn         active connection
      * @param role         role being saved
-     * @param extendedRole extended role view
      * @param roleId       resolved role ID
      * @throws SQLException if any write fails
      */
     private static void saveCustomRoleDataInternal(
             Connection conn,
-            Role role,
-            ExtendedRole extendedRole,
+            ExtendedRole role,
             int roleId
     ) throws SQLException {
         // Force update base role table (bypassing PZ's 'readonly = false' lock)
@@ -695,8 +870,8 @@ public final class DatabasePermissionsHelper {
             stat.setFloat(2, role.getColor() != null ? role.getColor().r : 1.0f);
             stat.setFloat(3, role.getColor() != null ? role.getColor().g : 1.0f);
             stat.setFloat(4, role.getColor() != null ? role.getColor().b : 1.0f);
-            stat.setString(5, extendedRole.getPrefix() != null ? extendedRole.getPrefix() : "");
-            stat.setString(6, extendedRole.getSuffix() != null ? extendedRole.getSuffix() : "");
+            stat.setString(5, role.getPrefix() != null ? role.getPrefix() : "");
+            stat.setString(6, role.getSuffix() != null ? role.getSuffix() : "");
             stat.setInt(7, roleId);
             stat.executeUpdate();
         }
@@ -706,10 +881,11 @@ public final class DatabasePermissionsHelper {
             deleteStat.setInt(1, roleId);
             deleteStat.executeUpdate();
         }
-        if (!extendedRole.getPermissions().isEmpty()) {
+        Set<String> permissions = role.getPermissions();
+        if (!permissions.isEmpty()) {
             try (PreparedStatement insertStat = conn.prepareStatement(
                     "INSERT INTO role_permissions (role, node) VALUES (?, ?)")) {
-                for (String permission : extendedRole.getPermissions()) {
+                for (String permission : permissions) {
                     if (permission != null && !permission.isBlank()) {
                         insertStat.setInt(1, roleId);
                         insertStat.setString(2, permission.strip());
@@ -724,10 +900,11 @@ public final class DatabasePermissionsHelper {
             deleteStat.setInt(1, roleId);
             deleteStat.executeUpdate();
         }
-        if (!extendedRole.getParents().isEmpty()) {
+        Set<String> parents = role.getParents();
+        if (!parents.isEmpty()) {
             try (PreparedStatement insertStat = conn.prepareStatement(
                     "INSERT INTO role_parents (role, parent) VALUES (?, ?)")) {
-                for (String parent : extendedRole.getParents()) {
+                for (String parent : parents) {
                     if (parent != null && !parent.isBlank()) {
                         insertStat.setInt(1, roleId);
                         insertStat.setString(2, parent.strip());
@@ -742,10 +919,11 @@ public final class DatabasePermissionsHelper {
             deleteStat.setInt(1, roleId);
             deleteStat.executeUpdate();
         }
-        if (!extendedRole.getMetadata().isEmpty()) {
+        Map<String, String> metadata = role.getMetadata();
+        if (!metadata.isEmpty()) {
             try (PreparedStatement insertStat = conn.prepareStatement(
                     "INSERT INTO role_metadata (role, meta_key, meta_val) VALUES (?, ?, ?)")) {
-                for (Map.Entry<String, String> entry : extendedRole.getMetadata().entrySet()) {
+                for (Map.Entry<String, String> entry : metadata.entrySet()) {
                     insertStat.setInt(1, roleId);
                     insertStat.setString(2, entry.getKey());
                     insertStat.setString(3, entry.getValue());
@@ -775,7 +953,7 @@ public final class DatabasePermissionsHelper {
      * @param name  savepoint name
      * @param cause original failure
      */
-    private static void rollbackSavepoint(Connection conn, String name, SQLException cause) {
+    private static void rollbackSavepoint(Connection conn, String name, Exception cause) {
         try (Statement stat = conn.createStatement()) {
             stat.execute("ROLLBACK TO SAVEPOINT " + name);
             stat.execute("RELEASE SAVEPOINT " + name);
@@ -864,6 +1042,7 @@ public final class DatabasePermissionsHelper {
                 }
             }
         } catch (SQLException e) {
+            RoleDefinitionEvents.persistenceFailed();
             DebugType.Multiplayer.printException(
                     e, "Failed to load extended data for role: " + role.getName(), LogSeverity.Error);
         } finally {
@@ -896,6 +1075,10 @@ public final class DatabasePermissionsHelper {
                     stat.executeUpdate();
                 }
                 try (PreparedStatement stat = conn.prepareStatement("DELETE FROM role_metadata WHERE role = ?")) {
+                    stat.setInt(1, roleId);
+                    stat.executeUpdate();
+                }
+                try (PreparedStatement stat = conn.prepareStatement("DELETE FROM yaml_managed_roles WHERE role = ?")) {
                     stat.setInt(1, roleId);
                     stat.executeUpdate();
                 }

@@ -54,8 +54,8 @@ public interface Subcommand {
     }
 
     /**
-     * Specific permissions that may authorize this subcommand.
-     * If empty, inherits access from the parent command. Access is granted when at least one node matches.
+     * Server-side Avrix permissions that may authorize this subcommand.
+     * The parent command's requirements still apply. Client execution does not evaluate these nodes.
      *
      * @return array of permission strings
      */

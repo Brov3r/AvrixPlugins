@@ -1,10 +1,12 @@
 package com.avrix.api.permissions;
 
 import com.avrix.api.config.ConfigManager;
-import com.avrix.api.events.DefaultEvents;
-import com.avrix.api.events.EventManager;
-import com.avrix.api.events.ServerEvents;
-import com.avrix.api.events.SubscribeEvent;
+import com.avrix.api.permissions.DatabasePermissionsHelper.ExpiryResult;
+import com.avrix.api.permissions.DatabasePermissionsHelper.RoleAccount;
+import com.avrix.api.permissions.PermissionEvents.Persistence;
+import com.avrix.api.permissions.PermissionEvents.Reason;
+import com.avrix.api.permissions.PermissionEvents.Source;
+import com.avrix.api.scheduler.Scheduler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.configurate.CommentedConfigurationNode;
@@ -20,8 +22,6 @@ import zombie.characters.Roles;
 import zombie.core.Color;
 import zombie.core.Core;
 import zombie.core.raknet.UdpConnection;
-import zombie.debug.DebugType;
-import zombie.debug.LogSeverity;
 import zombie.network.GameServer;
 import zombie.network.PacketTypes;
 import zombie.network.ServerWorldDatabase;
@@ -36,6 +36,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -49,12 +50,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
@@ -64,9 +61,8 @@ import java.util.stream.Collectors;
  * declarative {@code permissions.yml} configuration loading,
  * SteamID64 identity mapping, and fine-grained authorization evaluations.
  * <p>
- * Expiry work is enqueued by the background scanner and executed from the server tick listener,
- * so role changes, chat notifications, and events run on the server thread whenever the event
- * bridge is available.
+ * Automatic expiry runs on the server tick so role changes, chat notifications, and events
+ * run on the game thread.
  */
 public final class PermissionsManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(PermissionsManager.class);
@@ -78,108 +74,61 @@ public final class PermissionsManager {
     private static final Map<String, String> CONFIGURED_USER_SUFFIXES = new ConcurrentHashMap<>();
     private static final Map<String, Map<String, PlayerPermission>> CUSTOM_PLAYER_PERMISSIONS =
             new ConcurrentHashMap<>();
-    private static final Map<String, Map<String, PlayerPermission>> YAML_PLAYER_PERMISSIONS = new ConcurrentHashMap<>();
+    private static final Map<String, Map<String, PlayerPermission>> YAML_PLAYER_PERMISSIONS = new HashMap<>();
     private static final Set<String> YAML_CREATED_ROLES = ConcurrentHashMap.newKeySet();
+    private static final Set<String> PENDING_ROLE_SAVES = new HashSet<>();
     private static final Map<String, TemporaryRoleEntry> TEMPORARY_USER_ROLES = new ConcurrentHashMap<>();
     private static final AtomicBoolean STARTUP_CONFIG_LOADED = new AtomicBoolean();
-    private static final Queue<Runnable> PENDING_EXPIRY_TASKS = new ConcurrentLinkedQueue<>();
-    private static final AtomicBoolean EXPIRY_TICK_REGISTERED = new AtomicBoolean();
-
-    private static final Object EXPIRY_TICK_LISTENER = new Object() {
-        @SubscribeEvent(DefaultEvents.ON_TICK)
-        public void onTick() {
-            processPendingExpiryTasks();
-        }
-    };
+    private static final Duration EXPIRY_INTERVAL = Duration.ofSeconds(15);
+    private static volatile Connection worldConnection;
+    private static Object expiryOwner;
 
     private PermissionsManager() {
         throw new UnsupportedOperationException("Utility class cannot be instantiated");
     }
 
-    private static final ScheduledExecutorService EXPIRATION_SCHEDULER =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread thread = new Thread(r, "Avrix-Permissions-Expiry-Tracker");
-                thread.setDaemon(true);
-                return thread;
-            });
-
-    static {
-        registerExpiryTickListener();
-        EXPIRATION_SCHEDULER.scheduleAtFixedRate(() -> {
-            try {
-                if (EXPIRY_TICK_REGISTERED.get()) {
-                    enqueueExpiredPermissions();
-                    enqueueExpiredRoles();
-                } else {
-                    checkAllExpiredPermissions();
-                    checkAllExpiredRoles();
-                }
-            } catch (Throwable t) {
-                LOGGER.error("Error occurred during periodic permissions/roles expiry check", t);
-            }
-        }, 15, 15, TimeUnit.SECONDS);
-    }
-
     /**
-     * Registers the server tick listener used to execute expiry work on the main thread.
+     * Cancels this world's expiry task and releases its permissions state and database connection.
      */
-    private static void registerExpiryTickListener() {
-        try {
-            EventManager.register(EXPIRY_TICK_LISTENER);
-            EXPIRY_TICK_REGISTERED.set(true);
-        } catch (Throwable t) {
-            LOGGER.warn("Failed to register permissions expiry tick listener; using scheduler thread fallback", t);
+    public static synchronized void shutdown() {
+        if (expiryOwner != null) {
+            Scheduler.get().cancelAll(expiryOwner);
+            expiryOwner = null;
         }
-    }
-
-    /**
-     * Stops the background expiry scheduler and releases runtime caches.
-     */
-    public static void shutdown() {
-        EXPIRATION_SCHEDULER.shutdownNow();
-        if (EXPIRY_TICK_REGISTERED.compareAndSet(true, false)) {
-            EventManager.unregister(EXPIRY_TICK_LISTENER);
-        }
-        PENDING_EXPIRY_TASKS.clear();
+        worldConnection = null;
         CUSTOM_PLAYER_PERMISSIONS.clear();
-        YAML_PLAYER_PERMISSIONS.clear();
+        synchronized (YAML_PLAYER_PERMISSIONS) {
+            YAML_PLAYER_PERMISSIONS.clear();
+        }
         CONFIGURED_USER_GROUPS.clear();
         CONFIGURED_USER_PREFIXES.clear();
         CONFIGURED_USER_SUFFIXES.clear();
         TEMPORARY_USER_ROLES.clear();
         YAML_CREATED_ROLES.clear();
+        PENDING_ROLE_SAVES.clear();
         STARTUP_CONFIG_LOADED.set(false);
+        RoleDefinitionEvents.reset();
         DatabasePermissionsHelper.closeConnection();
     }
 
     /**
      * Periodic scanner across all active cached permissions.
      */
-    public static void checkAllExpiredPermissions() {
-        for (String userKey : new ArrayList<>(CUSTOM_PLAYER_PERMISSIONS.keySet())) {
-            Map<String, PlayerPermission> nodes = CUSTOM_PLAYER_PERMISSIONS.get(userKey);
-            if (nodes == null) {
-                continue;
-            }
-            for (String node : new ArrayList<>(nodes.keySet())) {
-                expirePermissionNode(userKey, node);
-            }
+    public static synchronized void checkAllExpiredPermissions() {
+        CUSTOM_PLAYER_PERMISSIONS.forEach((user, nodes) ->
+                nodes.keySet().forEach(node -> expirePermissionNode(user, node)));
+        Map<String, Map<String, PlayerPermission>> yaml;
+        synchronized (YAML_PLAYER_PERMISSIONS) {
+            yaml = new HashMap<>(YAML_PLAYER_PERMISSIONS);
         }
-    }
-
-    /**
-     * Enqueues expired permission cleanup for execution on the server thread.
-     */
-    private static void enqueueExpiredPermissions() {
-        for (Map.Entry<String, Map<String, PlayerPermission>> entry : CUSTOM_PLAYER_PERMISSIONS.entrySet()) {
-            for (Map.Entry<String, PlayerPermission> node : entry.getValue().entrySet()) {
-                if (node.getValue() != null && node.getValue().isExpired()) {
-                    String userKey = entry.getKey();
-                    String nodeKey = node.getKey();
-                    PENDING_EXPIRY_TASKS.offer(() -> expirePermissionNode(userKey, nodeKey));
-                }
+        yaml.forEach((user, nodes) -> nodes.forEach((node, permission) -> {
+            if (permission.isExpired() && nodes.remove(node, permission)
+                    && !CUSTOM_PLAYER_PERMISSIONS.getOrDefault(user, Map.of()).containsKey(node)) {
+                notifyPlayerExpired(user, node);
+                PermissionEvents.publishRevocation(user, node, permission, Source.YAML, Reason.EXPIRED,
+                        Persistence.RUNTIME_ONLY);
             }
-        }
+        }));
     }
 
     /**
@@ -210,68 +159,40 @@ public final class PermissionsManager {
      * @param fallbackRole role restored after expiration
      * @return {@code true} if the role was assigned
      */
-    public static boolean assignTemporaryRole(
+    public static synchronized boolean assignTemporaryRole(
             String identifier, String roleName, Instant expiration, String fallbackRole) {
         if (identifier == null || identifier.isBlank() || roleName == null || roleName.isBlank()
                 || expiration == null || !expiration.isAfter(Instant.now())) {
             return false;
         }
 
-        String fallback = fallbackRole != null && !fallbackRole.isBlank() ? fallbackRole : "user";
-
-        boolean success = assignRole(identifier, roleName);
-        if (!success) {
-            return false;
-        }
-
-        String key = normalizeIdentifier(identifier);
-        TEMPORARY_USER_ROLES.put(key, new TemporaryRoleEntry(roleName, expiration, fallback));
-
-        Connection conn = getDatabaseConnection();
-        if (conn != null && !DatabasePermissionsHelper.saveTemporaryRole(
-                conn, key, roleName, expiration, fallback)) {
-            TEMPORARY_USER_ROLES.remove(key);
-            assignRole(identifier, fallback);
-            LOGGER.error("Failed to persist temporary role in SQLite for user '{}'", key);
-            return false;
-        }
-        return true;
+        Role role = findRole(roleName);
+        Role fallback = findRole(fallbackRole == null || fallbackRole.isBlank() ? "user" : fallbackRole);
+        return GameServer.server && role != null && fallback != null
+                && assignAccountRole(findOnlinePlayer(identifier), null, identifier, role,
+                        new TemporaryRoleEntry(role.getName(), expiration, fallback.getName()));
     }
 
     /**
      * Periodic check to evict expired roles and revert players back to fallback role.
      */
-    public static void checkAllExpiredRoles() {
+    public static synchronized void checkAllExpiredRoles() {
         for (String identifier : new ArrayList<>(TEMPORARY_USER_ROLES.keySet())) {
             expireTemporaryRole(identifier);
         }
     }
 
     /**
-     * Enqueues expired temporary role cleanup for execution on the server thread.
+     * Runs an expiry pass on the calling thread. Server callers must use the game thread.
      */
-    private static void enqueueExpiredRoles() {
-        for (Map.Entry<String, TemporaryRoleEntry> entry : TEMPORARY_USER_ROLES.entrySet()) {
-            if (entry.getValue().isExpired()) {
-                String identifier = entry.getKey();
-                PENDING_EXPIRY_TASKS.offer(() -> expireTemporaryRole(identifier));
-            }
-        }
+    public static synchronized void processPendingExpiryTasks() {
+        checkAllExpiredPermissions();
+        checkAllExpiredRoles();
     }
 
-    /**
-     * Processes a bounded batch of queued expiry operations.
-     */
-    public static void processPendingExpiryTasks() {
-        Runnable task;
-        int processed = 0;
-        while (processed < 256 && (task = PENDING_EXPIRY_TASKS.poll()) != null) {
-            try {
-                task.run();
-            } catch (Throwable t) {
-                LOGGER.error("Failed to process a queued permission expiry task", t);
-            }
-            processed++;
+    private static synchronized void runScheduledExpiry(Object owner) {
+        if (expiryOwner == owner) {
+            processPendingExpiryTasks();
         }
     }
 
@@ -305,8 +226,11 @@ public final class PermissionsManager {
             CUSTOM_PLAYER_PERMISSIONS.remove(userKey, nodes);
         }
 
-        notifyPlayerExpired(userKey, nodeKey);
-        EventManager.invoke(ServerEvents.PERMISSION_REVOKED, userKey, nodeKey);
+        if (!yamlPermissionsFor(userKey).containsKey(nodeKey)) {
+            notifyPlayerExpired(userKey, nodeKey);
+            PermissionEvents.publishRevocation(userKey, nodeKey, permission, Source.EXPIRY, Reason.EXPIRED,
+                    PermissionEvents.persistence(conn));
+        }
         LOGGER.debug("Temporary permission '{}' expired and was evicted for user '{}'", nodeKey, userKey);
     }
 
@@ -320,33 +244,31 @@ public final class PermissionsManager {
         if (tempRole == null || !tempRole.isExpired()) {
             return;
         }
-        if (!TEMPORARY_USER_ROLES.remove(identifier, tempRole)) {
-            return;
-        }
-
-        String fallback = tempRole.fallbackRole();
-        if (!assignRole(identifier, fallback)) {
-            TEMPORARY_USER_ROLES.putIfAbsent(identifier, tempRole);
-            LOGGER.warn(
-                    "Temporary role '{}' expired for user '{}' but fallback role '{}' could not be assigned; "
-                            + "retrying later",
-                    tempRole.roleName(), identifier, fallback);
-            return;
-        }
-
-        if (TEMPORARY_USER_ROLES.containsKey(identifier)) {
-            return;
-        }
+        IsoPlayer player = findOnlinePlayer(identifier);
+        Role current = player != null ? player.getRole() : null;
+        boolean stillApplied = current == null || tempRole.roleName().equalsIgnoreCase(current.getName());
+        Role fallback = findRole(tempRole.fallbackRole());
         Connection conn = getDatabaseConnection();
-        if (conn != null && !DatabasePermissionsHelper.deleteTemporaryRole(conn, identifier)) {
-            LOGGER.error(
-                    "Failed to delete expired temporary role from SQLite for user '{}'; retrying later", identifier);
+        if (conn == null && stillApplied && fallback == null) {
+            LOGGER.warn("Cannot expire temporary role for '{}': fallback '{}' is unavailable",
+                    identifier, tempRole.fallbackRole());
+            return;
         }
-
-        notifyRoleExpired(identifier, tempRole.roleName(), fallback);
-        LOGGER.info(
-                "Temporary role '{}' expired for user '{}'. Reverted to '{}'",
-                tempRole.roleName(), identifier, fallback);
+        ExpiryResult result = conn != null
+                ? DatabasePermissionsHelper.expireTemporaryRole(conn, identifier, tempRole)
+                : stillApplied && player != null ? ExpiryResult.REVERTED : ExpiryResult.STALE;
+        if (result == ExpiryResult.RETRY || !TEMPORARY_USER_ROLES.remove(identifier, tempRole)) {
+            return;
+        }
+        if (result == ExpiryResult.REVERTED && stillApplied && player != null && fallback != null) {
+            String groupName = configuredGroup(CONFIGURED_USER_GROUPS, player.getUsername(), getSteamID(player));
+            Role group = findRole(groupName);
+            Role next = group != null ? group : fallback;
+            updateLiveRole(player, connectionFor(player), next, group == null,
+                    new Assignment(Source.EXPIRY, Reason.EXPIRED, identifier, tempRole,
+                            group == null ? PermissionEvents.persistence(conn) : Persistence.RUNTIME_ONLY));
+            notifyRoleExpired(identifier, tempRole.roleName(), next.getName());
+        }
     }
 
     private static void notifyRoleExpired(String identifier, String oldRole, String newRole) {
@@ -357,8 +279,8 @@ public final class PermissionsManager {
         for (int i = 0; i < GameServer.Players.size(); i++) {
             IsoPlayer p = GameServer.Players.get(i);
             if (p != null && (identifier.equalsIgnoreCase(p.getUsername()) || identifier.equals(getSteamID(p)))) {
-                UdpConnection conn = GameServer.getConnectionFromPlayer(p);
-                if (conn != null && ChatServer.getInstance() != null) {
+                UdpConnection conn = connectionFor(p);
+                if (conn != null && ChatServer.isInited()) {
                     ChatServer.getInstance().sendMessageToServerChat(
                             conn,
                             String.format("Your temporary role '%s' has expired. You are now '%s'.", oldRole, newRole)
@@ -386,13 +308,17 @@ public final class PermissionsManager {
      * applying the same declarative file repeatedly while still allowing {@link #loadPermissionsConfig()}
      * to be used for explicit runtime reloads.
      *
-     * @return {@code true} if the startup configuration was loaded or had already been loaded
+     * @return {@code true} if the startup configuration was loaded or had already been loaded;
+     *         {@code false} if the server database is not ready or loading failed
      */
     public static synchronized boolean loadStartupPermissionsConfig() {
+        if (GameServer.server && worldConnection == null) {
+            return false;
+        }
         if (!STARTUP_CONFIG_LOADED.compareAndSet(false, true)) {
             return true;
         }
-        boolean loaded = loadPermissionsConfig(defaultPermissionsPath());
+        boolean loaded = loadPermissionsConfig(defaultPermissionsPath(), Reason.CONFIG_LOADED);
         if (!loaded) {
             STARTUP_CONFIG_LOADED.set(false);
         }
@@ -416,6 +342,10 @@ public final class PermissionsManager {
      * @throws NullPointerException if {@code configPath} is null
      */
     public static synchronized boolean loadPermissionsConfig(Path configPath) {
+        return loadPermissionsConfig(configPath, Reason.CONFIG_RELOADED);
+    }
+
+    private static boolean loadPermissionsConfig(Path configPath, Reason reason) {
         Objects.requireNonNull(configPath, "configPath cannot be null");
         try {
             if (Files.notExists(configPath)) {
@@ -443,9 +373,12 @@ public final class PermissionsManager {
             PermissionsConfig config = rootNode.get(PermissionsConfig.class);
 
             if (config != null) {
-                applyConfig(config);
-                LOGGER.debug("Successfully loaded permissions configuration from: {}", configPath);
-                return true;
+                return RoleDefinitionEvents.observe(Source.YAML, reason,
+                        definitionPersistence(), null, () -> {
+                            applyConfig(config, reason);
+                            LOGGER.debug("Successfully loaded permissions configuration from: {}", configPath);
+                            return true;
+                        });
             }
             LOGGER.warn("Permissions configuration at '{}' did not contain a valid root model", configPath);
             return false;
@@ -460,8 +393,9 @@ public final class PermissionsManager {
      * Overwrites vanilla default configurations if specified in YAML (YAML is authoritative).
      *
      * @param config the parsed permissions configuration
+     * @param reason whether the configuration is loaded at startup or reloaded
      */
-    private static void applyConfig(PermissionsConfig config) {
+    private static void applyConfig(PermissionsConfig config, Reason reason) {
         if (config == null) {
             LOGGER.warn("Attempted to apply null permissions configuration");
             return;
@@ -471,6 +405,29 @@ public final class PermissionsManager {
         int userCount = config.users() != null ? config.users().size() : 0;
         LOGGER.info("Applying permissions.yml configuration (Groups: {}, Users: {})...", groupCount, userCount);
 
+        Connection database = getDatabaseConnection();
+        if (database != null) {
+            try {
+                Set<String> persisted = DatabasePermissionsHelper.loadYamlRoleNames(database);
+                YAML_CREATED_ROLES.removeIf(name -> {
+                    Role role = findRole(name);
+                    return !persisted.contains(name) && (role == null || role.getId() > 0);
+                });
+                YAML_CREATED_ROLES.addAll(persisted);
+            } catch (SQLException ex) {
+                throw new IllegalStateException("Could not load YAML role ownership", ex);
+            }
+        }
+        Map<IsoPlayer, ChatRole> previousChatMembership = new LinkedHashMap<>();
+        if (GameServer.server && GameServer.Players != null) {
+            for (IsoPlayer player : GameServer.Players) {
+                if (player != null) {
+                    previousChatMembership.put(player,
+                            new ChatRole(player.getRole(), hasCapability(player, Capability.AdminChat)));
+                }
+            }
+        }
+
         Set<String> configuredRoleNames = config.groups() == null
                 ? Set.of()
                 : config.groups().keySet().stream()
@@ -478,20 +435,18 @@ public final class PermissionsManager {
                 .map(PermissionsManager::normalizeIdentifier)
                 .filter(name -> !name.isEmpty())
                 .collect(Collectors.toCollection(HashSet::new));
-        YAML_CREATED_ROLES.removeIf(name -> {
+        for (String name : List.copyOf(YAML_CREATED_ROLES)) {
             if (configuredRoleNames.contains(name)) {
-                return false;
+                continue;
             }
-            try {
-                deleteRole(name, "permissions.yml");
-                return true;
-            } catch (RuntimeException ex) {
-                LOGGER.warn("Failed to delete YAML-managed role '{}'; it will be retried on the next reload", name, ex);
-                return false;
+            if (findRole(name) != null && !deleteRole(name, "permissions.yml")) {
+                throw new IllegalStateException("Could not remove YAML role " + name);
             }
-        });
+            YAML_CREATED_ROLES.remove(name);
+        }
 
         List<Role> allRoles = Roles.getRoles();
+        List<ExtendedRole> changedRoles = new ArrayList<>();
 
         if (config.groups() != null) {
             for (Map.Entry<String, RoleConfig> entry : config.groups().entrySet()) {
@@ -520,6 +475,7 @@ public final class PermissionsManager {
                 }
 
                 ExtendedRole extendedRole;
+                RoleDefinition previous = existingRole instanceof ExtendedRole er ? RoleDefinition.of(er) : null;
 
                 if (existingRole instanceof ExtendedRole er) {
                     extendedRole = er;
@@ -535,8 +491,11 @@ public final class PermissionsManager {
                     if (existingRole != null) {
                         extendedRole.setId(existingRole.getId());
                         extendedRole.setPosition(existingRole.getPosition());
+                        syncRolesStaticField(existingRole, extendedRole);
                     } else {
                         YAML_CREATED_ROLES.add(normalizeIdentifier(roleName));
+                        extendedRole.setPosition(allRoles == null || allRoles.isEmpty()
+                                ? 0 : allRoles.getLast().getPosition() + 1);
                     }
 
                     if (allRoles != null) {
@@ -624,7 +583,11 @@ public final class PermissionsManager {
                         extendedRole.getParents().isEmpty() ? "[]" : extendedRole.getParents()
                 );
 
-                syncRolesStaticField(roleName, extendedRole);
+                String key = normalizeIdentifier(roleName);
+                if (extendedRole.getId() <= 0 || !RoleDefinition.of(extendedRole).equals(previous)
+                        || PENDING_ROLE_SAVES.contains(key)) {
+                    changedRoles.add(extendedRole);
+                }
             }
         }
 
@@ -633,11 +596,9 @@ public final class PermissionsManager {
             allRoles.sort(Comparator.comparingInt(Role::getPosition));
         }
 
-        if (config.groups() != null && !config.groups().isEmpty()) {
-            persistAllRoles();
-        }
+        persistConfiguredRoles(changedRoles);
 
-        // Clear previous runtime in-memory user bindings
+        Map<String, String> previousGroups = new HashMap<>(CONFIGURED_USER_GROUPS);
         CONFIGURED_USER_GROUPS.clear();
         CONFIGURED_USER_PREFIXES.clear();
         CONFIGURED_USER_SUFFIXES.clear();
@@ -702,50 +663,83 @@ public final class PermissionsManager {
             }
         }
 
-        Map<String, Map<String, PlayerPermission>> appliedPermissions = new HashMap<>();
-
-        // Remove YAML-managed permissions that are no longer declared.
-        for (Map.Entry<String, Map<String, PlayerPermission>> oldEntry : YAML_PLAYER_PERMISSIONS.entrySet()) {
-            String user = oldEntry.getKey();
-            Map<String, PlayerPermission> desired = desiredPermissions.getOrDefault(user, Map.of());
-            for (Map.Entry<String, PlayerPermission> oldNode : oldEntry.getValue().entrySet()) {
-                PlayerPermission desiredPermission = desired.get(oldNode.getKey());
-                if (desiredPermission == null
-                        || !Objects.equals(desiredPermission.expiration(), oldNode.getValue().expiration())) {
-                    if (!revokePermissionFromPlayer(user, oldNode.getKey())) {
-                        appliedPermissions.computeIfAbsent(user, _ -> new ConcurrentHashMap<>())
-                                .put(oldNode.getKey(), oldNode.getValue());
-                    }
-                }
-            }
-        }
-
-        // Apply only new or changed declarative permissions.
-        for (Map.Entry<String, Map<String, PlayerPermission>> desiredEntry : desiredPermissions.entrySet()) {
-            String user = desiredEntry.getKey();
-            Map<String, PlayerPermission> oldNodes = YAML_PLAYER_PERMISSIONS.getOrDefault(user, Map.of());
-            Map<String, PlayerPermission> currentNodes = CUSTOM_PLAYER_PERMISSIONS.getOrDefault(user, Map.of());
-            for (Map.Entry<String, PlayerPermission> nodeEntry : desiredEntry.getValue().entrySet()) {
-                PlayerPermission desiredPermission = nodeEntry.getValue();
-                PlayerPermission oldPermission = oldNodes.get(nodeEntry.getKey());
-                PlayerPermission currentPermission = currentNodes.get(nodeEntry.getKey());
-                boolean unchanged = oldPermission != null
-                        && Objects.equals(oldPermission.expiration(), desiredPermission.expiration())
-                        && currentPermission != null
-                        && Objects.equals(currentPermission.expiration(), desiredPermission.expiration());
-                if (unchanged || grantPermissionToPlayer(
-                        user, desiredPermission.node(), desiredPermission.expiration())) {
-                    appliedPermissions.computeIfAbsent(user, _ -> new ConcurrentHashMap<>())
-                            .put(nodeEntry.getKey(), desiredPermission);
-                }
-            }
-        }
-
-        YAML_PLAYER_PERMISSIONS.clear();
-        appliedPermissions.forEach((user, nodes) ->
-                YAML_PLAYER_PERMISSIONS.put(user, new ConcurrentHashMap<>(nodes)));
+        replaceYamlPermissions(desiredPermissions, reason);
+        previousChatMembership.forEach((player, hadChat) ->
+                reconcileConfiguredGroup(player, previousGroups, hadChat, reason));
 
         LOGGER.info("Successfully loaded and registered all permissions and role models.");
+    }
+
+    private static void replaceYamlPermissions(Map<String, Map<String, PlayerPermission>> desired, Reason reason) {
+        Map<String, Map<String, PlayerPermission>> next = new HashMap<>();
+        desired.forEach((user, nodes) -> next.put(user, new ConcurrentHashMap<>(nodes)));
+        Map<String, Map<String, PlayerPermission>> previous;
+        synchronized (YAML_PLAYER_PERMISSIONS) {
+            previous = new HashMap<>(YAML_PLAYER_PERMISSIONS);
+            YAML_PLAYER_PERMISSIONS.clear();
+            YAML_PLAYER_PERMISSIONS.putAll(next);
+        }
+        previous.forEach((user, nodes) -> nodes.forEach((node, old) -> {
+            if (!next.getOrDefault(user, Map.of()).containsKey(node)
+                    && !isActive(CUSTOM_PLAYER_PERMISSIONS.get(user), node)) {
+                PermissionEvents.publishRevocation(user, node, old, Source.YAML, reason, Persistence.RUNTIME_ONLY);
+            }
+        }));
+        next.forEach((user, nodes) -> nodes.forEach((node, permission) -> {
+            PlayerPermission old = previous.getOrDefault(user, Map.of()).get(node);
+            if (!permission.equals(old)
+                    && !isActive(CUSTOM_PLAYER_PERMISSIONS.get(user), node)) {
+                PermissionEvents.publishGrant(user, node, old, permission, Source.YAML, reason,
+                        Persistence.RUNTIME_ONLY);
+            }
+        }));
+    }
+
+    private static Map<String, PlayerPermission> yamlPermissionsFor(String userKey) {
+        synchronized (YAML_PLAYER_PERMISSIONS) {
+            return YAML_PLAYER_PERMISSIONS.getOrDefault(userKey, Map.of());
+        }
+    }
+
+    private static void reconcileConfiguredGroup(IsoPlayer player, Map<String, String> previousGroups,
+                                                  ChatRole previousChat, Reason reason) {
+        String username = player.getUsername();
+        String steamId = getSteamID(player);
+        Role current = player.getRole();
+        boolean hadChat = current == previousChat.role()
+                ? previousChat.hadChat() : hasCapability(current, Capability.AdminChat);
+        Role desired = current != null ? findRole(current.getName()) : null;
+        if (temporaryRole(username, steamId) == null) {
+            Role configured = findRole(configuredGroup(CONFIGURED_USER_GROUPS, username, steamId));
+            String previous = configuredGroup(previousGroups, username, steamId);
+            if (configured != null) {
+                desired = configured;
+            } else if (current != null && current.getName().equalsIgnoreCase(previous)
+                    && ServerWorldDatabase.instance != null && username != null) {
+                desired = ServerWorldDatabase.instance.getUserRoleNameByUsername(username);
+            }
+        }
+        if (desired != null && desired != current) {
+            updateLiveRole(player, connectionFor(player), desired, false, hadChat,
+                    new Assignment(Source.YAML, reason, username != null ? username : steamId, null,
+                            Persistence.RUNTIME_ONLY));
+        } else {
+            synchronizeAdminChat(player, hadChat, current);
+        }
+    }
+
+    private record ChatRole(Role role, boolean hadChat) {
+    }
+
+    private record RoleDefinition(String description, Color color, boolean readOnly, String prefix, String suffix,
+                                  Set<Capability> capabilities, Set<String> permissions, List<String> parents,
+                                  Map<String, String> metadata) {
+        private static RoleDefinition of(ExtendedRole role) {
+            return new RoleDefinition(role.getDescription(), role.getColor(), role.isReadOnly(), role.getPrefix(),
+                    role.getSuffix(), Set.copyOf(role.getCapabilities()), role.getPermissions(),
+                    role.parentsInDefinitionOrder(),
+                    role.getMetadata());
+        }
     }
 
     /**
@@ -768,7 +762,7 @@ public final class PermissionsManager {
      * @param player     connecting player
      * @param connection the client UDP connection
      */
-    public static void syncPlayerLoginRole(IsoPlayer player, UdpConnection connection) {
+    public static synchronized void syncPlayerLoginRole(IsoPlayer player, UdpConnection connection) {
         if (player == null && connection == null) {
             return;
         }
@@ -779,17 +773,9 @@ public final class PermissionsManager {
                 ? connection.getUserName().strip()
                 : "");
 
-        String lookupKey = normalizeIdentifier(rawUsername);
-
         long steamId = connection != null ? connection.getSteamId() : (player != null ? player.getSteamID() : 0L);
         String steamIdStr = steamId != 0L ? Long.toUnsignedString(steamId) : null;
-
-        String targetGroup = null;
-        if (!lookupKey.isEmpty() && CONFIGURED_USER_GROUPS.containsKey(lookupKey)) {
-            targetGroup = CONFIGURED_USER_GROUPS.get(lookupKey);
-        } else if (steamIdStr != null && CONFIGURED_USER_GROUPS.containsKey(steamIdStr)) {
-            targetGroup = CONFIGURED_USER_GROUPS.get(steamIdStr);
-        }
+        String targetGroup = configuredGroup(CONFIGURED_USER_GROUPS, rawUsername, steamIdStr);
 
         if (targetGroup == null || targetGroup.isBlank()) {
             return;
@@ -804,26 +790,10 @@ public final class PermissionsManager {
         }
 
         try {
-            Role oldRole = player != null ? player.getRole() : (connection != null ? connection.getRole() : null);
-
-            if (connection != null) {
-                connection.setRole(role);
-            }
-            if (player != null) {
-                player.setRole(role);
-            }
-
-            if (!rawUsername.isBlank()) {
-                persistUserRole(rawUsername, role);
-            }
-
-            if (GameServer.server && player != null) {
-                GameServer.sendPlayerExtraInfo(player, connection);
-            }
-
-            LOGGER.debug("Synchronized user '{}' (SteamID: {}) to role '{}'", rawUsername, steamIdStr, role.getName());
-            if (oldRole != role) {
-                EventManager.invoke(ServerEvents.PLAYER_ROLE_ASSIGNED, player, oldRole, role);
+            if (temporaryRole(rawUsername, steamIdStr) == null) {
+                updateLiveRole(player, connection, role, false,
+                        new Assignment(Source.YAML, Reason.LOGIN, rawUsername.isBlank() ? steamIdStr : rawUsername,
+                                null, Persistence.RUNTIME_ONLY));
             }
         } catch (RuntimeException ex) {
             LOGGER.error("Failed to synchronize login role for user '{}'", rawUsername, ex);
@@ -1003,7 +973,7 @@ public final class PermissionsManager {
      * @throws NullPointerException     if {@code name} is null
      * @throws IllegalArgumentException if {@code name} is blank or already exists
      */
-    public static ExtendedRole createRole(String name,
+    public static synchronized ExtendedRole createRole(String name,
                                           String description,
                                           Color color,
                                           Collection<Capability> defaultCapabilities,
@@ -1049,16 +1019,14 @@ public final class PermissionsManager {
             role.setReadOnly();
         }
 
-        List<Role> allRoles = Roles.getRoles();
-        if (!allRoles.contains(role)) {
+        RoleDefinitionEvents.observe(Source.API, Reason.ROLE_CREATED, definitionPersistence(), null, () -> {
+            List<Role> allRoles = Roles.getRoles();
             int position = allRoles.isEmpty() ? 0 : allRoles.getFirst().getPosition() - 1;
             role.setPosition(position);
             allRoles.add(role);
             allRoles.sort(Comparator.comparingInt(Role::getPosition));
-        }
-
-        syncRolesStaticField(cleanName, role);
-        saveRoleToDatabase(role);
+            return saveRoleDefinition(role);
+        });
         return role;
     }
 
@@ -1092,7 +1060,8 @@ public final class PermissionsManager {
      * @return active connection or {@code null}
      */
     private static Connection getDatabaseConnection() {
-        return DatabasePermissionsHelper.getConnection();
+        Connection connection = DatabasePermissionsHelper.getConnection();
+        return connection != null ? connection : worldConnection;
     }
 
     /**
@@ -1101,38 +1070,61 @@ public final class PermissionsManager {
      *
      * @param role the role instance to persist
      */
-    public static void saveRoleToDatabase(Role role) {
-        if (role == null) {
-            return;
+    public static synchronized void saveRoleToDatabase(Role role) {
+        if (role != null) {
+            RoleDefinitionEvents.observe(Source.API, Reason.ROLE_SAVED, definitionPersistence(),
+                    role.getName(), () -> saveRoleDefinition(role));
         }
+    }
+
+    private static Persistence definitionPersistence() {
+        return GameServer.server
+                ? worldConnection == null ? Persistence.UNKNOWN : PermissionEvents.persistence(worldConnection)
+                : Persistence.RUNTIME_ONLY;
+    }
+
+    private static boolean saveRoleDefinition(Role role) {
         if (GameServer.server && ServerWorldDatabase.instance != null) {
             try {
                 ServerWorldDatabase.instance.saveRole(role);
-                Roles.save();
-
                 if (GameServer.udpEngine != null && GameServer.udpEngine.connections != null) {
                     INetworkPacket.sendToAll(PacketTypes.PacketType.Roles, new Object[0]);
                 }
             } catch (Exception ex) {
                 LOGGER.error("Failed to persist role '{}' into database", role.getName(), ex);
+                return false;
             }
         }
+        return true;
     }
 
     /**
-     * Persists all registered roles and broadcasts a single roles update packet.
+     * Persists changed YAML roles and broadcasts one role registry update.
      */
-    private static void persistAllRoles() {
-        if (!GameServer.server || ServerWorldDatabase.instance == null) {
+    private static void persistConfiguredRoles(List<ExtendedRole> changed) {
+        if (!GameServer.server || ServerWorldDatabase.instance == null || changed.isEmpty()) {
             return;
         }
         try {
-            Roles.save();
+            for (ExtendedRole role : changed) {
+                PENDING_ROLE_SAVES.add(normalizeIdentifier(role.getName()));
+            }
+            for (ExtendedRole role : changed) {
+                String key = normalizeIdentifier(role.getName());
+                if (worldConnection != null) {
+                    DatabasePermissionsHelper.saveConfiguredRole(worldConnection, role,
+                            YAML_CREATED_ROLES.contains(key),
+                            () -> ServerWorldDatabase.instance.saveRole(role));
+                } else {
+                    ServerWorldDatabase.instance.saveRole(role);
+                }
+                PENDING_ROLE_SAVES.remove(key);
+            }
             if (GameServer.udpEngine != null && GameServer.udpEngine.connections != null) {
                 INetworkPacket.sendToAll(PacketTypes.PacketType.Roles, new Object[0]);
             }
         } catch (Exception ex) {
-            LOGGER.error("Failed to persist the role registry", ex);
+            throw new IllegalStateException("Failed to persist changes to the role registry", ex);
         }
     }
 
@@ -1143,7 +1135,7 @@ public final class PermissionsManager {
      * @param adminName the username of the administrator issuing the deletion
      * @return {@code true} if deleted successfully; {@code false} if not found or read-only
      */
-    public static boolean deleteRole(String roleName, String adminName) {
+    public static synchronized boolean deleteRole(String roleName, String adminName) {
         if (roleName == null || roleName.isBlank()) {
             return false;
         }
@@ -1157,7 +1149,31 @@ public final class PermissionsManager {
             return false;
         }
 
-        if (GameServer.server) {
+        Persistence persistence = role.getId() <= 0 ? Persistence.RUNTIME_ONLY : definitionPersistence();
+        return RoleDefinitionEvents.observe(Source.API, Reason.ROLE_REMOVED, persistence, null,
+                () -> removeRoleDefinition(role, adminName));
+    }
+
+    private static boolean removeRoleDefinition(Role role, String adminName) {
+        if (role.getId() <= 0) {
+            Roles.getRoles().remove(role);
+        } else if (GameServer.server && GameServer.udpEngine == null) {
+            Role fallback = Roles.getDefaultForUser();
+            if (fallback == null || fallback == role) {
+                fallback = findRole("user");
+            }
+            if (fallback == null || ServerWorldDatabase.instance == null) {
+                return false;
+            }
+            // Startup reconciliation runs before the vanilla deletion path can broadcast.
+            ServerWorldDatabase.instance.removeRole(role, fallback);
+            resetRemovedDefaults(role, fallback);
+            Roles.getRoles().remove(role);
+        } else if (GameServer.server) {
+            Role fallback = findRole("user");
+            if (fallback != null) {
+                resetRemovedDefaults(role, fallback);
+            }
             Roles.deleteRole(role.getName(), adminName != null ? adminName : "Server");
         } else {
             List<Role> allRoles = Roles.getRoles();
@@ -1165,6 +1181,9 @@ public final class PermissionsManager {
                 allRoles.remove(role);
             }
         }
+        String key = normalizeIdentifier(role.getName());
+        YAML_CREATED_ROLES.remove(key);
+        PENDING_ROLE_SAVES.remove(key);
         return true;
     }
 
@@ -1175,33 +1194,10 @@ public final class PermissionsManager {
      * @param roleName the name of the role to assign
      * @return {@code true} if assigned successfully; {@code false} if not found
      */
-    public static boolean assignRole(IsoPlayer player, String roleName) {
-        if (player == null || roleName == null || roleName.isBlank()) {
-            return false;
-        }
+    public static synchronized boolean assignRole(IsoPlayer player, String roleName) {
         Role role = findRole(roleName);
-        if (role == null) {
-            return false;
-        }
-
-        Role oldRole = player.getRole();
-        String username = player.getUsername();
-        boolean changed = canUseVanillaRoleChange(username) && applyVanillaRoleChange(username, role);
-        if (!changed) {
-            player.setRole(role);
-            updateConnectionRole(username, role);
-            if (username != null && !username.isBlank()) {
-                persistUserRole(username, role);
-            }
-            changed = true;
-        }
-
-        clearTemporaryRole(username, getSteamID(player));
-        if (oldRole != role) {
-            LOGGER.info("Assigned role '{}' to '{}'", role.getName(), username);
-            EventManager.invoke(ServerEvents.PLAYER_ROLE_ASSIGNED, player, oldRole, role);
-        }
-        return changed;
+        return player != null && role != null
+                && assignAccountRole(player, connectionFor(player), player.getUsername(), role, null);
     }
 
     /**
@@ -1211,7 +1207,7 @@ public final class PermissionsManager {
      * @param roleName   the name of the role to assign
      * @return {@code true} if assigned successfully; {@code false} if not found
      */
-    public static boolean assignRole(UdpConnection connection, String roleName) {
+    public static synchronized boolean assignRole(UdpConnection connection, String roleName) {
         if (connection == null || roleName == null || roleName.isBlank()) {
             return false;
         }
@@ -1220,45 +1216,18 @@ public final class PermissionsManager {
             return false;
         }
 
-        boolean changed = false;
+        boolean foundPlayer = false;
+        boolean assigned = true;
         if (connection.players != null) {
             for (IsoPlayer player : connection.players) {
                 if (player == null) {
                     continue;
                 }
-                String username = player.getUsername();
-                Role oldRole = player.getRole();
-                boolean applied = canUseVanillaRoleChange(username) && applyVanillaRoleChange(username, role);
-                if (!applied) {
-                    player.setRole(role);
-                    if (username != null && !username.isBlank()) {
-                        persistUserRole(username, role);
-                    }
-                }
-                clearTemporaryRole(username, getSteamID(player));
-                if (oldRole != role) {
-                    LOGGER.info("Assigned role '{}' to '{}'", role.getName(), username);
-                    EventManager.invoke(ServerEvents.PLAYER_ROLE_ASSIGNED, player, oldRole, role);
-                }
-                changed = true;
+                foundPlayer = true;
+                assigned &= assignAccountRole(player, connection, player.getUsername(), role, null);
             }
         }
-
-        if (changed) {
-            connection.setRole(role);
-            return true;
-        }
-
-        connection.setRole(role);
-        String username = connection.getUserName();
-        long steamId = connection.getSteamId();
-        String steamIdStr = steamId != 0L ? Long.toUnsignedString(steamId) : null;
-        boolean persisted = username != null && !username.isBlank()
-                && (canUseVanillaRoleChange(username)
-                ? applyVanillaRoleChange(username, role)
-                : persistUserRole(username, role));
-        clearTemporaryRole(username, steamIdStr);
-        return persisted || username == null || username.isBlank();
+        return foundPlayer ? assigned : assignAccountRole(null, connection, connection.getUserName(), role, null);
     }
 
     /**
@@ -1268,39 +1237,136 @@ public final class PermissionsManager {
      * @param roleName   the target role name
      * @return {@code true} if assigned; {@code false} if not found or persistence failed
      */
-    public static boolean assignRole(String identifier, String roleName) {
+    public static synchronized boolean assignRole(String identifier, String roleName) {
         if (identifier == null || identifier.isBlank() || roleName == null || roleName.isBlank()) {
             return false;
         }
 
-        String clean = normalizeIdentifier(identifier);
         Role role = findRole(roleName);
-        if (role == null) {
+        return GameServer.server && role != null
+                && assignAccountRole(findOnlinePlayer(identifier), null, identifier, role, null);
+    }
+
+    private static IsoPlayer findOnlinePlayer(String identifier) {
+        String key = normalizeIdentifier(identifier);
+        if (GameServer.server && GameServer.Players != null && !key.isEmpty()) {
+            for (IsoPlayer player : GameServer.Players) {
+                if (player != null && (key.equals(normalizeIdentifier(player.getUsername()))
+                        || key.equals(getSteamID(player)))) {
+                    return player;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static UdpConnection connectionFor(IsoPlayer player) {
+        return GameServer.server && GameServer.udpEngine != null && player != null
+                ? GameServer.getConnectionFromPlayer(player) : null;
+    }
+
+    private static boolean assignAccountRole(IsoPlayer player, UdpConnection connection, String identifier,
+                                             Role role, TemporaryRoleEntry temporary) {
+        String username = player != null && player.getUsername() != null ? player.getUsername() : identifier;
+        long connectionSteamId = connection != null ? connection.getSteamId() : 0;
+        String steamId = connectionSteamId != 0 ? Long.toUnsignedString(connectionSteamId) : getSteamID(player);
+        TemporaryRoleEntry previousTemporary = temporaryRole(username, steamId);
+        Connection database = GameServer.server ? getDatabaseConnection() : null;
+        Persistence persistence = Persistence.RUNTIME_ONLY;
+        if (database != null && !normalizeIdentifier(username).isEmpty()) {
+            try {
+                String lookup = normalizeIdentifier(username);
+                RoleAccount account = DatabasePermissionsHelper.findRoleAccount(database, lookup);
+                if (account == null || !DatabasePermissionsHelper.saveRoleAssignment(
+                        database, account, steamId, role, temporary)) {
+                    return false;
+                }
+                if (previousTemporary == null) {
+                    previousTemporary = temporaryRole(account.username(), account.steamId());
+                }
+                clearTemporaryRole(account.username(), account.steamId());
+                username = account.username();
+                persistence = PermissionEvents.persistence(database);
+            } catch (SQLException ex) {
+                LOGGER.error("Failed to assign role '{}' to '{}'", role.getName(), username, ex);
+                return false;
+            }
+        } else if (player == null && (connection == null || !normalizeIdentifier(username).isEmpty())) {
             return false;
         }
 
-        if (GameServer.server) {
-            if (GameServer.Players != null) {
-                for (int i = 0; i < GameServer.Players.size(); i++) {
-                    IsoPlayer player = GameServer.Players.get(i);
-                    if (player != null) {
-                        String pName = player.getUsername() != null ? normalizeIdentifier(player.getUsername()) : "";
-                        String pSteamId = getSteamID(player);
-                        if (clean.equalsIgnoreCase(pName) || clean.equals(pSteamId)) {
-                            return assignRole(player, role.getName());
-                        }
-                    }
+        clearTemporaryRole(username, steamId);
+        if (temporary != null) {
+            TEMPORARY_USER_ROLES.put(normalizeIdentifier(username), temporary);
+        }
+        if (player != null || connection != null) {
+            Reason reason;
+            if (temporary != null) {
+                reason = previousTemporary == null ? Reason.TEMPORARY_GRANTED : Reason.TEMPORARY_REPLACED;
+            } else {
+                reason = previousTemporary == null ? Reason.ASSIGNED : Reason.TEMPORARY_CLEARED;
+            }
+            updateLiveRole(player, connection != null ? connection : connectionFor(player), role, true,
+                    new Assignment(Source.API, reason, username, temporary != null ? temporary : previousTemporary,
+                            persistence));
+        }
+        return true;
+    }
+
+    private static String configuredGroup(Map<String, String> groups, String username, String steamId) {
+        String group = groups.get(normalizeIdentifier(username));
+        return group != null || steamId == null ? group : groups.get(steamId);
+    }
+
+    private static TemporaryRoleEntry temporaryRole(String username, String steamId) {
+        TemporaryRoleEntry temporary = TEMPORARY_USER_ROLES.get(normalizeIdentifier(username));
+        return temporary != null || steamId == null ? temporary : TEMPORARY_USER_ROLES.get(steamId);
+    }
+
+    private static void updateLiveRole(IsoPlayer player, UdpConnection connection, Role role, boolean useVanilla,
+                                       Assignment assignment) {
+        Role oldRole = player != null ? player.getRole() : connection.getRole();
+        Role oldChatRole = connection != null ? connection.getRole() : oldRole;
+        updateLiveRole(player, connection, role, useVanilla, hasCapability(oldChatRole, Capability.AdminChat),
+                assignment);
+    }
+
+    private static void updateLiveRole(IsoPlayer player, UdpConnection connection, Role role, boolean useVanilla,
+                                       boolean hadChat, Assignment assignment) {
+        Role oldRole = player != null ? player.getRole() : connection.getRole();
+        if (!(useVanilla && player != null && oldRole != role && canUseVanillaRoleChange(player.getUsername())
+                && applyVanillaRoleChange(player.getUsername(), role))) {
+            boolean connectionChanged = connection != null && connection.getRole() != role;
+            if (connectionChanged) {
+                connection.setRole(role);
+            }
+            if (player != null && (oldRole != role || connectionChanged)) {
+                if (oldRole != role) {
+                    player.setRole(role);
+                }
+                synchronizeAdminChat(player, hadChat, role);
+                if (GameServer.server && GameServer.udpEngine != null) {
+                    GameServer.sendPlayerExtraInfo(player, connection);
                 }
             }
-
-            boolean persisted = persistUserRole(clean, role);
-            if (persisted) {
-                LOGGER.info("Assigned role '{}' to '{}'", role.getName(), clean);
-                clearTemporaryRole(clean, clean);
-            }
-            return persisted;
         }
-        return false;
+        PermissionEvents.publishRoleAssignment(player, oldRole, role, assignment.source(), assignment.reason(),
+                assignment.identifier(), null, assignment.temporary(), assignment.persistence());
+    }
+
+    private record Assignment(Source source, Reason reason, String identifier, TemporaryRoleEntry temporary,
+                              Persistence persistence) {
+    }
+
+    private static void synchronizeAdminChat(IsoPlayer player, boolean wasMember, Role role) {
+        if (GameServer.server && ChatServer.isInited()) {
+            boolean isMember = hasCapability(role, Capability.AdminChat);
+            if (isMember && !wasMember) {
+                ChatServer.getInstance().joinAdminChat(player.getOnlineID());
+            } else if (!isMember && wasMember) {
+                ChatServer.getInstance().leaveAdminChat(player.getOnlineID());
+            }
+        }
     }
 
     /**
@@ -1326,7 +1392,8 @@ public final class PermissionsManager {
      */
     private static boolean applyVanillaRoleChange(String username, Role role) {
         try {
-            String result = GameServer.changeRole("Avrix", null, username, role.getName());
+            String result = PermissionEvents.applyProgrammaticRoleUpdate(
+                    () -> GameServer.changeRole("Avrix", null, username, role.getName()));
             IsoPlayer changed = GameServer.getPlayerByUserName(username);
             boolean applied = changed != null
                     && changed.getRole() != null
@@ -1338,25 +1405,6 @@ public final class PermissionsManager {
         } catch (SQLException ex) {
             LOGGER.error("Failed to change role for '{}' through the vanilla pipeline", username, ex);
             return false;
-        }
-    }
-
-    /**
-     * Updates the network connection that owns the given username when available.
-     *
-     * @param username target username
-     * @param role     assigned role
-     */
-    private static void updateConnectionRole(String username, Role role) {
-        if (!GameServer.server || GameServer.udpEngine == null || username == null || username.isBlank()) {
-            return;
-        }
-        for (int i = 0; i < GameServer.udpEngine.connections.size(); i++) {
-            UdpConnection connection = GameServer.udpEngine.connections.get(i);
-            if (connection != null && connection.hasPlayer(username)) {
-                connection.setRole(role);
-                return;
-            }
         }
     }
 
@@ -1399,47 +1447,6 @@ public final class PermissionsManager {
     }
 
     /**
-     * Helper delegating role association persistence to {@link ServerWorldDatabase#setRole(String, Role)}.
-     *
-     * @param username the player's username
-     * @param role     the target role
-     * @return {@code true} if the role was written to the whitelist
-     */
-    private static boolean persistUserRole(String username, Role role) {
-        if (username == null || username.isBlank() || role == null) {
-            return false;
-        }
-        if (!GameServer.server || ServerWorldDatabase.instance == null) {
-            return false;
-        }
-        try {
-            String target = username;
-            if (!ServerWorldDatabase.instance.containsUser(target)) {
-                Connection conn = getDatabaseConnection();
-                if (conn != null) {
-                    String resolved = DatabasePermissionsHelper.findUsernameByIdentifier(
-                            conn, target, Core.gameSaveWorld);
-                    if (resolved != null && !resolved.isBlank()) {
-                        target = resolved;
-                    }
-                }
-            }
-            if (!ServerWorldDatabase.instance.containsUser(target)) {
-                return false;
-            }
-            ServerWorldDatabase.instance.setRole(target, role);
-            return true;
-        } catch (Exception ex) {
-            DebugType.Multiplayer.printException(
-                    ex,
-                    "Failed to persist role for user: " + username,
-                    LogSeverity.Error
-            );
-            return false;
-        }
-    }
-
-    /**
      * Grants a permanent custom permission node directly to a player's username or SteamID64.
      *
      * @param identifier     the player username or SteamID64
@@ -1475,7 +1482,8 @@ public final class PermissionsManager {
      * @param expirationDate absolute expiration instant (or {@code null} for permanent)
      * @return {@code true} if granted, {@code false} if parameters are invalid
      */
-    public static boolean grantPermissionToPlayer(String identifier, String permissionNode, Instant expirationDate) {
+    public static synchronized boolean grantPermissionToPlayer(
+            String identifier, String permissionNode, Instant expirationDate) {
         if (identifier == null || identifier.isBlank() || permissionNode == null || permissionNode.isBlank()
                 || (expirationDate != null && !expirationDate.isAfter(Instant.now()))) {
             return false;
@@ -1492,23 +1500,33 @@ public final class PermissionsManager {
             return false;
         }
 
-        CUSTOM_PLAYER_PERMISSIONS
+        PlayerPermission previous = CUSTOM_PLAYER_PERMISSIONS
                 .computeIfAbsent(userKey, _ -> new ConcurrentHashMap<>())
                 .put(nodeKey, record);
 
         LOGGER.info("Granted permission '{}' to '{}' (expires: {})", nodeKey, userKey, expirationDate);
-        EventManager.invoke(ServerEvents.PERMISSION_GRANTED, identifier, permissionNode, expirationDate);
+        if (!record.equals(previous) && !isActive(yamlPermissionsFor(userKey), nodeKey)) {
+            Reason reason;
+            if (record.isTemporary()) {
+                reason = previous == null ? Reason.TEMPORARY_GRANTED : Reason.TEMPORARY_REPLACED;
+            } else {
+                reason = previous == null ? Reason.GRANTED : Reason.REPLACED;
+            }
+            PermissionEvents.publishGrant(identifier, permissionNode, previous, record, Source.API, reason,
+                    PermissionEvents.persistence(conn));
+        }
         return true;
     }
 
     /**
-     * Revokes a custom permission node from a player's username or SteamID64.
+     * Revokes a programmatically granted node from a player's username or SteamID64.
+     * Declarative grants remain active until removed from the configuration or expired.
      *
      * @param identifier     the player username or SteamID64
      * @param permissionNode the permission string to revoke
      * @return {@code true} if revoked; {@code false} if absent or invalid
      */
-    public static boolean revokePermissionFromPlayer(String identifier, String permissionNode) {
+    public static synchronized boolean revokePermissionFromPlayer(String identifier, String permissionNode) {
         if (identifier == null || identifier.isBlank() || permissionNode == null || permissionNode.isBlank()) {
             return false;
         }
@@ -1527,16 +1545,15 @@ public final class PermissionsManager {
             return false;
         }
 
-        userNodes.remove(nodeKey);
-        Map<String, PlayerPermission> yamlNodes = YAML_PLAYER_PERMISSIONS.get(userKey);
-        if (yamlNodes != null) {
-            yamlNodes.remove(nodeKey);
-            if (yamlNodes.isEmpty()) {
-                YAML_PLAYER_PERMISSIONS.remove(userKey, yamlNodes);
-            }
+        PlayerPermission previous = userNodes.remove(nodeKey);
+        if (userNodes.isEmpty()) {
+            CUSTOM_PLAYER_PERMISSIONS.remove(userKey, userNodes);
         }
         LOGGER.info("Revoked permission '{}' from '{}'", nodeKey, userKey);
-        EventManager.invoke(ServerEvents.PERMISSION_REVOKED, identifier, permissionNode);
+        if (!isActive(yamlPermissionsFor(userKey), nodeKey)) {
+            PermissionEvents.publishRevocation(identifier, permissionNode, previous, Source.API, Reason.REVOKED,
+                    PermissionEvents.persistence(conn));
+        }
         return true;
     }
 
@@ -1545,12 +1562,12 @@ public final class PermissionsManager {
      *
      * @param fallbackConnection connection used when the dedicated one is unavailable
      */
-    public static void loadDatabasePlayerPermissions(Connection fallbackConnection) {
-        // During a fresh-database migration YAML is applied before the schema hook runs.
-        // Preserve that declarative state instead of wiping it with an empty database load.
-        if (YAML_PLAYER_PERMISSIONS.isEmpty() && CONFIGURED_USER_GROUPS.isEmpty()) {
-            CUSTOM_PLAYER_PERMISSIONS.clear();
+    public static synchronized void loadDatabasePlayerPermissions(Connection fallbackConnection) {
+        if (GameServer.server) {
+            worldConnection = fallbackConnection;
+            DatabasePermissionsHelper.setWorldOpen(fallbackConnection != null);
         }
+        CUSTOM_PLAYER_PERMISSIONS.clear();
         Connection connection = getDatabaseConnection();
         DatabasePermissionsHelper.loadAllPlayerPermissions(
                 connection != null ? connection : fallbackConnection,
@@ -1563,13 +1580,19 @@ public final class PermissionsManager {
      *
      * @param fallbackConnection connection used when the dedicated one is unavailable
      */
-    public static void loadDatabaseTemporaryRoles(Connection fallbackConnection) {
+    public static synchronized void loadDatabaseTemporaryRoles(Connection fallbackConnection) {
         TEMPORARY_USER_ROLES.clear();
         Connection connection = getDatabaseConnection();
         DatabasePermissionsHelper.loadAllTemporaryRoles(
                 connection != null ? connection : fallbackConnection,
                 TEMPORARY_USER_ROLES
         );
+        if (GameServer.server && worldConnection != null && expiryOwner == null) {
+            Object owner = new Object();
+            Scheduler.get().runRepeatingOnTick(owner, Duration.ZERO, EXPIRY_INTERVAL,
+                    () -> runScheduledExpiry(owner));
+            expiryOwner = owner;
+        }
     }
 
     /**
@@ -1587,8 +1610,8 @@ public final class PermissionsManager {
                 String pSteam = getSteamID(player);
 
                 if (identifier.equalsIgnoreCase(pName) || identifier.equals(pSteam)) {
-                    UdpConnection connection = GameServer.getConnectionFromPlayer(player);
-                    if (connection != null && ChatServer.getInstance() != null) {
+                    UdpConnection connection = connectionFor(player);
+                    if (connection != null && ChatServer.isInited()) {
                         ChatServer.getInstance().sendMessageToServerChat(
                                 connection,
                                 String.format("Your temporary permission '%s' has expired.", node)
@@ -1601,11 +1624,11 @@ public final class PermissionsManager {
     }
 
     /**
-     * Clears all personal permissions assigned directly to a player.
+     * Clears all programmatically granted personal permissions assigned to a player.
      *
      * @param identifier the target username or SteamID64
      */
-    public static void clearPlayerPermissions(String identifier) {
+    public static synchronized void clearPlayerPermissions(String identifier) {
         if (identifier == null || identifier.isBlank()) {
             return;
         }
@@ -1624,16 +1647,18 @@ public final class PermissionsManager {
 
         Set<String> removedNodes = new HashSet<>(nodes.keySet());
         CUSTOM_PLAYER_PERMISSIONS.remove(userKey);
-        YAML_PLAYER_PERMISSIONS.remove(userKey);
         LOGGER.info("Cleared {} permission(s) for '{}'", removedNodes.size(), userKey);
         for (String node : removedNodes) {
-            EventManager.invoke(ServerEvents.PERMISSION_REVOKED, userKey, node);
+            if (!isActive(yamlPermissionsFor(userKey), node)) {
+                PermissionEvents.publishRevocation(userKey, node, nodes.get(node), Source.API, Reason.CLEARED,
+                        PermissionEvents.persistence(conn));
+            }
         }
     }
 
     /**
      * Retrieves an unmodifiable snapshot view of active permission string nodes assigned to a player.
-     * Automatically filters out and purges expired entries.
+     * Expired grants are excluded even before the next cleanup tick.
      *
      * @param identifier the target username or SteamID64
      * @return an unmodifiable set of active permission nodes
@@ -1657,23 +1682,21 @@ public final class PermissionsManager {
         }
 
         String userKey = normalizeIdentifier(identifier);
-        Map<String, PlayerPermission> map = CUSTOM_PLAYER_PERMISSIONS.get(userKey);
-        if (map == null || map.isEmpty()) {
-            return Collections.emptyList();
-        }
+        Map<String, PlayerPermission> active = new LinkedHashMap<>();
+        collectActivePermissions(active, CUSTOM_PLAYER_PERMISSIONS.getOrDefault(userKey, Map.of()));
+        collectActivePermissions(active, yamlPermissionsFor(userKey));
+        return List.copyOf(active.values());
+    }
 
-        List<PlayerPermission> active = new ArrayList<>();
-        for (PlayerPermission permission : map.values()) {
-            if (permission == null) {
-                continue;
+    private static void collectActivePermissions(Map<String, PlayerPermission> active,
+                                                 Map<String, PlayerPermission> grants) {
+        grants.forEach((node, grant) -> {
+            if (!grant.isExpired()) {
+                active.merge(node, grant, (first, second) -> first.expiration() == null
+                        || second.expiration() != null && first.expiration().isAfter(second.expiration())
+                        ? first : second);
             }
-            if (permission.isExpired()) {
-                PENDING_EXPIRY_TASKS.offer(() -> expirePermissionNode(userKey, permission.node()));
-            } else {
-                active.add(permission);
-            }
-        }
-        return Collections.unmodifiableCollection(active);
+        });
     }
 
     /**
@@ -1733,27 +1756,34 @@ public final class PermissionsManager {
      * @return {@code true} if matched
      */
     private static boolean checkDirectPermissions(String key, String target, boolean negationCheck) {
-        Map<String, PlayerPermission> nodes = CUSTOM_PLAYER_PERMISSIONS.get(key);
+        String prefix = negationCheck ? "-" : "";
+        Map<String, PlayerPermission> manual = CUSTOM_PLAYER_PERMISSIONS.get(key);
+        Map<String, PlayerPermission> yaml = yamlPermissionsFor(key);
+        return matchesDirectPermission(manual, prefix, target) || matchesDirectPermission(yaml, prefix, target);
+    }
+
+    private static boolean matchesDirectPermission(Map<String, PlayerPermission> nodes, String prefix, String target) {
         if (nodes == null || nodes.isEmpty()) {
             return false;
         }
-
-        if (negationCheck) {
-            for (PlayerPermission perm : nodes.values()) {
-                if (perm != null && !perm.isExpired() && perm.isNegated()
-                        && evaluateWildcards(Set.of(perm.cleanNode()), target)) {
-                    return true;
-                }
-            }
-            return false;
+        if (prefix.isEmpty() && target.startsWith("-")) {
+            return isActive(nodes, "*");
         }
+        if (isActive(nodes, prefix + "*") || isActive(nodes, prefix + target)
+                || isActive(nodes, prefix + target + ".*")) {
+            return true;
+        }
+        for (int dot = target.lastIndexOf('.'); dot >= 0; dot = target.lastIndexOf('.', dot - 1)) {
+            if (isActive(nodes, prefix + target.substring(0, dot + 1) + "*")) {
+                return true;
+            }
+        }
+        return false;
+    }
 
-        Set<String> positive = nodes.values().stream()
-                .filter(p -> p != null && !p.isExpired() && !p.isNegated())
-                .map(PlayerPermission::node)
-                .collect(Collectors.toSet());
-
-        return evaluateWildcards(positive, target);
+    private static boolean isActive(Map<String, PlayerPermission> nodes, String node) {
+        PlayerPermission grant = nodes == null ? null : nodes.get(node);
+        return grant != null && !grant.isExpired();
     }
 
     /**
@@ -2018,32 +2048,6 @@ public final class PermissionsManager {
     }
 
     /**
-     * Matches a target node against a set of granted patterns supporting hierarchic wildcards.
-     *
-     * @param grantedNodes the set of granted permission strings
-     * @param targetNode   the normalized target permission node
-     * @return {@code true} if matches
-     */
-    private static boolean evaluateWildcards(Set<String> grantedNodes, String targetNode) {
-        if (grantedNodes.contains("*") || grantedNodes.contains(targetNode)
-                || grantedNodes.contains(targetNode + ".*")) {
-            return true;
-        }
-
-        String[] segments = targetNode.split("\\.");
-        StringBuilder prefixBuilder = new StringBuilder();
-
-        for (int i = 0; i < segments.length - 1; i++) {
-            prefixBuilder.append(segments[i]).append(".");
-            if (grantedNodes.contains(prefixBuilder + "*")) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * Resolves a {@link Capability} enum value ignoring case.
      *
      * @param name the capability name
@@ -2130,47 +2134,55 @@ public final class PermissionsManager {
     }
 
     /**
-     * Synchronizes static default role pointers in {@link Roles} when standard roles are overridden.
+     * Rebinds only the default slots that referenced the replaced role.
      *
-     * @param roleName role identifier name
+     * @param previous role instance replaced in the registry
      * @param newRole  the updated ExtendedRole instance
      */
-    private static void syncRolesStaticField(String roleName, ExtendedRole newRole) {
-        if (roleName == null) {
-            return;
+    private static void syncRolesStaticField(Role previous, ExtendedRole newRole) {
+        for (String fieldName : List.of("defaultForAdmin", "defaultForUser", "defaultForNewUser",
+                "defaultForModerator", "defaultForBanned", "defaultForPriorityUser", "defaultForObserver",
+                "defaultForGM", "defaultForOverseer")) {
+            updateRolesField(fieldName, previous, newRole);
         }
-        switch (roleName.toLowerCase(Locale.ROOT)) {
-            case "admin" -> updateRolesField("defaultForAdmin", newRole);
-            case "user" -> {
-                updateRolesField("defaultForUser", newRole);
-                updateRolesField("defaultForNewUser", newRole);
+    }
+
+    private static void resetRemovedDefaults(Role removed, Role fallback) {
+        Map<String, String> defaults = Map.of(
+                "defaultForAdmin", "admin", "defaultForUser", "user", "defaultForNewUser", "user",
+                "defaultForModerator", "moderator", "defaultForBanned", "banned",
+                "defaultForPriorityUser", "priority", "defaultForObserver", "observer",
+                "defaultForGM", "gm", "defaultForOverseer", "gm");
+        defaults.forEach((field, name) -> {
+            Role replacement = findRole(name);
+            if (replacement == null || replacement == removed) {
+                replacement = fallback;
             }
-            case "moderator" -> updateRolesField("defaultForModerator", newRole);
-            case "banned" -> updateRolesField("defaultForBanned", newRole);
-            case "priority", "priorityuser" -> updateRolesField("defaultForPriorityUser", newRole);
-            case "observer" -> updateRolesField("defaultForObserver", newRole);
-            case "gm" -> {
-                updateRolesField("defaultForGM", newRole);
-                updateRolesField("defaultForOverseer", newRole);
+            if (updateRolesField(field, removed, replacement)) {
+                ServerWorldDatabase.instance.saveDefaultRole(replacement, field);
             }
-            default -> {
-            }
-        }
+        });
     }
 
     /**
      * Reflectively updates a static role field in {@link Roles}.
      *
      * @param fieldName the static field name
+     * @param previous  the old role the field must reference
      * @param role      the role instance
+     * @return whether the field referenced the old role
      */
-    private static void updateRolesField(String fieldName, Role role) {
+    private static boolean updateRolesField(String fieldName, Role previous, Role role) {
         try {
             Field field = Roles.class.getDeclaredField(fieldName);
             field.setAccessible(true);
-            field.set(null, role);
-        } catch (Exception e) {
-            DebugType.General.warn("Failed to synchronize Roles." + fieldName + ": " + e.getMessage());
+            if (field.get(null) == previous) {
+                field.set(null, role);
+                return true;
+            }
+        } catch (ReflectiveOperationException ex) {
+            LOGGER.warn("Failed to synchronize Roles.{}", fieldName, ex);
         }
+        return false;
     }
 }

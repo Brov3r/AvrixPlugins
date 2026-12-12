@@ -1,9 +1,12 @@
 package com.avrix.api.utils;
 
+import com.avrix.api.events.FactionChanges;
 import com.avrix.api.permissions.PermissionsManager;
 import zombie.characters.Capability;
 import zombie.characters.Faction;
 import zombie.characters.IsoPlayer;
+import zombie.core.textures.ColorInfo;
+import zombie.network.GameClient;
 import zombie.network.GameServer;
 import zombie.network.PacketTypes;
 import zombie.network.chat.ChatServer;
@@ -11,11 +14,13 @@ import zombie.network.packets.INetworkPacket;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Server-side helpers for creating, querying and modifying factions.
  * <p>
- * Changes are broadcast through the vanilla faction synchronization packet.
+ * Mutations must run on the game thread and are unavailable on multiplayer clients.
+ * Server changes are broadcast through the vanilla faction synchronization packet.
  * Actor-aware overloads require the {@link Capability#FactionCheat} capability.
  */
 public final class FactionUtils {
@@ -51,7 +56,7 @@ public final class FactionUtils {
      * @return player faction, or {@code null}
      */
     public static Faction getForPlayer(IsoPlayer player) {
-        return player == null ? null : Faction.getPlayerFaction(player);
+        return player == null ? null : getForPlayer(player.getUsername());
     }
 
     /**
@@ -69,24 +74,30 @@ public final class FactionUtils {
      *
      * @param name  faction name
      * @param owner owner username
-     * @return created faction, or {@code null} when the name is invalid or already used
+     * @return created faction, or {@code null} if creation was rejected
      */
     public static Faction create(String name, String owner) {
-        if (name == null || owner == null) {
+        return createObserved(null, name, owner);
+    }
+
+    private static Faction createObserved(String actor, String name, String owner) {
+        String factionName = cleanName(name);
+        String ownerName = cleanName(owner);
+        if (GameClient.client || factionName == null || ownerName == null
+                || factionName.length() < 3 || factionName.length() > 15
+                || Faction.factionExist(factionName) || Faction.isAlreadyInFaction(ownerName)) {
             return null;
         }
 
-        String cleanName = name.strip();
-        String cleanOwner = owner.strip();
-        if (cleanName.length() < 3 || cleanName.length() > 15
-                || cleanOwner.isEmpty() || Faction.factionExist(cleanName)) {
+        Faction faction = new Faction(factionName, ownerName);
+        if (!Faction.getFactions().add(faction)) {
             return null;
         }
-
-        Faction faction = new Faction(cleanName, cleanOwner);
-        Faction.getFactions().add(faction);
+        FactionChanges.created(faction, actor);
+        if (GameServer.server && ChatServer.isInited()) {
+            ChatServer.getInstance().createFactionChat(factionName);
+        }
         sync(faction);
-        registerChat(faction);
         return faction;
     }
 
@@ -100,7 +111,7 @@ public final class FactionUtils {
      */
     public static Faction create(IsoPlayer actor, String name, String owner) {
         return PermissionsManager.hasCapability(actor, Capability.FactionCheat)
-                ? create(name, owner)
+                ? createObserved(actor.getUsername(), name, owner)
                 : null;
     }
 
@@ -112,12 +123,22 @@ public final class FactionUtils {
      * @return {@code true} if the member list changed
      */
     public static boolean addMember(Faction faction, String username) {
-        if (faction == null || username == null || username.isBlank() || isMember(faction, username)) {
+        return addMemberObserved(null, faction, username);
+    }
+
+    private static boolean addMemberObserved(String actor, Faction faction, String username) {
+        String name = cleanName(username);
+        if (GameClient.client || name == null || !registered(faction) || Faction.isAlreadyInFaction(name)) {
             return false;
         }
-        faction.addPlayer(username.strip());
-        sync(faction);
-        return true;
+        try (FactionChanges.Operation change = FactionChanges.changing(faction, actor)) {
+            faction.addPlayer(name);
+            if (!faction.getPlayers().contains(name)) {
+                return false;
+            }
+            sync(faction);
+            return true;
+        }
     }
 
     /**
@@ -130,7 +151,7 @@ public final class FactionUtils {
      */
     public static boolean addMember(IsoPlayer actor, Faction faction, String username) {
         return PermissionsManager.hasCapability(actor, Capability.FactionCheat)
-                && addMember(faction, username);
+                && addMemberObserved(actor.getUsername(), faction, username);
     }
 
     /**
@@ -141,13 +162,23 @@ public final class FactionUtils {
      * @return {@code true} if the member list changed
      */
     public static boolean removeMember(Faction faction, String username) {
-        if (faction == null || username == null || username.isBlank()
-                || faction.isOwner(username) || !isMember(faction, username)) {
+        return removeMemberObserved(null, faction, username);
+    }
+
+    private static boolean removeMemberObserved(String actor, Faction faction, String username) {
+        String name = cleanName(username);
+        if (GameClient.client || name == null || !registered(faction) || Objects.equals(faction.getOwner(), name)
+                || !faction.getPlayers().contains(name)) {
             return false;
         }
-        faction.removePlayer(username.strip());
-        sync(faction);
-        return true;
+        try (FactionChanges.Operation change = FactionChanges.changing(faction, actor)) {
+            faction.removePlayer(name);
+            if (faction.getPlayers().contains(name)) {
+                return false;
+            }
+            sync(faction);
+            return true;
+        }
     }
 
     /**
@@ -160,7 +191,7 @@ public final class FactionUtils {
      */
     public static boolean removeMember(IsoPlayer actor, Faction faction, String username) {
         return PermissionsManager.hasCapability(actor, Capability.FactionCheat)
-                && removeMember(faction, username);
+                && removeMemberObserved(actor.getUsername(), faction, username);
     }
 
     /**
@@ -171,8 +202,9 @@ public final class FactionUtils {
      * @return {@code true} if the player belongs to the faction
      */
     public static boolean isMember(Faction faction, String username) {
-        return faction != null && username != null
-                && (faction.isOwner(username) || faction.getPlayers().contains(username));
+        String name = cleanName(username);
+        return faction != null && name != null
+                && (Objects.equals(faction.getOwner(), name) || faction.getPlayers().contains(name));
     }
 
     /**
@@ -183,7 +215,7 @@ public final class FactionUtils {
      * @return {@code true} if both players share a faction
      */
     public static boolean areInSameFaction(IsoPlayer first, IsoPlayer second) {
-        return first != null && second != null && Faction.isInSameFaction(first, second);
+        return second != null && isMember(getForPlayer(first), second.getUsername());
     }
 
     /**
@@ -191,15 +223,21 @@ public final class FactionUtils {
      *
      * @param faction target faction
      * @param tag     new tag, or {@code null} to clear it
-     * @return {@code true} if the tag was updated
+     * @return {@code true} if the authoritative tag changed
      */
     public static boolean setTag(Faction faction, String tag) {
-        if (faction == null) {
+        String normalized = cleanName(tag);
+        if (GameClient.client || !registered(faction) || Objects.equals(faction.getTag(), normalized)) {
             return false;
         }
-        faction.setTag(tag == null || tag.isBlank() ? null : tag.strip());
-        sync(faction);
-        return true;
+        try (FactionChanges.Operation change = FactionChanges.changing(faction, null)) {
+            faction.setTag(normalized);
+            if (!Objects.equals(faction.getTag(), normalized)) {
+                return false;
+            }
+            sync(faction);
+            return true;
+        }
     }
 
     /**
@@ -208,29 +246,39 @@ public final class FactionUtils {
      * @param faction target faction
      */
     public static void sync(Faction faction) {
-        if (faction == null) {
+        if (GameClient.client || !GameServer.server || !registered(faction)) {
             return;
-        }
-        if (GameServer.server && GameServer.udpEngine != null) {
-            INetworkPacket.sendToAll(PacketTypes.PacketType.FactionSync, faction);
         }
         if (ChatServer.isInited()) {
             ChatServer.getInstance().syncFactionChatMembers(
                     faction.getName(), faction.getOwner(), faction.getPlayers());
         }
+        if (GameServer.udpEngine != null) {
+            Faction payload = faction.getTag() == null ? tagRemovalPayload(faction) : faction;
+            INetworkPacket.sendToAll(PacketTypes.PacketType.FactionSync, payload);
+        }
     }
 
-    /**
-     * Creates the faction chat room and synchronizes its members.
-     *
-     * @param faction target faction
-     */
-    private static void registerChat(Faction faction) {
-        if (!ChatServer.isInited()) {
-            return;
+    static Faction tagRemovalPayload(Faction faction) {
+        // Vanilla clients ignore absent tags, but apply an empty tag from the standard packet.
+        Faction payload = new Faction();
+        payload.setName(faction.getName());
+        payload.setOwner(faction.getOwner());
+        payload.getPlayers().addAll(faction.getPlayers());
+        payload.setTag("");
+        ColorInfo color = new ColorInfo();
+        if (faction.getTagColor() != null) {
+            color.set(faction.getTagColor());
         }
-        ChatServer.getInstance().createFactionChat(faction.getName());
-        ChatServer.getInstance().syncFactionChatMembers(
-                faction.getName(), faction.getOwner(), faction.getPlayers());
+        payload.setTagColor(color);
+        return payload;
+    }
+
+    private static boolean registered(Faction faction) {
+        return faction != null && Faction.getFactions().contains(faction);
+    }
+
+    private static String cleanName(String name) {
+        return name == null || name.isBlank() ? null : name.strip();
     }
 }

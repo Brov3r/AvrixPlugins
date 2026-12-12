@@ -2,10 +2,12 @@ package com.avrix.api.events;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import zombie.Lua.Event;
 import zombie.Lua.LuaEventManager;
 
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashSet;
+import java.util.HashMap;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -32,18 +34,21 @@ final class PzEventCatalog {
     static void refresh() {
         synchronized (LOCK) {
             try {
-                var events = new java.util.ArrayList<zombie.Lua.Event>();
-                var eventMap = new java.util.HashMap<String, zombie.Lua.Event>();
+                var events = new ArrayList<Event>();
+                var eventMap = new HashMap<String, Event>();
                 LuaEventManager.getEvents(events, eventMap);
 
-                Set<String> names = new LinkedHashSet<>(eventMap.keySet());
-                for (zombie.Lua.Event event : events) {
-                    if (event != null && event.name != null && !event.name.isBlank()) {
-                        names.add(event.name);
+                Set<String> names = new TreeSet<>();
+                for (String eventName : eventMap.keySet()) {
+                    addEventName(names, eventName);
+                }
+                for (Event event : events) {
+                    if (event != null) {
+                        addEventName(names, event.name);
                     }
                 }
 
-                eventNames = Collections.unmodifiableSet(new TreeSet<>(names));
+                eventNames = Collections.unmodifiableSet(names);
                 LOGGER.debug("Refreshed Project Zomboid event catalog ({} event names)", eventNames.size());
             } catch (Exception | LinkageError ex) {
                 LOGGER.warn("Failed to refresh Project Zomboid event catalog", ex);
@@ -63,5 +68,12 @@ final class PzEventCatalog {
             current = eventNames;
         }
         return current;
+    }
+
+    private static void addEventName(Set<String> names, String eventName) {
+        String key = EventManager.normalizeEventName(eventName);
+        if (key != null) {
+            names.add(key);
+        }
     }
 }

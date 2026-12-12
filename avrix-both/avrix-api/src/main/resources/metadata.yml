@@ -12,6 +12,9 @@ contacts:
 dependencies:
   avrix-loader: ">=2.6.0"
   project-zomboid: ">=42.22"
+entrypoints:
+  main:
+    - "com.avrix.api.AvrixApiPlugin"
 mixins:
   # Common: active on both client and dedicated server.
   common:
@@ -20,14 +23,25 @@ mixins:
     - "com.avrix.api.mixins.common.LuaRequireMixin"
     - "com.avrix.api.mixins.common.PacketReceiveMixin"
     - "com.avrix.api.mixins.common.TranslatorMixin"
+    - "com.avrix.api.mixins.common.IsoGameCharacterDeathMixin"
+    - "com.avrix.api.mixins.common.VehicleEngineStateMixin"
+    - "com.avrix.api.mixins.common.ZombiePopulationLifecycleMixin"
   # Client-only rendering and input hooks.
   client:
     - "com.avrix.api.mixins.client.ChatManagerCommandsMixin"
+    - "com.avrix.api.mixins.client.CoreTextInputMixin"
     - "com.avrix.api.mixins.client.DisplayMixin"
     - "com.avrix.api.mixins.client.GameClientCommandsMixin"
     - "com.avrix.api.mixins.client.GameKeyboardMixin"
+    - "com.avrix.api.mixins.client.GameWindowMixin"
+    - "com.avrix.api.mixins.client.GlfwInputMixin"
+    - "com.avrix.api.mixins.client.KeyboardStateMixin"
     - "com.avrix.api.mixins.client.MouseMixin"
+    - "com.avrix.api.mixins.client.RenderThreadMixin"
     - "com.avrix.api.mixins.client.UIManagerMixin"
+    - "com.avrix.api.mixins.client.WidgetManagerMixin"
+    - "com.avrix.api.mixins.client.ContainerItemRemovalMixin"
+    - "com.avrix.api.mixins.client.FactionSyncPacketMixin"
   # Server-only game systems.
   server:
     - "com.avrix.api.mixins.server.ChatServerCommandsMixin"
@@ -38,3 +52,16 @@ mixins:
     - "com.avrix.api.mixins.server.HelpCommandMixin"
     - "com.avrix.api.mixins.server.RolesMixin"
     - "com.avrix.api.mixins.server.ServerWorldDatabaseMixin"
+    - "com.avrix.api.mixins.server.ServerMapLifecycleMixin"
+    - "com.avrix.api.mixins.server.ReloadOptionsCommandMixin"
+    - "com.avrix.api.mixins.server.KickUserCommandMixin"
+    - "com.avrix.api.mixins.server.BanUnbanUserActionMixin"
+    - "com.avrix.api.mixins.server.LoginPacketMixin"
+    - "com.avrix.api.mixins.server.ChatServerRoutingMixin"
+    - "com.avrix.api.mixins.server.ChatBaseRoutingMixin"
+    - "com.avrix.api.mixins.server.TransactionEntryAccessor"
+    - "com.avrix.api.mixins.server.TransactionTransferMixin"
+    - "com.avrix.api.mixins.server.ClimatePrecipitationMixin"
+    - "com.avrix.api.mixins.server.SafehouseMutationMixin"
+    - "com.avrix.api.mixins.server.SafehouseChatAccessor"
+    - "com.avrix.api.mixins.server.FactionCreatePacketMixin"

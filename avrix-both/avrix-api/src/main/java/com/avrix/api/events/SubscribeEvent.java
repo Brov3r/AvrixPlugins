@@ -7,7 +7,8 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marks a method as an event subscriber for Avrix and Project Zomboid events.
+ * Marks a method as a subscriber to a named Avrix or Project Zomboid event.
+ * Methods with a blank event name are not registered.
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
@@ -15,18 +16,11 @@ import java.lang.annotation.Target;
 public @interface SubscribeEvent {
 
     /**
-     * Default game event enum constant.
+     * Exact, case-sensitive event name. Leading and trailing whitespace is ignored.
      *
-     * @return default event constant
+     * @return non-blank game or plugin event name
      */
-    DefaultEvents value() default DefaultEvents.ON_TICK;
-
-    /**
-     * Custom event name. If non-empty, overrides {@link #value()}.
-     *
-     * @return custom event name, or an empty string
-     */
-    String custom() default "";
+    String value();
 
     /**
      * Execution priority. Higher values execute first.

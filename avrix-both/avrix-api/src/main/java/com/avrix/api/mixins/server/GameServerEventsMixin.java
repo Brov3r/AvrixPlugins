@@ -1,10 +1,18 @@
 package com.avrix.api.mixins.server;
 
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.PzEventBridge;
-import com.avrix.api.events.ServerEvents;
 import com.avrix.api.lua.script.LuaScriptLoader;
+import com.avrix.api.network.ConnectionRejectedEvent.Reason;
+import com.avrix.api.network.ServerConnectionEventDispatcher;
+import com.avrix.api.scheduler.SchedulerRuntime;
+import com.avrix.api.utils.TemporaryModerationUtils;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -13,21 +21,147 @@ import zombie.core.network.ByteBufferReader;
 import zombie.core.raknet.UdpConnection;
 import zombie.network.GameServer;
 import zombie.network.IConnection;
+import zombie.network.PacketTypes;
 import zombie.network.ServerWorldDatabase;
-import zombie.network.ZomboidNetData;
+import zombie.network.packets.INetworkPacket;
+import zombie.network.packets.connection.ConnectedCoopPacket;
+
+import java.util.Optional;
 
 /**
- * Mixin for {@link GameServer} injecting hooks into critical server-side networking,
- * player lifecycle, and command execution pipelines.
+ * Mixin for {@link GameServer} that hooks player lifecycle events, temporary moderation, and the main server loop.
  */
 @Mixin(GameServer.class)
 public class GameServerEventsMixin {
+
+    @Unique
+    private static final String FORCE_DISCONNECT = "Lzombie/core/raknet/UdpConnection;"
+            + "forceDisconnect(Ljava/lang/String;)V";
 
     /**
      * Prevents instantiation of the mixin class.
      */
     private GameServerEventsMixin() {
         throw new UnsupportedOperationException("Mixin classes cannot be instantiated");
+    }
+
+    @Inject(
+            method = "startServer()V",
+            at = @At(value = "INVOKE", target = "Lzombie/Lua/LuaEventManager;triggerEvent(Ljava/lang/String;)V"),
+            require = 1,
+            allow = 1
+    )
+    private static void startTemporaryModeration(CallbackInfo callback) {
+        ServerConnectionEventDispatcher.bindServerThread();
+        TemporaryModerationUtils.startServer();
+    }
+
+    @Inject(
+            method = "receiveClientConnect(Lzombie/core/raknet/UdpConnection;"
+                    + "Lzombie/network/ServerWorldDatabase$LogonResult;)V",
+            at = @At("HEAD"),
+            cancellable = true
+    )
+    private static void checkTemporaryBan(
+            UdpConnection connection, ServerWorldDatabase.LogonResult result, CallbackInfo callback
+    ) {
+        TemporaryModerationUtils.admissionRejection(connection, connection.getUserName()).ifPresent(reason -> {
+            callback.cancel();
+            rejectBannedConnection(connection, reason);
+        });
+    }
+
+    @Inject(
+            method = "receivePlayerConnect(Lzombie/core/network/ByteBufferReader;"
+                    + "Lzombie/network/IConnection;Ljava/lang/String;)V",
+            at = @At("HEAD"),
+            cancellable = true
+    )
+    private static void checkTemporarySlotBan(
+            ByteBufferReader reader, IConnection connection, String username, CallbackInfo callback
+    ) {
+        if (!(connection instanceof UdpConnection udpConnection) || !reader.bb.hasRemaining()) {
+            return;
+        }
+        Optional<String> rejection = TemporaryModerationUtils.admissionRejection(udpConnection, username);
+        if (rejection.isEmpty()) {
+            return;
+        }
+        byte slot = reader.bb.get(reader.bb.position());
+        callback.cancel();
+        if (slot > 0 && slot < 4) {
+            releaseRejectedSlot(udpConnection, slot, username);
+            ConnectedCoopPacket packet = new ConnectedCoopPacket();
+            packet.setAccessDenied(banMessage(rejection.get()), slot);
+            packet.sendToClient(PacketTypes.PacketType.ConnectedCoop, connection);
+            ServerConnectionEventDispatcher.temporaryLocalSlotRejected();
+        } else {
+            rejectBannedConnection(udpConnection, rejection.get());
+        }
+    }
+
+    private static void releaseRejectedSlot(UdpConnection connection, byte slot, String username) {
+        if (username != null && username.equals(connection.getUserName(slot)) && connection.getPlayerAt(slot) == null) {
+            short playerId = connection.getPlayerId(slot);
+            if (playerId != -1) {
+                GameServer.IDToAddressMap.remove(playerId, connection.getConnectedGUID());
+            }
+            connection.setUserName(slot, null);
+            connection.setPlayerId(slot, (short) -1);
+            connection.setRelevantPos(slot, null);
+            connection.setConnectArea(slot, null);
+        }
+    }
+
+    private static void rejectBannedConnection(UdpConnection connection, String reason) {
+        try {
+            INetworkPacket.send(connection, PacketTypes.PacketType.AccessDenied, banMessage(reason));
+        } finally {
+            ServerConnectionEventDispatcher.requestRejection(connection, Reason.TEMPORARY_MODERATION,
+                    () -> connection.forceDisconnect("avrix-temporary-ban"));
+        }
+    }
+
+    private static String banMessage(String reason) {
+        return reason.isBlank() ? "Banned" : "BannedReason##" + reason;
+    }
+
+    @WrapOperation(
+            method = "receiveClientConnect(Lzombie/core/raknet/UdpConnection;"
+                    + "Lzombie/network/ServerWorldDatabase$LogonResult;)V",
+            at = @At(value = "INVOKE", target = FORCE_DISCONNECT),
+            require = 1,
+            allow = 1,
+            remap = false
+    )
+    private static void observeNoFreeSlot(UdpConnection connection, String description, Operation<Void> original) {
+        ServerConnectionEventDispatcher.requestRejection(connection, Reason.SERVER_FULL,
+                () -> original.call(connection, description));
+    }
+
+    @WrapOperation(
+            method = "main([Ljava/lang/String;)V",
+            at = @At(value = "INVOKE", target = FORCE_DISCONNECT),
+            require = 1,
+            allow = 1,
+            remap = false
+    )
+    private static void observeClosedAdmission(
+            UdpConnection connection, String description, Operation<Void> original
+    ) {
+        ServerConnectionEventDispatcher.requestRejection(connection, Reason.SERVER_CLOSED,
+                () -> original.call(connection, description));
+    }
+
+    @WrapOperation(
+            method = "close()V",
+            at = @At(value = "INVOKE", target = FORCE_DISCONNECT),
+            require = 1,
+            allow = 1,
+            remap = false
+    )
+    private static void observeServerClose(UdpConnection connection, String description, Operation<Void> original) {
+        ServerConnectionEventDispatcher.requestServerClose(connection, () -> original.call(connection, description));
     }
 
     /**
@@ -51,7 +185,7 @@ public class GameServerEventsMixin {
     private static void onReceiveClientConnect(
             UdpConnection connection, ServerWorldDatabase.LogonResult result, CallbackInfo callback
     ) {
-        EventManager.invoke(ServerEvents.CLIENT_CONNECT.getEventName(), connection, result);
+        EventManager.publish(AvrixEvents.CLIENT_CONNECT, connection, result);
     }
 
     /**
@@ -62,22 +196,22 @@ public class GameServerEventsMixin {
      * @param connection issuing connection
      * @param username   name of the connecting player
      * @param callback   injection callback provided by the mixin framework
+     * @param player     the player created for this packet's slot
      */
     @Inject(
             method = "receivePlayerConnect(Lzombie/core/network/ByteBufferReader;"
                     + "Lzombie/network/IConnection;Ljava/lang/String;)V",
-            at = @At("TAIL")
+            at = @At("TAIL"),
+            require = 1,
+            allow = 1
     )
     private static void onPlayerFullyConnected(
-            ByteBufferReader reader, IConnection connection, String username, CallbackInfo callback
+            ByteBufferReader reader, IConnection connection, String username, CallbackInfo callback,
+            @Local IsoPlayer player
     ) {
-        if (connection instanceof UdpConnection udpConnection && udpConnection.players != null) {
-            for (IsoPlayer player : udpConnection.players) {
-                if (player != null && username != null && username.equalsIgnoreCase(player.getUsername())) {
-                    EventManager.invoke(ServerEvents.PLAYER_CONNECTED.getEventName(), player, udpConnection);
-                    break;
-                }
-            }
+        if (connection instanceof UdpConnection udpConnection) {
+            TemporaryModerationUtils.onSlotsChanged(udpConnection);
+            EventManager.publish(AvrixEvents.PLAYER_CONNECTED, player, udpConnection);
         }
     }
 
@@ -95,7 +229,17 @@ public class GameServerEventsMixin {
     )
     private static void onPlayerDisconnect(IsoPlayer player, IConnection connection, CallbackInfo callback) {
         if (player != null) {
-            EventManager.invoke(ServerEvents.PLAYER_DISCONNECT.getEventName(), player, connection);
+            EventManager.publish(AvrixEvents.PLAYER_DISCONNECT, player, connection);
+        }
+    }
+
+    @Inject(
+            method = "disconnectPlayer(Lzombie/characters/IsoPlayer;Lzombie/network/IConnection;)V",
+            at = @At("TAIL")
+    )
+    private static void onSlotRemoved(IsoPlayer player, IConnection connection, CallbackInfo callback) {
+        if (connection instanceof UdpConnection udpConnection) {
+            TemporaryModerationUtils.onSlotsChanged(udpConnection);
         }
     }
 
@@ -112,21 +256,25 @@ public class GameServerEventsMixin {
     )
     private static void onClientDisconnect(UdpConnection connection, String reason, CallbackInfo callback) {
         if (connection != null) {
-            EventManager.invoke(ServerEvents.CLIENT_DISCONNECT.getEventName(), connection, reason);
+            EventManager.publish(AvrixEvents.CLIENT_DISCONNECT, connection, reason);
         }
     }
 
     /**
-     * Drains Java events and late Lua loads that were queued from non-main threads.
+     * Runs scheduled work and drains queued Java events and late Lua loads on the server main thread.
+     * The pool-cap update marks the start of every iteration, before packet handling and pause checks.
      *
-     * @param data received network data
+     * @param args server launch arguments
      * @param callback injection callback provided by the mixin framework
      */
     @Inject(
-            method = "mainLoopDealWithNetData(Lzombie/network/ZomboidNetData;)V",
-            at = @At("HEAD")
+            method = "main([Ljava/lang/String;)V",
+            at = @At(value = "INVOKE", target = "Lzombie/popman/PoolCaps;updateServerCaps()V"),
+            require = 1,
+            allow = 1
     )
-    private static void drainQueuedJavaEvents(ZomboidNetData data, CallbackInfo callback) {
+    private static void runServerTick(String[] args, CallbackInfo callback) {
+        SchedulerRuntime.gameTick();
         PzEventBridge.drain();
         LuaScriptLoader.drainLate();
     }

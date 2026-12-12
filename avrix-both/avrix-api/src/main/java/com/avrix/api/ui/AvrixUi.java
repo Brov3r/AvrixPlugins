@@ -1,9 +1,12 @@
 package com.avrix.api.ui;
 
+import com.avrix.api.scheduler.Scheduler;
+import com.avrix.api.ui.OverlayLifecycle.State;
 import com.lixui.animation.Animator;
 import com.lixui.backend.opengl.OpenGlLayer;
 import com.lixui.glfw.GlfwInput;
 import com.lixui.input.InputState;
+import com.lixui.input.event.InputEvent;
 import com.lixui.render.RenderManager;
 import com.lixui.render.Viewport;
 import com.lixui.text.Font;
@@ -18,7 +21,6 @@ import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjglx.opengl.Display;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,8 +30,7 @@ import zombie.network.GameServer;
 import java.nio.DoubleBuffer;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 
 /**
@@ -46,23 +47,21 @@ public final class AvrixUi {
     private static final Logger LOGGER = LoggerFactory.getLogger(AvrixUi.class);
     private static final float DEFAULT_FONT_SIZE = 16.0f;
     private static final float MAX_FRAME_SECONDS = 0.25f;
-    private static final Queue<Runnable> PENDING = new ConcurrentLinkedQueue<>();
+    private static final Object TASK_OWNER = new Object();
+    private static final OverlayLifecycle LIFECYCLE = new OverlayLifecycle();
     private static final PzUiPlatform PLATFORM = new PzUiPlatform();
+    private static final InputState INPUT = new InputState();
+    private static final UiInputRouter INPUT_ROUTER = new UiInputRouter();
 
-    private static InputState input;
     private static OpenGlLayer backend;
     private static WidgetManager manager;
     private static GlfwInput inputAdapter;
-    private static long inputWindow;
+    private static long window;
     private static long lastFrameNanos;
-    private static int lastFramebufferWidth;
-    private static int lastFramebufferHeight;
-    private static int lastLogicalWidth;
-    private static int lastLogicalHeight;
-    private static boolean initialized;
-    private static boolean failed;
-    private static boolean closed;
+    private static boolean drawable;
+    private static boolean managerAccessed;
     private static volatile boolean pointerBlocked;
+    private static volatile boolean gameHoverBlocked;
     private static volatile boolean keyboardCaptured;
 
     /**
@@ -75,12 +74,13 @@ public final class AvrixUi {
     }
 
     /**
-     * Reports whether the overlay has been initialized on the render thread.
+     * Reports whether the overlay has a ready manager with an applied initial viewport.
+     * An already available overlay remains available while its window is minimized.
      *
-     * @return true when the overlay is ready to accept widgets and draw frames
+     * @return true when the overlay can accept widget operations
      */
     public static boolean isReady() {
-        return initialized && !failed && !closed;
+        return LIFECYCLE.state() == State.AVAILABLE;
     }
 
     /**
@@ -181,11 +181,26 @@ public final class AvrixUi {
             LOGGER.debug("Avrix UI is client-only; ignoring a scheduled operation on the server");
             return;
         }
-        if (closed || failed) {
-            LOGGER.debug("Avrix UI is unavailable; ignoring a scheduled operation");
-            return;
+        synchronized (LIFECYCLE) {
+            if (LIFECYCLE.state() == State.CLOSED || LIFECYCLE.state() == State.FAILED) {
+                return;
+            }
+            try {
+                Scheduler.get().runNextFrame(TASK_OWNER, () -> runWhenReady(action));
+            } catch (RejectedExecutionException exception) {
+                LOGGER.debug("The scheduler is unavailable; ignoring an Avrix UI operation", exception);
+            }
         }
-        PENDING.add(action);
+    }
+
+    private static void runWhenReady(Runnable action) {
+        if (isReady()) {
+            activateManager();
+            action.run();
+        } else if (LIFECYCLE.state() == State.WAITING) {
+            // An earlier render task can replace or destroy the display during the same pass.
+            run(action);
+        }
     }
 
     /**
@@ -202,8 +217,9 @@ public final class AvrixUi {
             throw new IllegalStateException("Use AvrixUi.run to access the widget manager from the game thread.");
         }
         if (!isReady()) {
-            throw new IllegalStateException("Avrix UI is not initialized.");
+            throw new IllegalStateException("Avrix UI is not available.");
         }
+        activateManager();
         return manager;
     }
 
@@ -249,7 +265,7 @@ public final class AvrixUi {
     /**
      * Reports whether the overlay currently owns the pointer.
      * <p>
-     * The value describes the last completed overlay frame and is safe to read from the game thread.
+     * The value describes the latest published pointer state and is safe to read from the game thread.
      *
      * @return true when a visible widget or an active pointer capture would handle a click
      */
@@ -260,7 +276,7 @@ public final class AvrixUi {
     /**
      * Reports whether an overlay widget holds keyboard focus.
      * <p>
-     * The value describes the last completed overlay frame and is safe to read from the game thread.
+     * The value describes the latest published focus state and is safe to read from the game thread.
      *
      * @return true when game keyboard input should be suppressed
      */
@@ -275,27 +291,27 @@ public final class AvrixUi {
      * invoked by plugins.
      */
     public static void frame() {
-        if (closed || failed || GameServer.server) {
-            return;
-        }
-        if (!initialized && !initialize()) {
+        if (!isReady() || !isRenderThread() || !managerAccessed) {
             return;
         }
         try {
-            runPending();
-            installInput();
-            if (!resize()) {
-                return;
+            if (INPUT.hasEvents()) {
+                finishInput();
             }
-            float deltaSeconds = nextDeltaSeconds();
-            manager.update(deltaSeconds);
-            if (manager.widgets().isEmpty()) {
-                pointerBlocked = false;
-                keyboardCaptured = false;
-                return;
+            if (manager != null && drawable) {
+                manager.update(nextDeltaSeconds());
+                if (!manager.widgets().isEmpty()) {
+                    installInput();
+                    if (manager != null) {
+                        draw();
+                    }
+                } else {
+                    stopIdleInput();
+                }
             }
-            draw();
-            updateInteractionState();
+            publishInput();
+        } catch (VirtualMachineError fatal) {
+            throw fatal;
         } catch (RuntimeException | Error exception) {
             fail("frame processing", exception);
         }
@@ -308,136 +324,261 @@ public final class AvrixUi {
      * invoked by plugins.
      */
     public static void beforeDisplayRecreate() {
-        closeInput();
-        if (!initialized) {
+        recreate(Display.isCreated() && Display.getWindow() == window);
+    }
+
+    private static void recreate(boolean liveWindow) {
+        var change = LIFECYCLE.unavailable(State.WAITING, OverlayAvailabilityReason.RECREATED);
+        try {
+            closeDisplay(liveWindow);
+        } finally {
+            OverlayLifecycle.publishAvailability(change);
+        }
+    }
+
+    static void prepareFrame(long displayWindow) {
+        if (displayWindow != window) {
+            if (window != 0L) {
+                LOGGER.warn("The display changed without a pre-destroy hook; abandoning its stale UI resources");
+                recreate(false);
+            }
+            window = displayWindow;
+        }
+        if (LIFECYCLE.state() == State.CLOSED || LIFECYCLE.state() == State.FAILED) {
             return;
         }
-        LOGGER.warn("Display was recreated; resetting the LixUI overlay and its widgets");
-        closeResources();
-        initialized = false;
+        try {
+            updateViewport();
+        } catch (VirtualMachineError fatal) {
+            throw fatal;
+        } catch (RuntimeException | Error exception) {
+            fail("viewport setup", exception);
+        }
+    }
+
+    private static void closeDisplay(boolean liveWindow) {
+        closeInput(liveWindow);
+        closeResources(liveWindow && (manager != null || backend != null) && hasCurrentContext());
+        closePlatform(liveWindow);
+        INPUT_ROUTER.reset();
+        INPUT.clear();
+        window = 0L;
+        drawable = false;
+        managerAccessed = false;
         lastFrameNanos = 0L;
-        resetViewport();
+        clearInputState();
+    }
+
+    private static void clearInputState() {
         pointerBlocked = false;
+        gameHoverBlocked = false;
         keyboardCaptured = false;
+    }
+
+    private static boolean hasCurrentContext() {
+        return window != 0L && GLFW.glfwGetCurrentContext() == window;
     }
 
     /**
-     * Releases every overlay resource while the OpenGL context is still current.
-     * <p>
-     * This method is called by the client display mixin during shutdown and must not be invoked by
-     * plugins.
+     * Permanently closes the overlay and releases render resources before the render loop exits.
+     * Called by the client render-loop mixin while its context is still current.
      */
     public static void shutdown() {
-        if (closed) {
-            return;
+        stop(State.CLOSED, OverlayAvailabilityReason.SHUTDOWN);
+    }
+
+    private static void stop(State next, OverlayAvailabilityReason reason) {
+        OverlayLifecycle.Availability change;
+        synchronized (LIFECYCLE) {
+            if (LIFECYCLE.state() == State.CLOSED || LIFECYCLE.state() == next) {
+                return;
+            }
+            change = LIFECYCLE.unavailable(next, reason);
+            Scheduler.get().cancelAll(TASK_OWNER);
         }
-        // Display.destroy() is also part of the game's display fallback path, which runs before
-        // the overlay ever initializes. In that case there is nothing to release and the overlay
-        // must remain available for the recreated window.
-        if (!initialized && manager == null && backend == null && inputAdapter == null) {
-            return;
+        try {
+            if (next == State.CLOSED) {
+                closeDisplay(Display.isCreated() && Display.getWindow() == window);
+            } else {
+                closeResources(hasCurrentContext());
+                closePlatform(true);
+                clearInputState();
+                stopIdleInput();
+            }
+        } finally {
+            OverlayLifecycle.publishAvailability(change);
         }
-        closed = true;
-        closeResources();
-        PLATFORM.close();
-        PENDING.clear();
-        pointerBlocked = false;
-        keyboardCaptured = false;
-        LOGGER.info("LixUI overlay shut down");
     }
 
     private static boolean initialize() {
+        if (!hasCurrentContext()) {
+            return false;
+        }
         try {
-            input = new InputState();
             backend = new OpenGlLayer();
-            manager = new WidgetManager(input, backend, PLATFORM);
-            loadDefaultFont(manager);
-            initialized = true;
-            lastFrameNanos = 0L;
-            resetViewport();
-            LOGGER.info("LixUI overlay initialized");
+            manager = new WidgetManager(INPUT, backend, PLATFORM);
             return true;
+        } catch (VirtualMachineError fatal) {
+            throw fatal;
         } catch (RuntimeException | Error exception) {
             fail("initialization", exception);
             return false;
         }
     }
 
-    private static void loadDefaultFont(WidgetManager widgetManager) {
-        Optional<FontData> fontData = SystemFonts.findDefault();
-        if (fontData.isEmpty()) {
-            LOGGER.warn("No system TrueType font was found; widgets need an explicit font");
-            return;
+    private static void activateManager() {
+        if (!managerAccessed) {
+            managerAccessed = true;
+            loadDefaultFont(manager);
         }
+    }
+
+    private static void loadDefaultFont(WidgetManager widgetManager) {
         try {
+            Optional<FontData> fontData = SystemFonts.findDefault();
+            if (fontData.isEmpty()) {
+                LOGGER.warn("No system TrueType font was found; widgets need an explicit font");
+                return;
+            }
             widgetManager.setDefaultFont(widgetManager.context().createFont(fontData.get(), DEFAULT_FONT_SIZE));
+        } catch (VirtualMachineError fatal) {
+            throw fatal;
         } catch (RuntimeException | Error exception) {
             LOGGER.warn("Failed to create the default LixUI font", exception);
         }
     }
 
-    private static void runPending() {
-        Runnable action;
-        while ((action = PENDING.poll()) != null) {
-            try {
-                action.run();
-            } catch (RuntimeException | Error exception) {
-                LOGGER.error("A scheduled Avrix UI operation failed", exception);
+    private static void installInput() {
+        if (inputAdapter != null) {
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            DoubleBuffer x = stack.mallocDouble(1);
+            DoubleBuffer y = stack.mallocDouble(1);
+            GLFW.glfwGetCursorPos(window, x, y);
+            INPUT.focusChanged(isWindowFocused());
+            INPUT.pointerMoved((float) x.get(0), (float) y.get(0));
+        }
+        for (int button = GLFW.GLFW_MOUSE_BUTTON_1; button <= GLFW.GLFW_MOUSE_BUTTON_LAST; button++) {
+            if (GLFW.glfwGetMouseButton(window, button) == GLFW.GLFW_PRESS) {
+                INPUT_ROUTER.rememberGameButton(button);
             }
         }
+        inputAdapter = GlfwInput.install(window, INPUT);
+        finishInput();
     }
 
-    private static void installInput() {
-        long window = Display.getWindow();
-        if (window == MemoryUtil.NULL) {
+    private static void stopIdleInput() {
+        if (inputAdapter != null && !INPUT_ROUTER.keepsAdapter()) {
+            closeInput(true);
+            PLATFORM.restoreCursor();
+            INPUT_ROUTER.reset();
+            INPUT.clear();
+        }
+    }
+
+    static void finishInput() {
+        if (inputAdapter == null) {
             return;
         }
-        if (inputAdapter != null && inputWindow == window) {
-            return;
+        try {
+            INPUT_ROUTER.drain(INPUT, drawable ? manager : null, -1);
+            INPUT_ROUTER.finishPoll();
+            Throwable failure = INPUT_ROUTER.takeFailure();
+            if (failure != null) {
+                fail("input dispatch", failure);
+            }
+            if (manager == null || manager.widgets().isEmpty()) {
+                stopIdleInput();
+            }
+            publishInput();
+        } catch (VirtualMachineError fatal) {
+            throw fatal;
+        } catch (RuntimeException | Error exception) {
+            fail("input dispatch", exception);
         }
-        if (inputAdapter != null) {
-            // The window was replaced without the pre-recreate hook. Calling GLFW on the old handle
-            // would be unsafe, so the stale adapters are dropped without touching the new window.
-            LOGGER.warn("The game window changed unexpectedly; reinstalling the LixUI input adapter");
-            inputAdapter = null;
-        }
-        inputAdapter = GlfwInput.install(window, input);
-        inputWindow = window;
     }
 
-    private static void resetViewport() {
-        lastFramebufferWidth = 0;
-        lastFramebufferHeight = 0;
-        lastLogicalWidth = 0;
-        lastLogicalHeight = 0;
-    }
-
-    private static boolean resize() {
-        int logicalWidth = Display.getWidth();
-        int logicalHeight = Display.getHeight();
-        if (logicalWidth <= 0 || logicalHeight <= 0) {
+    static boolean routeInput(InputState source, int key) {
+        if (source != INPUT || inputAdapter == null || !isRenderThread()) {
             return false;
         }
+        WidgetManager activeManager = drawable ? manager : null;
+        boolean consumed = INPUT_ROUTER.drain(INPUT, activeManager, key);
+        keyboardCaptured = INPUT_ROUTER.hasFocus(activeManager);
+        return consumed;
+    }
+
+    static void recordInputConsumption(WidgetManager source, InputEvent event, boolean consumed) {
+        if (isRenderThread()) {
+            INPUT_ROUTER.recordConsumption(source, event, consumed);
+        }
+    }
+
+    static boolean ownsButton(int button) {
+        return INPUT_ROUTER.ownsButton(button);
+    }
+
+    static boolean ownsKey(int key) {
+        return INPUT_ROUTER.ownsKey(key);
+    }
+
+    static boolean blocksGameHover() {
+        return gameHoverBlocked;
+    }
+
+    private static void publishInput() {
+        WidgetManager activeManager = drawable ? manager : null;
+        keyboardCaptured = INPUT_ROUTER.hasFocus(activeManager);
+        pointerBlocked = INPUT_ROUTER.blocksPointer(activeManager);
+        gameHoverBlocked = INPUT_ROUTER.blocksGameHover(pointerBlocked);
+    }
+
+    private static void updateViewport() {
+        int logicalWidth = Display.getWidth();
+        int logicalHeight = Display.getHeight();
         int framebufferWidth = Display.getFramebufferWidth();
         int framebufferHeight = Display.getFramebufferHeight();
-        if (framebufferWidth <= 0) {
-            framebufferWidth = logicalWidth;
+        boolean valid = OverlayLifecycle.hasDrawableSize(framebufferWidth, framebufferHeight,
+                logicalWidth, logicalHeight);
+        if (!valid) {
+            lastFrameNanos = 0L;
+            setDrawable(false);
+            return;
         }
-        if (framebufferHeight <= 0) {
-            framebufferHeight = logicalHeight;
+        if (manager == null && !initialize()) {
+            return;
         }
-        if (framebufferWidth == lastFramebufferWidth
-                && framebufferHeight == lastFramebufferHeight
-                && logicalWidth == lastLogicalWidth
-                && logicalHeight == lastLogicalHeight) {
-            return true;
+        WidgetManager activeManager = manager;
+        Viewport changed = LIFECYCLE.applyViewport(activeManager, framebufferWidth, framebufferHeight,
+                logicalWidth, logicalHeight);
+        if (manager != activeManager) {
+            return;
         }
-        lastFramebufferWidth = framebufferWidth;
-        lastFramebufferHeight = framebufferHeight;
-        lastLogicalWidth = logicalWidth;
-        lastLogicalHeight = logicalHeight;
-        manager.resize(new Viewport(framebufferWidth, framebufferHeight, logicalWidth, logicalHeight));
-        return true;
+        setDrawable(true);
+        if (LIFECYCLE.state() == State.WAITING) {
+            var change = LIFECYCLE.ready();
+            if (change != null) {
+                LOGGER.info("LixUI overlay initialized");
+                OverlayLifecycle.publishAvailability(change);
+            }
+        } else {
+            LIFECYCLE.publishResize(changed);
+        }
+    }
+
+    private static void setDrawable(boolean valid) {
+        boolean wasDrawable = drawable;
+        drawable = valid;
+        if (inputAdapter != null && wasDrawable != drawable) {
+            // Cancel hover and captures while hidden; the window need not send a separate focus event.
+            INPUT.focusChanged(drawable && isWindowFocused());
+            INPUT_ROUTER.drain(INPUT, manager, -1);
+        }
+    }
+
+    private static boolean isWindowFocused() {
+        return GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
     }
 
     private static float nextDeltaSeconds() {
@@ -452,40 +593,24 @@ public final class AvrixUi {
     }
 
     private static void draw() {
-        int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        if (previousDrawFramebuffer == 0) {
+            manager.render();
+            return;
+        }
         try {
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            // LixUI restores the read framebuffer and composites into the incoming draw framebuffer.
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
             manager.render();
         } finally {
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
         }
     }
 
-    private static void updateInteractionState() {
-        keyboardCaptured = manager.focused() != null;
-        pointerBlocked = pointerOverUi();
-    }
-
-    private static boolean pointerOverUi() {
-        long window = Display.getWindow();
-        if (window == MemoryUtil.NULL) {
-            return false;
-        }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            DoubleBuffer x = stack.mallocDouble(1);
-            DoubleBuffer y = stack.mallocDouble(1);
-            GLFW.glfwGetCursorPos(window, x, y);
-            return manager.blocksPointer((float) x.get(0), (float) y.get(0));
-        }
-    }
-
-    private static void closeInput() {
+    private static void closeInput(boolean liveWindow) {
         GlfwInput adapter = inputAdapter;
         inputAdapter = null;
-        inputWindow = 0L;
-        if (adapter == null) {
+        if (adapter == null || !liveWindow) {
             return;
         }
         try {
@@ -495,10 +620,17 @@ public final class AvrixUi {
         }
     }
 
-    private static void closeResources() {
-        closeInput();
+    private static void closeResources(boolean currentContext) {
         WidgetManager currentManager = manager;
+        OpenGlLayer currentBackend = backend;
         manager = null;
+        backend = null;
+        if (!currentContext) {
+            if (currentManager != null || currentBackend != null) {
+                LOGGER.warn("Cannot release the LixUI resources without their original OpenGL context");
+            }
+            return;
+        }
         if (currentManager != null) {
             try {
                 currentManager.close();
@@ -506,8 +638,6 @@ public final class AvrixUi {
                 LOGGER.warn("Failed to close the LixUI widget manager", exception);
             }
         }
-        OpenGlLayer currentBackend = backend;
-        backend = null;
         if (currentBackend != null) {
             try {
                 currentBackend.close();
@@ -515,16 +645,22 @@ public final class AvrixUi {
                 LOGGER.warn("Failed to close the LixUI render backend", exception);
             }
         }
-        input = null;
     }
 
     private static void fail(String stage, Throwable cause) {
-        failed = true;
-        LOGGER.error("LixUI overlay failed during {} and has been disabled", stage, cause);
-        closeResources();
-        PENDING.clear();
-        pointerBlocked = false;
-        keyboardCaptured = false;
+        if (LIFECYCLE.state() == State.FAILED || LIFECYCLE.state() == State.CLOSED) {
+            return;
+        }
+        LOGGER.error("LixUI overlay failed during {} and has been disabled for this display", stage, cause);
+        stop(State.FAILED, OverlayAvailabilityReason.FAILED);
+    }
+
+    private static void closePlatform(boolean liveWindow) {
+        try {
+            PLATFORM.close(liveWindow);
+        } catch (RuntimeException | Error exception) {
+            LOGGER.warn("Failed to release the LixUI platform resources", exception);
+        }
     }
 
     private static boolean isRenderThread() {

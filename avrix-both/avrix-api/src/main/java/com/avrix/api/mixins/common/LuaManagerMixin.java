@@ -53,7 +53,9 @@ public class LuaManagerMixin {
             at = @At("HEAD")
     )
     private static void beforeLoadDir(String sub, boolean onlyChecksums, CallbackInfo callback) {
-        LuaScriptLoader.onLoadDirBegin();
+        if (!onlyChecksums) {
+            LuaScriptLoader.onLoadDirBegin();
+        }
     }
 
     /**
@@ -68,7 +70,9 @@ public class LuaManagerMixin {
             at = @At("TAIL")
     )
     private static void afterLoadDir(String sub, boolean onlyChecksums, CallbackInfo callback) {
-        LuaScriptLoader.onLoadDirEnd();
+        if (!onlyChecksums) {
+            LuaScriptLoader.onLoadDirEnd();
+        }
     }
 
     /**
@@ -84,5 +88,19 @@ public class LuaManagerMixin {
     )
     private static void trackLuaFile(String filename, CallbackInfoReturnable<Object> callback) {
         LuaScriptLoader.onLuaFileLoaded(filename);
+    }
+
+    /**
+     * Restores the origin of the calling file after a nested vanilla require.
+     *
+     * @param filename absolute Lua file path
+     * @param callback injection callback provided by the mixin framework
+     */
+    @Inject(
+            method = "RunLua(Ljava/lang/String;)Ljava/lang/Object;",
+            at = @At("RETURN")
+    )
+    private static void finishTrackingLuaFile(String filename, CallbackInfoReturnable<Object> callback) {
+        LuaScriptLoader.onLuaFileLoadEnd();
     }
 }

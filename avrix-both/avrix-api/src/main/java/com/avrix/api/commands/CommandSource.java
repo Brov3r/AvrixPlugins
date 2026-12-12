@@ -112,7 +112,7 @@ public record CommandSource(
     /**
      * Infers a source from a server connection.
      * <p>
-     * A connection without an active player is treated as a console-origin source.
+     * A network connection remains player-origin even before a player is attached.
      *
      * @param connection server connection, or {@code null} for the server console
      * @return inferred command source
@@ -125,8 +125,7 @@ public record CommandSource(
         IsoPlayer player = firstPlayer(connection);
         String name = resolveConnectionName(connection, player);
         String address = resolveAddress(connection);
-        Type type = player != null ? Type.PLAYER : Type.CONSOLE;
-        return new CommandSource(type, name, player, connection, address);
+        return new CommandSource(Type.PLAYER, name, player, connection, address);
     }
 
     /**

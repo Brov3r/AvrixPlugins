@@ -229,7 +229,7 @@ public final class NetworkChannel {
      *
      * @param command command name
      * @param payload payload map
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public boolean broadcast(String command, Map<String, ?> payload) {
         return NetworkManager.broadcast(module, command, payload);
@@ -240,7 +240,7 @@ public final class NetworkChannel {
      *
      * @param command   command name
      * @param keyValues alternating payload keys and values
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public boolean broadcast(String command, Object... keyValues) {
         return NetworkManager.broadcast(module, command, keyValues);
@@ -251,8 +251,7 @@ public final class NetworkChannel {
      *
      * @param command command name
      * @param payload raw binary payload
-     * @return {@code true} if at least one client received the message; {@code false} if the payload
-     * is {@code null} or exceeds {@link NetworkManager#MAX_BINARY_PAYLOAD_BYTES}
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public boolean broadcast(String command, byte[] payload) {
         return NetworkManager.broadcast(module, command, payload);
@@ -264,7 +263,7 @@ public final class NetworkChannel {
      * @param excluded excluded connection, or {@code null}
      * @param command  command name
      * @param payload  payload map
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public boolean broadcast(UdpConnection excluded, String command, Map<String, ?> payload) {
         return NetworkManager.broadcast(excluded, module, command, payload);
@@ -276,8 +275,7 @@ public final class NetworkChannel {
      * @param excluded excluded connection, or {@code null}
      * @param command  command name
      * @param payload  raw binary payload
-     * @return {@code true} if at least one client received the message; {@code false} if the payload
-     * is {@code null} or exceeds {@link NetworkManager#MAX_BINARY_PAYLOAD_BYTES}
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public boolean broadcast(UdpConnection excluded, String command, byte[] payload) {
         return NetworkManager.broadcast(excluded, module, command, payload);
@@ -290,7 +288,7 @@ public final class NetworkChannel {
      * @param x       world X coordinate
      * @param y       world Y coordinate
      * @param payload payload map
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public boolean broadcastRelative(String command, float x, float y, Map<String, ?> payload) {
         return NetworkManager.broadcastRelative(module, command, x, y, payload);
@@ -303,7 +301,7 @@ public final class NetworkChannel {
      * @param x         world X coordinate
      * @param y         world Y coordinate
      * @param keyValues alternating payload keys and values
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public boolean broadcastRelative(String command, float x, float y, Object... keyValues) {
         return NetworkManager.broadcastRelative(module, command, x, y, keyValues);
@@ -316,8 +314,7 @@ public final class NetworkChannel {
      * @param x       world X coordinate
      * @param y       world Y coordinate
      * @param payload raw binary payload
-     * @return {@code true} if at least one client received the message; {@code false} if the payload
-     * is {@code null} or exceeds {@link NetworkManager#MAX_BINARY_PAYLOAD_BYTES}
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public boolean broadcastRelative(String command, float x, float y, byte[] payload) {
         return NetworkManager.broadcastRelative(module, command, x, y, payload);

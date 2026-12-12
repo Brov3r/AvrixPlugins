@@ -1,5 +1,6 @@
 package com.avrix.api.lua;
 
+import com.avrix.api.scheduler.Scheduler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import se.krka.kahlua.integration.expose.LuaJavaClassExposer;
@@ -15,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
@@ -27,7 +29,7 @@ import java.util.function.Supplier;
  * <p>
  * Registration methods return an opaque {@link LuaRegistration} handle that can be passed to
  * {@link #unregister(LuaRegistration)}. Unregistering removes the exposure from future Lua
- * environments immediately and performs a best-effort cleanup of the current environment.
+ * environments immediately. Cleanup of the current environment runs on its Lua thread.
  * <p>
  * Class metatables may remain cached by the Kahlua thread after unregistration, but their
  * methods are removed. The same class can therefore be exposed again without restarting Lua.
@@ -42,10 +44,15 @@ public final class LuaExposer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LuaExposer.class);
     private static final Object LOCK = new Object();
+    private static final Object SCHEDULER_OWNER = new Object();
     private static final AtomicLong IDS = new AtomicLong();
     private static final Map<Object, LuaRegistration> REGISTRATIONS = new LinkedHashMap<>();
+    private static final List<LuaExposure> REMOVALS = new ArrayList<>();
 
-    private static KahluaTable appliedEnvironment;
+    private static volatile KahluaTable appliedEnvironment;
+    private static volatile boolean pending;
+    private static boolean scheduled;
+    private static boolean applying;
 
     private LuaExposer() {
         throw new UnsupportedOperationException("Utility class cannot be instantiated");
@@ -209,7 +216,8 @@ public final class LuaExposer {
      * Removes a previously registered exposure.
      * <p>
      * The exposure is removed from future Lua environments immediately. If it is currently
-     * applied, this method also removes its Lua tables and functions on a best-effort basis.
+     * applied, its Lua tables and functions are removed immediately on the Lua thread or
+     * queued for cleanup when this method is called from another thread.
      *
      * @param registration registration handle
      * @return {@code true} if the registration was active and has been removed
@@ -224,19 +232,8 @@ public final class LuaExposer {
                 return false;
             }
             REGISTRATIONS.remove(registration.key());
-
-            KahluaTable environment = LuaManager.env;
-            if (environment != null && registration.exposure().isAppliedIn(environment)) {
-                try {
-                    registration.exposure().remove(environment);
-                } catch (Exception | LinkageError ex) {
-                    LOGGER.error("Failed to remove Lua exposure '{}'", registration, ex);
-                }
-            }
-            registration.exposure().invalidate();
-
-            if (REGISTRATIONS.isEmpty()) {
-                appliedEnvironment = null;
+            if (queueRemoval(registration.exposure())) {
+                applyOrScheduleLocked();
             }
             return true;
         }
@@ -247,39 +244,33 @@ public final class LuaExposer {
      */
     public static void unregisterAll() {
         synchronized (LOCK) {
-            List<LuaRegistration> snapshot = new ArrayList<>(REGISTRATIONS.values());
-            REGISTRATIONS.clear();
-
-            KahluaTable environment = LuaManager.env;
-            for (LuaRegistration registration : snapshot) {
-                try {
-                    if (environment != null && registration.exposure().isAppliedIn(environment)) {
-                        registration.exposure().remove(environment);
-                    }
-                } catch (Exception | LinkageError ex) {
-                    LOGGER.error("Failed to remove Lua exposure '{}'", registration, ex);
-                }
-                registration.exposure().invalidate();
+            for (LuaRegistration registration : REGISTRATIONS.values()) {
+                queueRemoval(registration.exposure());
             }
-
-            appliedEnvironment = null;
+            REGISTRATIONS.clear();
+            if (!REMOVALS.isEmpty()) {
+                applyOrScheduleLocked();
+            }
         }
     }
 
     /**
-     * Applies every pending exposure to the current Lua environment.
+     * Applies pending additions and removals from the current Lua thread.
      * <p>
-     * This method is called by the Lua runtime mixin after {@code LuaManager.init()} and from
-     * the game event loop so late registrations from background threads can be picked up.
+     * Called after {@code LuaManager.init()} and at the client's Lua queue boundary if work
+     * remains pending after a scheduled game tick.
      */
     public static void applyPending() {
+        if (!pending && appliedEnvironment == LuaManager.env) {
+            return;
+        }
         synchronized (LOCK) {
             applyPendingLocked();
         }
     }
 
     /**
-     * Checks whether any other exposure still affects the given Java type.
+     * Checks whether any other applied exposure still affects the given Java type.
      *
      * @param type     Java type
      * @param excluded exposure to ignore
@@ -288,7 +279,8 @@ public final class LuaExposer {
     static boolean hasOtherExposureFor(Class<?> type, LuaExposure excluded) {
         synchronized (LOCK) {
             for (LuaRegistration registration : REGISTRATIONS.values()) {
-                if (registration.exposure() != excluded && registration.exposure().affects(type)) {
+                LuaExposure exposure = registration.exposure();
+                if (exposure != excluded && exposure.isAppliedIn(appliedEnvironment) && exposure.affects(type)) {
                     return true;
                 }
             }
@@ -306,26 +298,103 @@ public final class LuaExposer {
 
             LuaRegistration registration = new LuaRegistration(IDS.incrementAndGet(), key, factory.get());
             REGISTRATIONS.put(key, registration);
-            applyPendingLocked();
+            applyOrScheduleLocked();
             return registration;
         }
     }
 
+    private static void applyOrScheduleLocked() {
+        pending = true;
+        if (applying || !isLuaReady()) {
+            return;
+        }
+        if (isLuaThread()) {
+            applyPendingLocked();
+        } else {
+            scheduleApplyLocked();
+        }
+    }
+
+    private static boolean queueRemoval(LuaExposure exposure) {
+        // A reentrant removal can occur while the exposure is still being installed.
+        if (applying || (appliedEnvironment != null && exposure.isAppliedIn(appliedEnvironment))) {
+            REMOVALS.add(exposure);
+            return true;
+        }
+        return false;
+    }
+
+    private static void scheduleApplyLocked() {
+        if (scheduled) {
+            return;
+        }
+        try {
+            Scheduler.get().runNextTick(SCHEDULER_OWNER, LuaExposer::runScheduledApply);
+            scheduled = true;
+        } catch (RejectedExecutionException ex) {
+            LOGGER.debug("Cannot schedule Lua exposure changes after scheduler shutdown", ex);
+        }
+    }
+
+    private static void runScheduledApply() {
+        synchronized (LOCK) {
+            scheduled = false;
+            applyPendingLocked();
+        }
+    }
+
     private static void applyPendingLocked() {
-        if (!isLuaReady() || !isLuaThread()) {
+        if (applying || !isLuaReady() || !isLuaThread()) {
+            return;
+        }
+        KahluaTable environment = LuaManager.env;
+        if (!pending && environment == appliedEnvironment) {
             return;
         }
 
-        KahluaTable environment = LuaManager.env;
-        if (environment != appliedEnvironment) {
-            for (LuaRegistration registration : REGISTRATIONS.values()) {
-                registration.exposure().invalidate();
+        applying = true;
+        pending = false;
+        try {
+            if (environment != appliedEnvironment) {
+                REGISTRATIONS.values().forEach(registration -> registration.exposure().invalidate());
+                REMOVALS.forEach(LuaExposure::invalidate);
+                REMOVALS.clear();
+                appliedEnvironment = environment;
             }
-            appliedEnvironment = environment;
+            removeExposures(environment);
+            applyExposures(environment);
+        } finally {
+            applying = false;
+            if (pending) {
+                scheduleApplyLocked();
+            }
         }
+    }
 
-        for (LuaRegistration registration : REGISTRATIONS.values()) {
-            if (registration.exposure().isAppliedIn(environment)) {
+    private static void removeExposures(KahluaTable environment) {
+        List<LuaExposure> removals = List.copyOf(REMOVALS);
+        REMOVALS.clear();
+        for (LuaExposure exposure : removals) {
+            try {
+                if (exposure.isAppliedIn(environment)) {
+                    exposure.remove(environment);
+                }
+            } catch (Exception | LinkageError ex) {
+                LOGGER.error("Failed to remove Lua exposure '{}'", exposure, ex);
+            } finally {
+                exposure.invalidate();
+            }
+        }
+    }
+
+    private static void applyExposures(KahluaTable environment) {
+        for (LuaRegistration registration : List.copyOf(REGISTRATIONS.values())) {
+            if (LuaManager.env != environment || !isLuaThread()) {
+                pending = true;
+                return;
+            }
+            if (REGISTRATIONS.get(registration.key()) != registration
+                    || registration.exposure().isAppliedIn(environment)) {
                 continue;
             }
             try {
@@ -342,9 +411,7 @@ public final class LuaExposer {
 
     private static boolean isLuaThread() {
         KahluaThread thread = LuaManager.thread;
-        return thread == null
-                || thread.debugOwnerThread == null
-                || thread.debugOwnerThread == Thread.currentThread();
+        return thread != null && thread.debugOwnerThread == Thread.currentThread() && !thread.reset;
     }
 
     private static Method resolveMethod(Class<?> owner, String methodName, Class<?>... parameterTypes) {

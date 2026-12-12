@@ -8,16 +8,17 @@ import zombie.core.raknet.UdpConnection;
 import zombie.network.GameServer;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * Server-side helpers for querying online {@link IsoPlayer} instances.
  * <p>
- * All lookups operate on a snapshot of {@link GameServer#Players}, so callers never
- * receive the mutable server list. Methods return empty results when the server is not
- * running or no player matches the query.
+ * List results are immutable snapshots. Run queries on the server thread for a
+ * consistent view of the player roster and player state.
  */
 public final class PlayerLookupUtils {
 
@@ -31,17 +32,7 @@ public final class PlayerLookupUtils {
      * @return online players, or an empty list when the server is not running
      */
     public static List<IsoPlayer> getOnlinePlayers() {
-        if (!GameServer.server || GameServer.Players == null || GameServer.Players.isEmpty()) {
-            return List.of();
-        }
-
-        List<IsoPlayer> snapshot = new ArrayList<>(GameServer.Players.size());
-        for (IsoPlayer player : new ArrayList<>(GameServer.Players)) {
-            if (player != null) {
-                snapshot.add(player);
-            }
-        }
-        return List.copyOf(snapshot);
+        return collectOnlinePlayers(player -> true);
     }
 
     /**
@@ -50,30 +41,30 @@ public final class PlayerLookupUtils {
      * @return online player count
      */
     public static int getOnlinePlayerCount() {
-        return getOnlinePlayers().size();
+        int count = 0;
+        for (IsoPlayer player : onlinePlayersForQuery()) {
+            if (player != null) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /**
-     * Finds an online player by exact username.
+     * Finds an online player by username, ignoring surrounding whitespace.
      * <p>
-     * The comparison is case-insensitive and surrounding whitespace is ignored.
+     * An exact spelling takes precedence. A case-insensitive match is accepted
+     * only when it identifies a single online player.
      *
      * @param username target username
-     * @return matching player, or empty if no player is online under that name
+     * @return matching player, or empty if the name is missing or ambiguous
      */
     public static Optional<IsoPlayer> getPlayerByUsername(String username) {
         if (username == null || username.isBlank()) {
             return Optional.empty();
         }
 
-        String cleanName = username.strip();
-        for (IsoPlayer player : getOnlinePlayers()) {
-            String playerName = player.getUsername();
-            if (playerName != null && playerName.equalsIgnoreCase(cleanName)) {
-                return Optional.of(player);
-            }
-        }
-        return Optional.empty();
+        return Optional.ofNullable(findByUsername(username.strip(), null));
     }
 
     /**
@@ -90,14 +81,7 @@ public final class PlayerLookupUtils {
         }
 
         String needle = usernamePart.strip().toLowerCase(Locale.ROOT);
-        List<IsoPlayer> matches = new ArrayList<>();
-        for (IsoPlayer player : getOnlinePlayers()) {
-            String playerName = player.getUsername();
-            if (playerName != null && playerName.toLowerCase(Locale.ROOT).contains(needle)) {
-                matches.add(player);
-            }
-        }
-        return List.copyOf(matches);
+        return collectOnlinePlayers(player -> usernameContains(player, needle));
     }
 
     /**
@@ -108,7 +92,12 @@ public final class PlayerLookupUtils {
      * @see #getPlayersByUsernamePart(String)
      */
     public static Optional<IsoPlayer> getPlayerByUsernamePart(String usernamePart) {
-        return getPlayersByUsernamePart(usernamePart).stream().findFirst();
+        if (usernamePart == null || usernamePart.isBlank()) {
+            return Optional.empty();
+        }
+
+        String needle = usernamePart.strip().toLowerCase(Locale.ROOT);
+        return findOnlinePlayer(player -> usernameContains(player, needle));
     }
 
     /**
@@ -118,12 +107,14 @@ public final class PlayerLookupUtils {
      * @return matching player, or empty if no player has that identifier
      */
     public static Optional<IsoPlayer> getPlayerByOnlineId(short onlineId) {
-        for (IsoPlayer player : getOnlinePlayers()) {
-            if (player.getOnlineID() == onlineId) {
-                return Optional.of(player);
+        if (GameServer.server && onServerThread() && onlineId >= 0) {
+            // PZ assigns unique IDs, but updates the roster, index and entity separately.
+            IsoPlayer indexed = GameServer.IDToPlayerMap.get(onlineId);
+            if (indexed != null && indexed.getOnlineID() == onlineId && GameServer.Players.contains(indexed)) {
+                return Optional.of(indexed);
             }
         }
-        return Optional.empty();
+        return findOnlinePlayer(player -> player.getOnlineID() == onlineId);
     }
 
     /**
@@ -137,12 +128,7 @@ public final class PlayerLookupUtils {
             return Optional.empty();
         }
 
-        for (IsoPlayer player : getOnlinePlayers()) {
-            if (resolveSteamId(player) == steamId) {
-                return Optional.of(player);
-            }
-        }
-        return Optional.empty();
+        return findOnlinePlayer(player -> resolveSteamId(player) == steamId);
     }
 
     /**
@@ -177,14 +163,10 @@ public final class PlayerLookupUtils {
         }
 
         String cleanName = roleName.strip();
-        List<IsoPlayer> matches = new ArrayList<>();
-        for (IsoPlayer player : getOnlinePlayers()) {
+        return collectOnlinePlayers(player -> {
             Role role = player.getRole();
-            if (role != null && role.getName() != null && role.getName().equalsIgnoreCase(cleanName)) {
-                matches.add(player);
-            }
-        }
-        return List.copyOf(matches);
+            return role != null && cleanName.equalsIgnoreCase(role.getName());
+        });
     }
 
     /**
@@ -208,13 +190,7 @@ public final class PlayerLookupUtils {
             return List.of();
         }
 
-        List<IsoPlayer> matches = new ArrayList<>();
-        for (IsoPlayer player : getOnlinePlayers()) {
-            if (PermissionsManager.hasCapability(player, capability)) {
-                matches.add(player);
-            }
-        }
-        return List.copyOf(matches);
+        return collectOnlinePlayers(player -> PermissionsManager.hasCapability(player, capability));
     }
 
     /**
@@ -228,37 +204,78 @@ public final class PlayerLookupUtils {
             return List.of();
         }
 
-        List<IsoPlayer> matches = new ArrayList<>();
-        for (IsoPlayer player : getOnlinePlayers()) {
-            if (PermissionsManager.hasPermission(player, permissionNode)) {
-                matches.add(player);
-            }
-        }
-        return List.copyOf(matches);
+        return collectOnlinePlayers(player -> PermissionsManager.hasPermission(player, permissionNode));
     }
 
     /**
      * Checks whether the given player instance is currently online.
      *
      * @param player player to check
-     * @return {@code true} if the same player or a player with the same username is online
+     * @return {@code true} if the instance or an unambiguous username match is online
      */
     public static boolean isOnline(IsoPlayer player) {
-        if (player == null) {
-            return false;
-        }
+        return player != null && findByUsername(player.getUsername(), player) != null;
+    }
 
-        String username = player.getUsername();
-        for (IsoPlayer online : getOnlinePlayers()) {
-            if (online == player) {
-                return true;
+    private static IsoPlayer findByUsername(String username, IsoPlayer identity) {
+        IsoPlayer caseInsensitiveMatch = null;
+        boolean ambiguous = false;
+        for (IsoPlayer player : onlinePlayersForQuery()) {
+            if (player == null) {
+                continue;
             }
-            if (username != null && online.getUsername() != null
-                    && online.getUsername().equalsIgnoreCase(username)) {
-                return true;
+            if (player == identity) {
+                return player;
+            }
+            String playerName = player.getUsername();
+            if (playerName == null || username == null) {
+                continue;
+            }
+            if (username.equals(playerName)) {
+                return player;
+            }
+            if (player != caseInsensitiveMatch && username.equalsIgnoreCase(playerName)) {
+                ambiguous |= caseInsensitiveMatch != null;
+                caseInsensitiveMatch = player;
             }
         }
-        return false;
+        return ambiguous ? null : caseInsensitiveMatch;
+    }
+
+    private static boolean usernameContains(IsoPlayer player, String needle) {
+        String username = player.getUsername();
+        return username != null && username.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    private static List<IsoPlayer> collectOnlinePlayers(Predicate<IsoPlayer> matches) {
+        List<IsoPlayer> result = new ArrayList<>();
+        for (IsoPlayer player : onlinePlayersForQuery()) {
+            if (player != null && matches.test(player)) {
+                result.add(player);
+            }
+        }
+        return result.isEmpty() ? List.of() : Collections.unmodifiableList(result);
+    }
+
+    private static Optional<IsoPlayer> findOnlinePlayer(Predicate<IsoPlayer> matches) {
+        for (IsoPlayer player : onlinePlayersForQuery()) {
+            if (player != null && matches.test(player)) {
+                return Optional.of(player);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static List<IsoPlayer> onlinePlayersForQuery() {
+        if (!GameServer.server) {
+            return List.of();
+        }
+        // Off-thread callers can only get a best-effort copy of PZ's unsynchronized list.
+        return onServerThread() ? GameServer.Players : new ArrayList<>(GameServer.Players);
+    }
+
+    private static boolean onServerThread() {
+        return Thread.currentThread() == GameServer.mainThread;
     }
 
     /**

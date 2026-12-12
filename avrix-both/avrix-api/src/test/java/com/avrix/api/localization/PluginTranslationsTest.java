@@ -495,7 +495,7 @@ class PluginTranslationsTest {
             }
             assertThat(CommandManager.handleCommand("/localizedgreet \"Player One\"", null))
                     .isEqualTo("Hello, Player One!");
-            EventManager.invoke("LocalizationTest_Join", "Анна");
+            EventManager.publish("LocalizationTest_Join", "Анна");
             assertThat(plugin.lastGreeting).isEqualTo("Hello, Анна!");
             CommandDescriptor english = CommandManager.getDescriptor("lgreet");
             assertThat(english.description()).isEqualTo("Greet a player");
@@ -506,7 +506,7 @@ class PluginTranslationsTest {
             PluginTranslations.onTranslationsLoaded();
             assertThat(CommandManager.handleCommand("/localizedgreet \"Player One\"", null))
                     .isEqualTo("Привет, Player One!");
-            EventManager.invoke("LocalizationTest_Join", "Анна");
+            EventManager.publish("LocalizationTest_Join", "Анна");
             assertThat(plugin.lastGreeting).isEqualTo("Привет, Анна!");
             CommandDescriptor russianDescriptor = CommandManager.getDescriptors().get("localizedgreet");
             assertThat(russianDescriptor.description()).isEqualTo("Поприветствовать игрока");
@@ -537,7 +537,7 @@ class PluginTranslationsTest {
             return messages.get("hello", context.getString(0, "guest"));
         }
 
-        @SubscribeEvent(custom = "LocalizationTest_Join")
+        @SubscribeEvent("LocalizationTest_Join")
         void onJoin(String name) {
             lastGreeting = messages.get("hello", name);
         }

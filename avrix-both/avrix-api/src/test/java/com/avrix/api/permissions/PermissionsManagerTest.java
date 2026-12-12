@@ -1,5 +1,6 @@
 package com.avrix.api.permissions;
 
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.SubscribeEvent;
 import org.junit.jupiter.api.*;
@@ -939,28 +940,28 @@ class PermissionsManagerTest {
     }
 
     // =========================================================================
-    // Lifecycle ServerEvents Integration Tests
+    // Lifecycle AvrixEvents Integration Tests
     // =========================================================================
 
     @Nested
-    @DisplayName("9. Lifecycle ServerEvents Integration")
+    @DisplayName("9. Lifecycle AvrixEvents Integration")
     class EventIntegrationTests {
 
         @Test
-        @DisplayName("Should dispatch ServerEvents.PERMISSION_GRANTED and PERMISSION_REVOKED")
+        @DisplayName("Should dispatch AvrixEvents.PERMISSION_GRANTED and PERMISSION_REVOKED")
         void shouldDispatchPermissionLifecycleEvents() {
             AtomicBoolean grantedFired = new AtomicBoolean(false);
             AtomicBoolean revokedFired = new AtomicBoolean(false);
 
             Object listener = new Object() {
-                @SubscribeEvent(custom = "OnPermissionGranted")
+                @SubscribeEvent(AvrixEvents.PERMISSION_GRANTED)
                 public void onGranted(String username, String node, Instant exp) {
                     if ("EventGuy".equalsIgnoreCase(username) && "event.node".equals(node)) {
                         grantedFired.set(true);
                     }
                 }
 
-                @SubscribeEvent(custom = "OnPermissionRevoked")
+                @SubscribeEvent(AvrixEvents.PERMISSION_REVOKED)
                 public void onRevoked(String username, String node) {
                     if ("EventGuy".equalsIgnoreCase(username) && "event.node".equals(node)) {
                         revokedFired.set(true);
@@ -981,12 +982,12 @@ class PermissionsManagerTest {
         }
 
         @Test
-        @DisplayName("Should dispatch ServerEvents.PLAYER_ROLE_ASSIGNED when role changes")
+        @DisplayName("Should dispatch AvrixEvents.PLAYER_ROLE_ASSIGNED when role changes")
         void shouldDispatchRoleAssignmentEvent() {
             AtomicReference<String> assignedRoleName = new AtomicReference<>();
 
             Object listener = new Object() {
-                @SubscribeEvent(custom = "OnPlayerRoleAssigned")
+                @SubscribeEvent(AvrixEvents.PLAYER_ROLE_ASSIGNED)
                 public void onRoleAssigned(IsoPlayer p, Role oldR, Role newR) {
                     if (newR != null) {
                         assignedRoleName.set(newR.getName());

@@ -6,6 +6,8 @@ import zombie.ZomboidFileSystem;
 import zombie.Lua.LuaManager;
 import zombie.iso.enums.ChunkGenerationStatus;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -39,9 +41,10 @@ final class LuaVisibilityTracker {
     private static final Set<String> GAME_LUA_GLOBALS = new HashSet<>();
     private static final Set<String> MOD_LUA_GLOBALS = new HashSet<>();
     private static final Set<String> CUSTOM_LUA_GLOBALS = new HashSet<>();
+    private static final Deque<Boolean> FILE_ORIGINS = new ArrayDeque<>();
 
-    private static Set<String> currentLoadDirGameGlobals;
-    private static boolean currentLoadDirModStarted;
+    private static Set<String> loadDirBaseline;
+    private static boolean modSegment;
 
     private LuaVisibilityTracker() {
         throw new UnsupportedOperationException("Utility class cannot be instantiated");
@@ -58,8 +61,9 @@ final class LuaVisibilityTracker {
         GAME_LUA_GLOBALS.clear();
         MOD_LUA_GLOBALS.clear();
         CUSTOM_LUA_GLOBALS.clear();
-        currentLoadDirGameGlobals = null;
-        currentLoadDirModStarted = false;
+        FILE_ORIGINS.clear();
+        loadDirBaseline = null;
+        modSegment = false;
 
         if (environment != null) {
             Set<String> current = snapshotKeys(environment);
@@ -86,8 +90,8 @@ final class LuaVisibilityTracker {
      * Starts tracking a {@code LuaManager.LoadDirBase} call.
      */
     static void beginLoadDir() {
-        currentLoadDirGameGlobals = new HashSet<>();
-        currentLoadDirModStarted = false;
+        endLoadDir();
+        loadDirBaseline = unclassifiedGlobals();
     }
 
     /**
@@ -96,7 +100,9 @@ final class LuaVisibilityTracker {
      * @param filename absolute Lua file path
      */
     static void onRunLua(String filename) {
-        onRunLua(filename, isModFile(filename));
+        if (loadDirBaseline != null && filename != null) {
+            onRunLua(filename, isModFile(filename));
+        }
     }
 
     /**
@@ -106,12 +112,23 @@ final class LuaVisibilityTracker {
      * @param modFile  whether the file belongs to a mod
      */
     static void onRunLua(String filename, boolean modFile) {
-        if (currentLoadDirGameGlobals == null || currentLoadDirModStarted || filename == null) {
+        if (loadDirBaseline == null || filename == null) {
             return;
         }
-        if (modFile) {
-            currentLoadDirGameGlobals.addAll(currentGameOrModGlobals());
-            currentLoadDirModStarted = true;
+        switchOrigin(modFile);
+        FILE_ORIGINS.addLast(modFile);
+    }
+
+    /**
+     * Restores the origin of the calling file after a nested vanilla require.
+     */
+    static void onRunLuaEnd() {
+        if (FILE_ORIGINS.isEmpty()) {
+            return;
+        }
+        FILE_ORIGINS.removeLast();
+        if (!FILE_ORIGINS.isEmpty()) {
+            switchOrigin(FILE_ORIGINS.getLast());
         }
     }
 
@@ -119,21 +136,13 @@ final class LuaVisibilityTracker {
      * Finishes tracking a {@code LuaManager.LoadDirBase} call.
      */
     static void endLoadDir() {
-        if (currentLoadDirGameGlobals == null) {
+        if (loadDirBaseline == null) {
             return;
         }
-
-        Set<String> current = currentGameOrModGlobals();
-        if (!currentLoadDirModStarted) {
-            GAME_LUA_GLOBALS.addAll(current);
-        } else {
-            GAME_LUA_GLOBALS.addAll(currentLoadDirGameGlobals);
-            current.removeAll(currentLoadDirGameGlobals);
-            MOD_LUA_GLOBALS.addAll(current);
-        }
-
-        currentLoadDirGameGlobals = null;
-        currentLoadDirModStarted = false;
+        classifySegment();
+        FILE_ORIGINS.clear();
+        loadDirBaseline = null;
+        modSegment = false;
     }
 
     /**
@@ -251,11 +260,27 @@ final class LuaVisibilityTracker {
         return CUSTOM_LUA_GLOBALS.contains(key);
     }
 
-    private static Set<String> currentGameOrModGlobals() {
+    private static void switchOrigin(boolean modFile) {
+        if (modFile != modSegment) {
+            classifySegment();
+            modSegment = modFile;
+        }
+    }
+
+    private static void classifySegment() {
+        Set<String> current = unclassifiedGlobals();
+        current.removeAll(loadDirBaseline);
+        Set<String> segmentGlobals = modSegment ? MOD_LUA_GLOBALS : GAME_LUA_GLOBALS;
+        segmentGlobals.addAll(current);
+    }
+
+    private static Set<String> unclassifiedGlobals() {
         Set<String> current = snapshotKeys(LuaManager.env);
         current.removeAll(STANDARD_GLOBALS);
         current.removeAll(PROJECT_ZOMBOID_EXPOSURES);
         current.removeAll(AVRIX_EXPOSURES);
+        current.removeAll(GAME_LUA_GLOBALS);
+        current.removeAll(MOD_LUA_GLOBALS);
         current.removeAll(CUSTOM_LUA_GLOBALS);
         return current;
     }

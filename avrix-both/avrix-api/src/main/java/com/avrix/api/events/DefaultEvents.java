@@ -5,18 +5,12 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Convenience catalog of standard Project Zomboid Lua events with signature
- * documentation.
+ * Reference catalog of standard Project Zomboid Lua event names and signatures.
  * <p>
- * Game events are dispatched dynamically by name, so this enum is not required
- * for
- * subscribing to new game events. The runtime catalog is available through
+ * Game events are dispatched dynamically by name. For names available at runtime, see
  * {@link EventManager#getKnownGameEvents()}.
- * <p>
- * Implements {@link Event} for seamless integration with the Avrix event
- * dispatch pipeline.
  */
-public enum DefaultEvents implements Event {
+public enum DefaultEvents {
 
     /**
      * OnGameBoot: Triggered after the game finishes starting up. Note: For clients,
@@ -970,6 +964,18 @@ public enum DefaultEvents implements Event {
     LEVEL_PERK("LevelPerk"),
 
     /**
+     * Triggered when a character's loaded XP data changes a perk level.
+     * <p><b>Parameters:</b></p>
+     * <ul>
+     * <li>{@code IsoGameCharacter character} — The character whose perk data is loaded.</li>
+     * <li>{@code PerkFactory.Perk perk} — The perk whose level changed.</li>
+     * <li>{@code int level} — The loaded level.</li>
+     * <li>{@code boolean flag} — Always {@code false} in the game's XP load path.</li>
+     * </ul>
+     */
+    LOG_LEVEL_PERK("LogLevelPerk"),
+
+    /**
      * OnSave: Triggered while saving the world, after characters and sandbox
      * options have been saved, but
      * before global mod data and the world have been saved.
@@ -1609,6 +1615,12 @@ public enum DefaultEvents implements Event {
     ON_WATER_AMOUNT_CHANGE("OnWaterAmountChange"),
 
     /**
+     * Triggered when generator power or the world's electricity supply changes.
+     * <p><b>Parameters:</b> None.</p>
+     */
+    ON_ELECTRICITY_CHANGED("OnElectricityChanged"),
+
+    /**
      * (Server) OnClientCommand: Triggered when a client command sent through
      * sendClientCommand is received by
      * the server.
@@ -1703,6 +1715,16 @@ public enum DefaultEvents implements Event {
      * </ul>
      */
     ON_OBJECT_ADDED("OnObjectAdded"),
+
+    /**
+     * Triggered on the client when it processes a server packet announcing a tile object addition.
+     * <p><b>Parameters:</b></p>
+     * <ul>
+     * <li>{@code IsoGridSquare square} — The grid square carried by the packet.</li>
+     * <li>{@code String spriteName} — The sprite name of the object to add.</li>
+     * </ul>
+     */
+    ON_TILE_OBJECT_ADDED("OnTileObjectAdded"),
 
     /**
      * OnObjectAboutToBeRemoved: Triggered before a tile object is destroyed or
@@ -2412,6 +2434,15 @@ public enum DefaultEvents implements Event {
     ON_ENTER_VEHICLE("OnEnterVehicle"),
 
     /**
+     * Reports a character leaving a vehicle, including exits forced by teleportation.
+     * <p><b>Parameters:</b></p>
+     * <ul>
+     * <li>{@code IsoGameCharacter character} — The character that exited the vehicle.</li>
+     * </ul>
+     */
+    ON_EXIT_VEHICLE("OnExitVehicle"),
+
+    /**
      * (Multiplayer) (Client) OnSteamGameJoin: Triggered when the player joins a
      * game through steam.
      * <p>
@@ -3112,7 +3143,6 @@ public enum DefaultEvents implements Event {
      *
      * @return The unique, case-sensitive event name
      */
-    @Override
     public String getName() {
         return eventName;
     }

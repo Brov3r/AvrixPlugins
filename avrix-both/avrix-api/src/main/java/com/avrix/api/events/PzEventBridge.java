@@ -34,30 +34,28 @@ public final class PzEventBridge {
      * is being forwarded to Lua. Non-main-thread events are queued for replay on the
      * main game thread.
      *
-     * @param eventName game event name
+     * @param eventName case-sensitive game event name, ignoring leading and trailing whitespace
      * @param args      positional event arguments
      */
     public static void dispatch(String eventName, Object... args) {
-        if (eventName == null || eventName.isBlank() || LuaManager.env == null) {
+        String key = EventManager.normalizeEventName(eventName);
+        if (key == null || LuaManager.env == null) {
             return;
         }
 
-        String forwardingEvent = FORWARDING_EVENT.get();
-        if (forwardingEvent != null && forwardingEvent.equals(eventName)) {
+        if (key.equals(FORWARDING_EVENT.get())) {
             return;
         }
 
         if (isMainThread()) {
             drain();
-            if (EventManager.hasListeners(eventName)) {
-                EventManager.invoke(eventName, args);
-            }
+            EventManager.publish(key, args);
             return;
         }
 
-        if (EventManager.hasListeners(eventName)) {
+        if (EventManager.hasListeners(key)) {
             Object[] safeArgs = args == null ? EMPTY_ARGS : args.clone();
-            PENDING.add(new PendingEvent(eventName, safeArgs));
+            PENDING.add(new PendingEvent(key, safeArgs));
         }
     }
 
@@ -71,9 +69,7 @@ public final class PzEventBridge {
 
         PendingEvent pending;
         while ((pending = PENDING.poll()) != null) {
-            if (EventManager.hasListeners(pending.eventName())) {
-                EventManager.invoke(pending.eventName(), pending.args());
-            }
+            EventManager.publish(pending.eventName(), pending.args());
         }
     }
 
@@ -83,49 +79,50 @@ public final class PzEventBridge {
      * Lua receives at most eight positional arguments, matching the game's event API.
      * The Java listener bus is not invoked again for forwarded events.
      *
-     * @param eventName event name
+     * @param eventName case-sensitive game event name, ignoring leading and trailing whitespace
      * @param args      positional event arguments
      * @return {@code true} if the event was forwarded to Lua
      */
     public static boolean forwardToLua(String eventName, Object... args) {
-        if (eventName == null || eventName.isBlank()) {
+        String key = EventManager.normalizeEventName(eventName);
+        if (key == null) {
             return false;
         }
         if (LuaManager.env == null) {
-            LOGGER.debug("Cannot forward event '{}' to Lua: Lua environment is not ready", eventName);
+            LOGGER.debug("Cannot forward event '{}' to Lua: Lua environment is not ready", key);
             return false;
         }
 
         Object[] actualArgs = args == null ? EMPTY_ARGS : args;
         if (actualArgs.length > MAX_LUA_ARGUMENTS) {
             LOGGER.warn("Cannot forward event '{}' to Lua: {} arguments provided, maximum is {}",
-                    eventName, actualArgs.length, MAX_LUA_ARGUMENTS);
+                    key, actualArgs.length, MAX_LUA_ARGUMENTS);
             return false;
         }
 
         String previous = FORWARDING_EVENT.get();
-        FORWARDING_EVENT.set(eventName);
+        FORWARDING_EVENT.set(key);
         try {
             switch (actualArgs.length) {
-                case 0 -> LuaEventManager.triggerEvent(eventName);
-                case 1 -> LuaEventManager.triggerEvent(eventName, actualArgs[0]);
-                case 2 -> LuaEventManager.triggerEvent(eventName, actualArgs[0], actualArgs[1]);
-                case 3 -> LuaEventManager.triggerEvent(eventName, actualArgs[0], actualArgs[1], actualArgs[2]);
-                case 4 -> LuaEventManager.triggerEvent(eventName, actualArgs[0], actualArgs[1], actualArgs[2],
+                case 0 -> LuaEventManager.triggerEvent(key);
+                case 1 -> LuaEventManager.triggerEvent(key, actualArgs[0]);
+                case 2 -> LuaEventManager.triggerEvent(key, actualArgs[0], actualArgs[1]);
+                case 3 -> LuaEventManager.triggerEvent(key, actualArgs[0], actualArgs[1], actualArgs[2]);
+                case 4 -> LuaEventManager.triggerEvent(key, actualArgs[0], actualArgs[1], actualArgs[2],
                         actualArgs[3]);
-                case 5 -> LuaEventManager.triggerEvent(eventName, actualArgs[0], actualArgs[1], actualArgs[2],
+                case 5 -> LuaEventManager.triggerEvent(key, actualArgs[0], actualArgs[1], actualArgs[2],
                         actualArgs[3], actualArgs[4]);
-                case 6 -> LuaEventManager.triggerEvent(eventName, actualArgs[0], actualArgs[1], actualArgs[2],
+                case 6 -> LuaEventManager.triggerEvent(key, actualArgs[0], actualArgs[1], actualArgs[2],
                         actualArgs[3], actualArgs[4], actualArgs[5]);
-                case 7 -> LuaEventManager.triggerEvent(eventName, actualArgs[0], actualArgs[1], actualArgs[2],
+                case 7 -> LuaEventManager.triggerEvent(key, actualArgs[0], actualArgs[1], actualArgs[2],
                         actualArgs[3], actualArgs[4], actualArgs[5], actualArgs[6]);
-                case 8 -> LuaEventManager.triggerEvent(eventName, actualArgs[0], actualArgs[1], actualArgs[2],
+                case 8 -> LuaEventManager.triggerEvent(key, actualArgs[0], actualArgs[1], actualArgs[2],
                         actualArgs[3], actualArgs[4], actualArgs[5], actualArgs[6], actualArgs[7]);
                 default -> throw new IllegalStateException("Unexpected argument count: " + actualArgs.length);
             }
             return true;
         } catch (Exception | LinkageError ex) {
-            LOGGER.error("Failed to forward event '{}' to Lua", eventName, ex);
+            LOGGER.error("Failed to forward event '{}' to Lua", key, ex);
             return false;
         } finally {
             if (previous == null) {

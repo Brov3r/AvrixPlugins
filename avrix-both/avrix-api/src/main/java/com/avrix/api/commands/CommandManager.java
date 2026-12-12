@@ -1,12 +1,13 @@
 package com.avrix.api.commands;
 
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
-import com.avrix.api.events.ServerEvents;
 import com.avrix.api.permissions.PermissionsManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import zombie.characters.Capability;
 import zombie.characters.IsoPlayer;
+import zombie.characters.Roles;
 import zombie.commands.CommandBase;
 import zombie.core.Translator;
 import zombie.core.raknet.UdpConnection;
@@ -24,6 +25,8 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Thread-safe command registration and dispatching engine.
@@ -45,8 +48,8 @@ public final class CommandManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(CommandManager.class);
     private static final int COOLDOWN_PRUNE_THRESHOLD = 256;
 
-    private static final Map<String, CommandRegistration> COMMAND_REGISTRY = new ConcurrentHashMap<>();
-    private static final Map<Object, Set<CommandRegistration>> OWNED_COMMANDS = new ConcurrentHashMap<>();
+    private static final Object REGISTRY_LOCK = new Object();
+    private static volatile Registry registry = new Registry(Map.of());
     private static final Map<CooldownKey, Long> COOLDOWNS = new ConcurrentHashMap<>();
     private static final AtomicLong ERROR_SEQUENCE = new AtomicLong();
 
@@ -63,7 +66,7 @@ public final class CommandManager {
      * @return immutable snapshot of active prefixes
      */
     public static Set<String> getPrefixes() {
-        return CommandPrefixes.registered();
+        return registry.prefixes();
     }
 
     /**
@@ -73,7 +76,7 @@ public final class CommandManager {
      * @return matched prefix or {@code null} if the input has no command prefix
      */
     public static String getLeadingPrefix(String input) {
-        return CommandPrefixes.leadingPrefix(input);
+        return CommandPrefixes.leadingPrefix(input, registry.prefixes());
     }
 
     /**
@@ -86,31 +89,7 @@ public final class CommandManager {
      * @return {@code true} if the input designates a registered command
      */
     public static boolean isCommandRegistered(String rawInput) {
-        if (rawInput == null || rawInput.isBlank()) {
-            return false;
-        }
-
-        String trimmedInput = rawInput.strip();
-        String prefix = CommandPrefixes.leadingPrefix(trimmedInput);
-        if (prefix == null) {
-            return false;
-        }
-
-        String commandInput = trimmedInput.substring(prefix.length()).stripLeading();
-        if (commandInput.isEmpty()) {
-            return false;
-        }
-
-        String triggerName = firstTriggerName(commandInput);
-        if (triggerName.isEmpty()) {
-            return false;
-        }
-        if (COMMAND_REGISTRY.containsKey(triggerKey(prefix, triggerName))) {
-            return true;
-        }
-        return !CommandPrefixes.isDefault(prefix)
-                && COMMAND_REGISTRY.containsKey(
-                        triggerKey(DEFAULT_PREFIX, normalize(prefix + triggerName)));
+        return resolveInvocation(rawInput, true, false, false) != null;
     }
 
     /**
@@ -200,7 +179,7 @@ public final class CommandManager {
      * @return descriptor, or {@code null} if the command is not registered
      */
     public static CommandDescriptor getDescriptor(String commandIdentifier) {
-        CommandRegistration registration = findRegistration(commandIdentifier);
+        CommandRegistration registration = findRegistration(commandIdentifier, registry);
         return registration != null ? registration.descriptor() : null;
     }
 
@@ -255,9 +234,8 @@ public final class CommandManager {
     /**
      * Registers a command and associates it with an owner token.
      * <p>
-     * Primary-name conflicts with a different command class are rejected and logged.
-     * Alias conflicts are skipped. Re-registering a command of the same class, name, and prefix
-     * replaces the previous instance, which makes plugin reloads predictable.
+     * Primary-name conflicts are rejected and alias conflicts are skipped. Re-registering the
+     * same primary trigger, owner and command class replaces the previous instance.
      *
      * @param owner   owner token, or {@code null} for an unowned command
      * @param command command instance
@@ -297,13 +275,6 @@ public final class CommandManager {
         boolean defaultPrefix = CommandPrefixes.isDefault(prefix);
         String primaryTrigger = triggerKey(prefix, primaryName);
 
-        CommandRegistration previous = COMMAND_REGISTRY.get(primaryTrigger);
-        if (previous != null && !isSameCommandType(previous, command)) {
-            LOGGER.warn("Command '{}{}' from '{}' is already registered by '{}'; registration skipped",
-                    prefix, primaryName, commandClass.getName(), previous.command().getClass().getName());
-            return;
-        }
-
         if (!metadata.overrideVanilla() && defaultPrefix && isVanillaCommand(primaryName)) {
             LOGGER.warn("Command '{}{}' from '{}' conflicts with a vanilla Project Zomboid command; " +
                             "set overrideVanilla = true to replace it or use a custom prefix",
@@ -325,50 +296,55 @@ public final class CommandManager {
                         alias, commandClass.getName());
                 continue;
             }
-            if (!aliases.add(alias)) {
-                continue;
-            }
-
-            CommandRegistration aliasOwner = COMMAND_REGISTRY.get(triggerKey(prefix, alias));
-            if (aliasOwner != null && aliasOwner != previous && !isSameCommandType(aliasOwner, command)) {
-                LOGGER.warn("Alias '{}{}' from '{}' is already used by '{}'; alias skipped",
-                        prefix, alias, commandClass.getName(), aliasOwner.command().getClass().getName());
-                aliases.remove(alias);
-                continue;
-            }
-
             if (!metadata.overrideVanilla() && defaultPrefix && isVanillaCommand(alias)) {
                 LOGGER.warn("Alias '{}{}' from '{}' conflicts with a vanilla Project Zomboid command; alias skipped",
                         prefix, alias, commandClass.getName());
-                aliases.remove(alias);
+            } else {
+                aliases.add(alias);
             }
         }
 
         SubcommandSnapshot subcommands = snapshotSubcommands(command, commandClass);
-        CommandRegistration registration = new CommandRegistration(
-                command, metadata, primaryName, prefix, aliases, owner, subcommands
-        );
+        CommandRegistration registration;
+        synchronized (REGISTRY_LOCK) {
+            Map<String, CommandRegistration> current = registry.triggers();
+            CommandRegistration previous = current.get(primaryTrigger);
+            if (previous != null && (!previous.primaryTrigger().equals(primaryTrigger)
+                    || previous.command().getClass() != commandClass
+                    || !previous.prefix().equals(prefix)
+                    || !Objects.equals(previous.owner(), owner))) {
+                LOGGER.warn("Command '{}{}' from '{}' is already registered by '{}'; registration skipped",
+                        prefix, primaryName, commandClass.getName(), previous.command().getClass().getName());
+                return;
+            }
 
-        if (previous != null) {
-            removeRegistration(previous, false);
-        }
-
-        CommandPrefixes.add(prefix);
-
-        COMMAND_REGISTRY.put(primaryTrigger, registration);
-        for (String alias : aliases) {
-            COMMAND_REGISTRY.put(triggerKey(prefix, alias), registration);
-        }
-
-        if (owner != null) {
-            OWNED_COMMANDS
-                    .computeIfAbsent(owner, ignored -> ConcurrentHashMap.newKeySet())
-                    .add(registration);
+            aliases.removeIf(alias -> {
+                CommandRegistration existing = current.get(triggerKey(prefix, alias));
+                if (existing == null || existing == previous) {
+                    return false;
+                }
+                LOGGER.warn("Alias '{}{}' from '{}' is already used by '{}'; alias skipped",
+                        prefix, alias, commandClass.getName(), existing.command().getClass().getName());
+                return true;
+            });
+            registration = new CommandRegistration(
+                    command, metadata, primaryName, prefix, aliases, owner, subcommands, new Object());
+            Map<String, CommandRegistration> next = new LinkedHashMap<>(current);
+            if (previous != null) {
+                removeRegistration(next, previous);
+            }
+            next.put(primaryTrigger, registration);
+            for (String alias : aliases) {
+                next.put(triggerKey(prefix, alias), registration);
+            }
+            registry = new Registry(next);
         }
 
         LOGGER.debug("Registered command '{}{}' [owner: {}, scope: {}, aliases: {}, subcommands: {}]",
                 prefix, primaryName, owner, metadata.scope(), aliases, subcommands.byName().keySet());
-        EventManager.invoke(ServerEvents.COMMAND_REGISTERED, registration.descriptor());
+        if (EventManager.hasListeners(AvrixEvents.COMMAND_REGISTERED)) {
+            EventManager.publish(AvrixEvents.COMMAND_REGISTERED, registration.descriptor());
+        }
     }
 
     /**
@@ -377,10 +353,17 @@ public final class CommandManager {
      * @param commandIdentifier primary name, alias, or prefixed trigger
      */
     public static void unregister(String commandIdentifier) {
-        CommandRegistration registration = findRegistration(commandIdentifier);
-        if (registration != null) {
-            removeRegistration(registration, true);
+        CommandRegistration registration;
+        synchronized (REGISTRY_LOCK) {
+            registration = findRegistration(commandIdentifier, registry);
+            if (registration == null) {
+                return;
+            }
+            Map<String, CommandRegistration> next = new LinkedHashMap<>(registry.triggers());
+            removeRegistration(next, registration);
+            registry = new Registry(next);
         }
+        publishUnregistered(registration);
     }
 
     /**
@@ -389,14 +372,8 @@ public final class CommandManager {
      * @param command command instance
      */
     public static void unregister(Command command) {
-        if (command == null) {
-            return;
-        }
-
-        for (CommandRegistration registration : new LinkedHashSet<>(COMMAND_REGISTRY.values())) {
-            if (registration.command() == command) {
-                removeRegistration(registration, true);
-            }
+        if (command != null) {
+            removeMatching(registration -> registration.command() == command);
         }
     }
 
@@ -406,16 +383,8 @@ public final class CommandManager {
      * @param owner owner token
      */
     public static void unregisterAll(Object owner) {
-        if (owner == null) {
-            return;
-        }
-
-        Set<CommandRegistration> registrations = OWNED_COMMANDS.remove(owner);
-        if (registrations == null) {
-            return;
-        }
-        for (CommandRegistration registration : new ArrayList<>(registrations)) {
-            removeRegistration(registration, true);
+        if (owner != null) {
+            removeMatching(registration -> owner.equals(registration.owner()));
         }
     }
 
@@ -450,45 +419,103 @@ public final class CommandManager {
      * @return command output, or {@code null} if the command is not registered
      */
     public static String dispatchCommand(String rawInput, CommandSource source) {
-        if (rawInput == null || rawInput.isBlank()) {
+        CommandSource effectiveSource = source != null ? source : CommandSource.serverConsole();
+        Invocation invocation = resolveInvocation(rawInput, false, false, !effectiveSource.isPlayer());
+        return invocation == null ? null : executeInvocation(rawInput, effectiveSource, invocation);
+    }
+
+    /**
+     * Dispatches a registered command that has an explicit prefix, resolving the source only on a match.
+     *
+     * @param rawInput input as typed, including the prefix
+     * @param customPrefixOnly whether the vanilla slash prefix should be left to the command packet route
+     * @param source source factory, returning {@code null} if there is no available issuer
+     * @return command output, or {@code null} if the input should continue through the game
+     */
+    public static String dispatchPrefixedCommand(String rawInput, boolean customPrefixOnly,
+                                                 Supplier<CommandSource> source) {
+        Invocation invocation = resolveInvocation(rawInput, true, customPrefixOnly, false);
+        if (invocation == null) {
             return null;
         }
+        CommandSource effectiveSource = source.get();
+        return effectiveSource == null ? null : executeInvocation(rawInput, effectiveSource, invocation);
+    }
 
-        CommandSource effectiveSource = source != null ? source : CommandSource.serverConsole();
-        String trimmedInput = rawInput.strip();
-        String typedPrefix = CommandPrefixes.leadingPrefix(trimmedInput);
-        String commandInput = typedPrefix == null
-                ? trimmedInput
-                : trimmedInput.substring(typedPrefix.length()).stripLeading();
-
-        List<String> tokens;
+    /**
+     * Resolves a single target in the native help command before its word-only argument validation.
+     *
+     * @param input native help input, with or without the slash
+     * @param source issuer of the request
+     * @return help for a visible Avrix command, or {@code null} to leave the request to native help
+     */
+    public static String describeTargetedHelp(String input, CommandSource source) {
+        if (input == null) {
+            return null;
+        }
+        String trimmed = input.stripLeading();
+        int start = trimmed.startsWith("/") ? 1 : 0;
+        int end = start + "help".length();
+        if (trimmed.length() <= end || !trimmed.regionMatches(true, start, "help", 0, 4)
+                || !Character.isWhitespace(trimmed.charAt(end))) {
+            return null;
+        }
+        String argument;
         try {
-            tokens = CommandArgumentParser.parseTokens(commandInput);
+            CommandArgumentParser.Cursor cursor = new CommandArgumentParser.Cursor(trimmed, end);
+            argument = cursor.next();
+            if (argument == null || cursor.next() != null) {
+                return null;
+            }
+        } catch (IllegalArgumentException ex) {
+            LOGGER.debug("Leaving help arguments to native parsing", ex);
+            return null;
+        }
+        CommandDescriptor descriptor = getDescriptor(argument);
+        if (descriptor == null || source == null || !hasNativeHelpAccess(source) || !canExecute(descriptor, source)) {
+            return null;
+        }
+        String prefix = descriptor.prefix();
+        if (!CommandPrefixes.isDefault(prefix) && !argument.regionMatches(true, 0, prefix, 0, prefix.length())
+                && isVanillaCommand(argument)) {
+            return null;
+        }
+        String label = descriptor.prefix() + descriptor.name();
+        if (descriptor.description().isBlank()) {
+            return descriptor.usage().isBlank() ? label : label + " : " + descriptor.usage();
+        }
+        String help = label + " : " + descriptor.description();
+        return descriptor.usage().isBlank() ? help : help + " — " + descriptor.usage();
+    }
+
+    private static boolean hasNativeHelpAccess(CommandSource source) {
+        UdpConnection connection = source.connection();
+        if (connection == null) {
+            return source.isConsole();
+        }
+        return PermissionsManager.hasCapability(
+                connection.isCoopHost ? Roles.getDefaultForAdmin() : connection.getRole(), Capability.LoginOnServer);
+    }
+
+    private static String executeInvocation(String rawInput, CommandSource effectiveSource, Invocation invocation) {
+        String[] args;
+        try {
+            if (invocation.invalidTrigger() != null) {
+                throw invocation.invalidTrigger();
+            }
+            args = invocation.arguments().remaining().toArray(String[]::new);
         } catch (IllegalArgumentException ex) {
             CommandContext context = new CommandContext(
                     effectiveSource.senderName(), effectiveSource, effectiveSource.player(),
                     effectiveSource.connection(), rawInput, new String[0]
             );
             String message = CommandMessages.invalidSyntax(ex.getMessage());
-            EventManager.invoke(ServerEvents.COMMAND_FAILURE, context, trimmedInput, message, ex);
+            EventManager.publish(AvrixEvents.COMMAND_FAILURE, context, rawInput.strip(), message, ex);
             return message;
         }
 
-        if (tokens.isEmpty()) {
-            return null;
-        }
-
-        String triggerName = normalize(tokens.getFirst());
-        CommandRegistration registration = resolveRegistration(triggerName, typedPrefix, effectiveSource);
-        if (registration == null) {
-            LOGGER.debug("Command '{}' is not registered in Avrix API. Delegating to vanilla engine.",
-                    trimmedInput);
-            return null;
-        }
-
-        String[] args = tokens.size() > 1
-                ? tokens.subList(1, tokens.size()).toArray(String[]::new)
-                : new String[0];
+        String triggerName = invocation.trigger();
+        CommandRegistration registration = invocation.registration();
 
         CommandContext context = new CommandContext(
                 effectiveSource.senderName(), effectiveSource, effectiveSource.player(),
@@ -501,7 +528,7 @@ public final class CommandManager {
         try {
             if (!registration.metadata().scope().allows(effectiveSource)) {
                 String scopeMessage = CommandMessages.scope(registration.metadata().scope());
-                EventManager.invoke(ServerEvents.COMMAND_FAILURE, context, fullCommandPath, scopeMessage, null);
+                EventManager.publish(AvrixEvents.COMMAND_FAILURE, context, fullCommandPath, scopeMessage, null);
                 return scopeMessage;
             }
 
@@ -511,7 +538,7 @@ public final class CommandManager {
                 LOGGER.warn("Access denied for command '{}' issued by '{}' (IP: {})",
                         fullCommandPath, senderName, senderIp);
                 String denialMessage = CommandMessages.noPermission();
-                EventManager.invoke(ServerEvents.COMMAND_FAILURE, context, fullCommandPath, denialMessage, null);
+                EventManager.publish(AvrixEvents.COMMAND_FAILURE, context, fullCommandPath, denialMessage, null);
                 return denialMessage;
             }
 
@@ -527,42 +554,40 @@ public final class CommandManager {
                     LOGGER.warn("Access denied for subcommand '/{}' issued by '{}' (IP: {})",
                             fullCommandPath, senderName, senderIp);
                     String denialMessage = CommandMessages.noSubcommandPermission();
-                    EventManager.invoke(ServerEvents.COMMAND_FAILURE, context, fullCommandPath, denialMessage, null);
+                    EventManager.publish(AvrixEvents.COMMAND_FAILURE, context, fullCommandPath, denialMessage, null);
                     return denialMessage;
                 }
 
                 if (effectiveSource.isPlayer() && implementation.cooldown() > 0) {
                     CooldownKey cooldownKey = new CooldownKey(
-                            effectiveSource.identityKey(),
-                            registration.primaryTrigger() + "." + subcommand.name()
+                            effectiveSource.identityKey(), registration.cooldownOwner(), subcommand.name()
                     );
                     long remainingMs = checkCooldown(
                             cooldownKey, implementation.cooldown(), implementation.cooldownUnit()
                     );
                     if (remainingMs > 0) {
                         String cooldownMessage = CommandMessages.subcommandCooldown(formatDuration(remainingMs));
-                        EventManager.invoke(ServerEvents.COMMAND_FAILURE, context, fullCommandPath,
+                        EventManager.publish(AvrixEvents.COMMAND_FAILURE, context, fullCommandPath,
                                 cooldownMessage, null);
                         return cooldownMessage;
                     }
                 }
             } else if (effectiveSource.isPlayer() && registration.metadata().cooldown() > 0) {
                 CooldownKey cooldownKey = new CooldownKey(
-                        effectiveSource.identityKey(),
-                        registration.primaryTrigger()
+                        effectiveSource.identityKey(), registration.cooldownOwner(), ""
                 );
                 long remainingMs = checkCooldown(
                         cooldownKey, registration.metadata().cooldown(), registration.metadata().cooldownUnit()
                 );
                 if (remainingMs > 0) {
                     String cooldownMessage = CommandMessages.commandCooldown(formatDuration(remainingMs));
-                    EventManager.invoke(ServerEvents.COMMAND_FAILURE, context, fullCommandPath,
+                    EventManager.publish(AvrixEvents.COMMAND_FAILURE, context, fullCommandPath,
                             cooldownMessage, null);
                     return cooldownMessage;
                 }
             }
 
-            EventManager.invoke(ServerEvents.COMMAND_EXECUTE, context, fullCommandPath);
+            EventManager.publish(AvrixEvents.COMMAND_EXECUTE, context, fullCommandPath);
 
             long startTime = System.nanoTime();
             String result = subcommand != null
@@ -572,7 +597,7 @@ public final class CommandManager {
             String finalResponse = result != null ? result : CommandMessages.success();
 
             LOGGER.debug("Command '/{}' executed by '{}' in {} ms", fullCommandPath, senderName, elapsedMs);
-            EventManager.invoke(ServerEvents.COMMAND_SUCCESS, context, fullCommandPath, finalResponse, elapsedMs);
+            EventManager.publish(AvrixEvents.COMMAND_SUCCESS, context, fullCommandPath, finalResponse, elapsedMs);
             return finalResponse;
         } catch (Exception ex) {
             String errorId = Long.toHexString(ERROR_SEQUENCE.incrementAndGet());
@@ -580,63 +605,50 @@ public final class CommandManager {
                     fullCommandPath, senderName, senderIp, errorId, ex);
 
             String errorMessage = CommandMessages.internalError(errorId);
-            EventManager.invoke(ServerEvents.COMMAND_FAILURE, context, fullCommandPath, errorMessage, ex);
+            EventManager.publish(AvrixEvents.COMMAND_FAILURE, context, fullCommandPath, errorMessage, ex);
             return errorMessage;
         }
     }
 
-    private static CommandRegistration removeRegistration(CommandRegistration registration, boolean fireEvent) {
-        if (registration == null) {
-            return null;
-        }
-
-        COMMAND_REGISTRY.remove(registration.primaryTrigger(), registration);
+    private static void removeRegistration(
+            Map<String, CommandRegistration> triggers, CommandRegistration registration
+    ) {
+        triggers.remove(registration.primaryTrigger(), registration);
         for (String alias : registration.aliases()) {
-            COMMAND_REGISTRY.remove(triggerKey(registration.prefix(), alias), registration);
+            triggers.remove(triggerKey(registration.prefix(), alias), registration);
         }
-
-        removeFromOwner(registration);
         clearCooldowns(registration);
-        CommandPrefixes.remove(registration.prefix());
+    }
 
-        if (fireEvent) {
-            EventManager.invoke(ServerEvents.COMMAND_UNREGISTERED, registration.descriptor());
+    private static void removeMatching(Predicate<CommandRegistration> filter) {
+        List<CommandRegistration> removed;
+        synchronized (REGISTRY_LOCK) {
+            removed = registry.registrations().stream().filter(filter).toList();
+            if (removed.isEmpty()) {
+                return;
+            }
+            Map<String, CommandRegistration> next = new LinkedHashMap<>(registry.triggers());
+            removed.forEach(registration -> removeRegistration(next, registration));
+            registry = new Registry(next);
+        }
+        removed.forEach(CommandManager::publishUnregistered);
+    }
+
+    private static void publishUnregistered(CommandRegistration registration) {
+        if (EventManager.hasListeners(AvrixEvents.COMMAND_UNREGISTERED)) {
+            EventManager.publish(AvrixEvents.COMMAND_UNREGISTERED, registration.descriptor());
         }
         LOGGER.debug("Unregistered command '{}{}'", registration.prefix(), registration.primaryName());
-        return registration;
-    }
-
-    private static void removeFromOwner(CommandRegistration registration) {
-        Object owner = registration.owner();
-        if (owner == null) {
-            return;
-        }
-
-        Set<CommandRegistration> owned = OWNED_COMMANDS.get(owner);
-        if (owned != null) {
-            owned.remove(registration);
-            if (owned.isEmpty()) {
-                OWNED_COMMANDS.remove(owner, owned);
-            }
-        }
-    }
-
-    private static boolean isSameCommandType(CommandRegistration registration, Command command) {
-        return registration.command().getClass() == command.getClass();
-    }
-
-    private static Set<CommandRegistration> uniqueRegistrations() {
-        return new LinkedHashSet<>(COMMAND_REGISTRY.values());
     }
 
     private static List<CommandRegistration> sortedRegistrations() {
-        List<CommandRegistration> registrations = new ArrayList<>(uniqueRegistrations());
+        List<CommandRegistration> registrations = new ArrayList<>(registry.registrations());
         registrations.sort((left, right) -> left.primaryTrigger().compareTo(right.primaryTrigger()));
         return registrations;
     }
 
     private static List<Map.Entry<String, CommandRegistration>> sortedRegistryEntries() {
-        List<Map.Entry<String, CommandRegistration>> entries = new ArrayList<>(COMMAND_REGISTRY.entrySet());
+        List<Map.Entry<String, CommandRegistration>> entries = new ArrayList<>(registry.triggers().entrySet());
         entries.sort((left, right) -> left.getKey().compareTo(right.getKey()));
         return entries;
     }
@@ -675,22 +687,44 @@ public final class CommandManager {
         LOGGER.warn("Unable to expose command trigger '{}' without a key collision", fullTrigger);
     }
 
-    private static String firstTriggerName(String commandInput) {
+    private static Invocation resolveInvocation(String rawInput, boolean requirePrefix, boolean customPrefixOnly,
+                                                boolean allowUnique) {
+        if (rawInput == null || rawInput.isBlank()) {
+            return null;
+        }
+        Registry snapshot = registry;
+        String input = rawInput.strip();
+        String prefix = CommandPrefixes.leadingPrefix(input, snapshot.prefixes());
+        if (requirePrefix && (prefix == null || customPrefixOnly && CommandPrefixes.isDefault(prefix))) {
+            return null;
+        }
+        String commandInput = prefix == null ? input : input.substring(prefix.length()).stripLeading();
+        CommandArgumentParser.Cursor cursor = new CommandArgumentParser.Cursor(commandInput);
+        String token;
+        IllegalArgumentException invalidTrigger = null;
         try {
-            List<String> tokens = CommandArgumentParser.parseTokens(commandInput);
-            if (!tokens.isEmpty()) {
-                return normalize(tokens.getFirst());
+            token = cursor.next();
+        } catch (IllegalArgumentException ex) {
+            invalidTrigger = ex;
+            int end = 0;
+            while (end < commandInput.length() && !Character.isWhitespace(commandInput.charAt(end))) {
+                end++;
             }
-        } catch (IllegalArgumentException ignored) {
-            // A registered command must still receive the syntax error from the dispatcher instead of
-            // falling through to chat when its arguments contain malformed quoting.
+            token = commandInput.substring(0, end);
         }
-
-        int end = 0;
-        while (end < commandInput.length() && !Character.isWhitespace(commandInput.charAt(end))) {
-            end++;
+        String trigger = normalize(token);
+        if (trigger.isEmpty()) {
+            return null;
         }
-        return normalize(commandInput.substring(0, end));
+        CommandRegistration registration = resolveRegistration(trigger, prefix, allowUnique, snapshot);
+        if (registration == null || prefix == null && !CommandPrefixes.isDefault(registration.prefix())
+                && isVanillaCommand(trigger)) {
+            return null;
+        }
+        if (prefix != null && !CommandPrefixes.isDefault(prefix) && CommandPrefixes.isDefault(registration.prefix())) {
+            trigger = normalize(prefix + trigger);
+        }
+        return new Invocation(registration, trigger, cursor, invalidTrigger);
     }
 
     private static String triggerKey(String prefix, String name) {
@@ -704,29 +738,30 @@ public final class CommandManager {
     }
 
     private static CommandRegistration resolveRegistration(
-            String triggerName, String typedPrefix, CommandSource source
+            String triggerName, String typedPrefix, boolean allowUnique, Registry snapshot
     ) {
+        Map<String, CommandRegistration> triggers = snapshot.triggers();
         if (typedPrefix != null) {
-            CommandRegistration registration = COMMAND_REGISTRY.get(triggerKey(typedPrefix, triggerName));
+            CommandRegistration registration = triggers.get(triggerKey(typedPrefix, triggerName));
             if (registration != null || CommandPrefixes.isDefault(typedPrefix)) {
                 return registration;
             }
-            return COMMAND_REGISTRY.get(triggerKey(
+            return triggers.get(triggerKey(
                     DEFAULT_PREFIX,
                     normalize(typedPrefix + triggerName)
             ));
         }
 
-        CommandRegistration defaultRegistration = COMMAND_REGISTRY.get(
+        CommandRegistration defaultRegistration = triggers.get(
                 triggerKey(DEFAULT_PREFIX, triggerName)
         );
-        if (defaultRegistration != null || source.isPlayer()) {
+        if (defaultRegistration != null || !allowUnique) {
             return defaultRegistration;
         }
-        return findUniqueRegistration(triggerName);
+        return findUniqueRegistration(triggerName, snapshot);
     }
 
-    private static CommandRegistration findRegistration(String commandIdentifier) {
+    private static CommandRegistration findRegistration(String commandIdentifier, Registry snapshot) {
         if (commandIdentifier == null) {
             return null;
         }
@@ -735,31 +770,14 @@ public final class CommandManager {
             return null;
         }
 
-        String prefix = CommandPrefixes.leadingPrefix(trimmed);
-        if (prefix != null) {
-            CommandRegistration registration = COMMAND_REGISTRY.get(triggerKey(
-                    prefix,
-                    normalize(trimmed.substring(prefix.length()))
-            ));
-            if (registration != null || CommandPrefixes.isDefault(prefix)) {
-                return registration;
-            }
-            return COMMAND_REGISTRY.get(triggerKey(DEFAULT_PREFIX, normalize(trimmed)));
-        }
-
-        String name = normalize(trimmed);
-        CommandRegistration defaultRegistration = COMMAND_REGISTRY.get(
-                triggerKey(DEFAULT_PREFIX, name)
-        );
-        if (defaultRegistration != null) {
-            return defaultRegistration;
-        }
-        return findUniqueRegistration(name);
+        String prefix = CommandPrefixes.leadingPrefix(trimmed, snapshot.prefixes());
+        String name = normalize(prefix == null ? trimmed : trimmed.substring(prefix.length()));
+        return resolveRegistration(name, prefix, true, snapshot);
     }
 
-    private static CommandRegistration findUniqueRegistration(String name) {
+    private static CommandRegistration findUniqueRegistration(String name, Registry snapshot) {
         CommandRegistration found = null;
-        for (CommandRegistration registration : uniqueRegistrations()) {
+        for (CommandRegistration registration : snapshot.registrations()) {
             boolean matches = registration.primaryName().equals(name)
                     || registration.aliases().contains(name);
             if (!matches) {
@@ -969,7 +987,7 @@ public final class CommandManager {
             return true;
         }
 
-        if (hasPermissionConstraint) {
+        if (hasPermissionConstraint && context.source().type() == CommandSource.Type.PLAYER) {
             for (String permission : permissions) {
                 if (permission != null && !permission.isBlank()
                         && PermissionsManager.hasPermission(player, permission)) {
@@ -1053,9 +1071,7 @@ public final class CommandManager {
     }
 
     private static void clearCooldowns(CommandRegistration registration) {
-        String primaryTrigger = registration.primaryTrigger();
-        COOLDOWNS.keySet().removeIf(key -> key.commandPath().equals(primaryTrigger)
-                || key.commandPath().startsWith(primaryTrigger + "."));
+        COOLDOWNS.keySet().removeIf(key -> key.registration() == registration.cooldownOwner());
     }
 
     private static String validateName(String rawName, String label, Class<?> commandClass) {
@@ -1120,7 +1136,8 @@ public final class CommandManager {
             String prefix,
             Set<String> aliases,
             Object owner,
-            SubcommandSnapshot subcommands
+            SubcommandSnapshot subcommands,
+            Object cooldownOwner
     ) {
         private CommandRegistration {
             Objects.requireNonNull(command, "command cannot be null");
@@ -1175,6 +1192,32 @@ public final class CommandManager {
         }
     }
 
-    private record CooldownKey(String identity, String commandPath) {
+    private record Registry(
+            Map<String, CommandRegistration> triggers, Set<String> prefixes, List<CommandRegistration> registrations
+    ) {
+        private Registry(Map<String, CommandRegistration> triggers) {
+            this(Map.copyOf(triggers), activePrefixes(triggers), primaryRegistrations(triggers));
+        }
+
+        private static Set<String> activePrefixes(Map<String, CommandRegistration> triggers) {
+            Set<String> prefixes = new LinkedHashSet<>();
+            prefixes.add(DEFAULT_PREFIX);
+            triggers.values().forEach(registration -> prefixes.add(registration.prefix()));
+            return Set.copyOf(prefixes);
+        }
+
+        private static List<CommandRegistration> primaryRegistrations(Map<String, CommandRegistration> triggers) {
+            return triggers.entrySet().stream()
+                    .filter(entry -> entry.getKey().equals(entry.getValue().primaryTrigger()))
+                    .map(Map.Entry::getValue)
+                    .toList();
+        }
+    }
+
+    private record Invocation(CommandRegistration registration, String trigger, CommandArgumentParser.Cursor arguments,
+                              IllegalArgumentException invalidTrigger) {
+    }
+
+    private record CooldownKey(String identity, Object registration, String subcommand) {
     }
 }

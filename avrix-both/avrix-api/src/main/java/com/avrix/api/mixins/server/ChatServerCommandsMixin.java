@@ -58,26 +58,14 @@ public class ChatServerCommandsMixin {
             return;
         }
 
-        String text = message.getText();
-        String prefix = CommandManager.getLeadingPrefix(text);
-        if (prefix == null || CommandManager.DEFAULT_PREFIX.equals(prefix)) {
-            return;
-        }
-
-        if (!CommandManager.isCommandRegistered(text)) {
-            return;
-        }
-
-        if (!connection.hasPlayer(message.getAuthor())) {
-            return;
-        }
-
-        IsoPlayer player = ChatUtility.findPlayer(message.getAuthor());
-        if (player == null) {
-            return;
-        }
-
-        String response = CommandManager.dispatchCommand(text, CommandSource.player(connection, player));
+        String response = CommandManager.dispatchPrefixedCommand(message.getText(), true, () -> {
+            String author = message.getAuthor();
+            if (!connection.hasPlayer(author)) {
+                return null;
+            }
+            IsoPlayer player = ChatUtility.findPlayer(author);
+            return player == null ? null : CommandSource.player(connection, player);
+        });
         if (response == null) {
             return;
         }

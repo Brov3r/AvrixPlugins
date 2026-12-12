@@ -1,14 +1,17 @@
 package com.avrix.api.mixins.client;
 
+import com.avrix.api.scheduler.SchedulerRuntime;
 import com.avrix.api.ui.AvrixUi;
+import com.avrix.api.ui.UiRuntime;
 import org.lwjglx.opengl.Display;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import zombie.core.opengl.RenderThread;
 
 /**
- * Client mixin that drives the LixUI overlay from the game's display lifecycle.
+ * Mixin for {@link Display} that runs render tasks and drives the LixUI overlay before each buffer swap.
  */
 @Mixin(Display.class)
 public class DisplayMixin {
@@ -21,8 +24,7 @@ public class DisplayMixin {
     }
 
     /**
-     * Advances and draws the overlay after the game has submitted its frame but before the
-     * back buffer is swapped.
+     * Runs scheduled work, then advances and draws the overlay before the back buffer is swapped.
      *
      * @param processMessages whether the display also polls window messages
      * @param callback        injection callback provided by the mixin framework
@@ -32,7 +34,25 @@ public class DisplayMixin {
             at = @At("HEAD")
     )
     private static void avrixRenderOverlay(boolean processMessages, CallbackInfo callback) {
+        long window = Display.getWindow();
+        if (Thread.currentThread() != RenderThread.renderThread || !Display.isCreated() || window == 0L) {
+            return;
+        }
+        UiRuntime.prepareFrame(window);
+        SchedulerRuntime.renderFrame();
         AvrixUi.frame();
+    }
+
+    @Inject(
+            method = "processMessages()V",
+            at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwPollEvents()V", shift = At.Shift.AFTER),
+            require = 1,
+            allow = 1
+    )
+    private static void avrixFinishInput(CallbackInfo callback) {
+        if (Thread.currentThread() == RenderThread.renderThread) {
+            UiRuntime.finishInput();
+        }
     }
 
     /**
@@ -49,7 +69,7 @@ public class DisplayMixin {
     }
 
     /**
-     * Releases overlay resources while the OpenGL context is still current.
+     * Releases window-bound resources during destruction, including the startup display fallback.
      *
      * @param callback injection callback provided by the mixin framework
      */
@@ -57,7 +77,7 @@ public class DisplayMixin {
             method = "destroy()V",
             at = @At("HEAD")
     )
-    private static void avrixShutdownOverlay(CallbackInfo callback) {
-        AvrixUi.shutdown();
+    private static void avrixBeforeDisplayDestroy(CallbackInfo callback) {
+        AvrixUi.beforeDisplayRecreate();
     }
 }

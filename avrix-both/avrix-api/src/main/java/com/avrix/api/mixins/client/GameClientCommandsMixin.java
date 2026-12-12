@@ -1,6 +1,7 @@
 package com.avrix.api.mixins.client;
 
 import com.avrix.api.commands.CommandManager;
+import com.avrix.api.commands.CommandSource;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -41,16 +42,10 @@ public class GameClientCommandsMixin {
             return;
         }
 
-        if (!CommandManager.isCommandRegistered(command)) {
-            return;
-        }
-
-        IsoPlayer player = IsoPlayer.getInstance();
-        if (player == null) {
-            return;
-        }
-
-        String response = CommandManager.handleClientCommand(command, player);
+        String response = CommandManager.dispatchPrefixedCommand(command, false, () -> {
+            IsoPlayer player = IsoPlayer.getInstance();
+            return player == null ? null : CommandSource.client(player);
+        });
         if (response == null) {
             return;
         }

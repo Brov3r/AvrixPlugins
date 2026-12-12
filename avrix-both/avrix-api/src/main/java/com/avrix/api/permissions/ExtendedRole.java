@@ -6,6 +6,7 @@ import zombie.characters.Roles;
 import zombie.core.Color;
 
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -455,6 +456,23 @@ public class ExtendedRole extends Role {
      */
     public Map<String, String> getMetadata() {
         return Map.copyOf(this.metadata);
+    }
+
+    List<String> parentsInDefinitionOrder() {
+        return List.copyOf(parents);
+    }
+
+    boolean matchesDefinition(Set<String> permissions, List<String> inheritedRoles, Map<String, String> metadata) {
+        if (!this.customPermissions.equals(permissions) || !this.metadata.equals(metadata)) {
+            return false;
+        }
+        Iterator<String> current = parents.iterator();
+        for (String parent : inheritedRoles) {
+            if (!current.hasNext() || !parent.equals(current.next())) {
+                return false;
+            }
+        }
+        return !current.hasNext();
     }
 
     /**

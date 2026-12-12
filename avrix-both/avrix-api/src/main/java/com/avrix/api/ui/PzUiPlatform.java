@@ -5,6 +5,7 @@ import com.lixui.platform.UiPlatform;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjglx.opengl.Display;
+import zombie.input.Mouse;
 
 import java.util.EnumMap;
 import java.util.Map;
@@ -18,6 +19,7 @@ import java.util.Objects;
  */
 final class PzUiPlatform implements UiPlatform {
     private final Map<Cursor, Long> cursors = new EnumMap<>(Cursor.class);
+    private long cursorWindow;
 
     /**
      * Creates an adapter for the game window.
@@ -64,6 +66,10 @@ final class PzUiPlatform implements UiPlatform {
     @Override
     public void setCursor(Cursor cursor) {
         Objects.requireNonNull(cursor, "cursor");
+        if (cursor == Cursor.DEFAULT) {
+            restoreCursor();
+            return;
+        }
         long window = Display.getWindow();
         if (window == MemoryUtil.NULL) {
             return;
@@ -71,19 +77,41 @@ final class PzUiPlatform implements UiPlatform {
         long handle = cursorHandle(cursor);
         if (handle != MemoryUtil.NULL) {
             GLFW.glfwSetCursor(window, handle);
+            cursorWindow = window;
+        }
+    }
+
+    /**
+     * Restores the game cursor if this adapter changed it on the live window.
+     */
+    void restoreCursor() {
+        long changedWindow = cursorWindow;
+        cursorWindow = MemoryUtil.NULL;
+        if (changedWindow != MemoryUtil.NULL && Display.isCreated() && changedWindow == Display.getWindow()) {
+            GLFW.glfwSetCursor(changedWindow, MemoryUtil.NULL);
+            Mouse.initCustomCursor();
         }
     }
 
     /**
      * Releases every standard cursor created by this adapter.
+     *
+     * @param liveWindow whether it is still safe to restore the previous window's cursor
      */
-    void close() {
-        for (long cursor : cursors.values()) {
-            if (cursor != MemoryUtil.NULL) {
-                GLFW.glfwDestroyCursor(cursor);
+    void close(boolean liveWindow) {
+        try {
+            if (liveWindow) {
+                restoreCursor();
             }
+        } finally {
+            cursorWindow = MemoryUtil.NULL;
+            for (long cursor : cursors.values()) {
+                if (cursor != MemoryUtil.NULL) {
+                    GLFW.glfwDestroyCursor(cursor);
+                }
+            }
+            cursors.clear();
         }
-        cursors.clear();
     }
 
     private long cursorHandle(Cursor cursor) {

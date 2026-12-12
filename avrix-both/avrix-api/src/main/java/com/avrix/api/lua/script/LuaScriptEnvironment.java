@@ -6,6 +6,7 @@ import se.krka.kahlua.integration.LuaReturn;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
 import se.krka.kahlua.vm.JavaFunction;
 import se.krka.kahlua.vm.KahluaTable;
+import se.krka.kahlua.vm.KahluaThread;
 import se.krka.kahlua.vm.LuaCallFrame;
 import se.krka.kahlua.vm.LuaClosure;
 import zombie.Lua.LuaManager;
@@ -23,7 +24,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * One custom Lua environment.
@@ -41,14 +41,15 @@ public final class LuaScriptEnvironment {
     private final LuaEnvironmentPolicy policy;
     private final boolean shared;
 
-    private final Map<String, Optional<LuaScriptModule>> resolvedModules = new ConcurrentHashMap<>();
-    private final Map<String, Object> loadedResults = new HashMap<>();
-    private final Set<String> loadedModules = new HashSet<>();
+    private final Map<String, Optional<LuaScriptModule>> resolvedModules = new HashMap<>();
+    private final Map<String, LuaScriptResult> loadedResults = new HashMap<>();
     private final Set<String> loadingModules = new HashSet<>();
 
+    private KahluaTable gameEnvironment;
     private KahluaTable luaEnvironment;
     private Object vanillaRequire;
-    private boolean initialized;
+    private volatile boolean initialized;
+    private long generation;
 
     /**
      * Creates a Lua environment.
@@ -115,6 +116,7 @@ public final class LuaScriptEnvironment {
      */
     void initialize(KahluaTable mainEnvironment) {
         clearCaches();
+        gameEnvironment = mainEnvironment;
 
         if (shared) {
             luaEnvironment = mainEnvironment;
@@ -157,6 +159,7 @@ public final class LuaScriptEnvironment {
      * Clears Lua-state-specific data after the game resets its Lua environment.
      */
     void invalidate() {
+        gameEnvironment = null;
         luaEnvironment = null;
         vanillaRequire = null;
         initialized = false;
@@ -164,53 +167,56 @@ public final class LuaScriptEnvironment {
     }
 
     /**
-     * Loads one custom module into this environment.
+     * Loads one custom module from this environment's Lua thread.
      *
      * @param moduleName module name such as {@code feature/main} or {@code feature/main.lua}
-     * @return load result
+     * @return load result, including a cached execution error if the module previously failed
      */
     public LuaScriptResult loadModule(String moduleName) {
-        if (!initialized) {
-            return new LuaScriptResult(moduleName, null,
-                    new IllegalStateException("Lua environment is not initialized: " + name));
-        }
-        if (!isLuaThread()) {
-            return new LuaScriptResult(moduleName, null,
-                    new IllegalStateException("Lua scripts must be loaded on the Lua thread"));
-        }
+        synchronized (LuaScriptLoader.LOCK) {
+            if (!initialized || gameEnvironment != LuaManager.env) {
+                return new LuaScriptResult(moduleName, null,
+                        new IllegalStateException("Lua environment is not initialized: " + name));
+            }
+            if (!LuaScriptLoader.isLuaThread()) {
+                return new LuaScriptResult(moduleName, null,
+                        new IllegalStateException("Lua scripts must be loaded on the Lua thread"));
+            }
 
-        String path = LuaScriptLoader.normalizeModulePath(moduleName);
-        if (path == null) {
-            return new LuaScriptResult(moduleName, null,
-                    new IllegalArgumentException("Invalid Lua module name: " + moduleName));
-        }
+            String path = LuaScriptLoader.normalizeModulePath(moduleName);
+            if (path == null) {
+                return new LuaScriptResult(moduleName, null,
+                        new IllegalArgumentException("Invalid Lua module name: " + moduleName));
+            }
 
-        Optional<LuaScriptModule> module = resolveModule(path);
-        if (module.isEmpty()) {
-            return new LuaScriptResult(path, null,
-                    new IllegalArgumentException("Lua module not found: " + moduleName));
+            Optional<LuaScriptModule> module = resolveModule(path);
+            if (module.isEmpty()) {
+                return new LuaScriptResult(path, null,
+                        new IllegalArgumentException("Lua module not found: " + moduleName));
+            }
+            return loadModule(module.get());
         }
-        return loadModule(module.get());
     }
 
     /**
-     * Loads a resolved module.
+     * Loads a resolved module while the loader lock is held.
      *
      * @param module resolved module
      * @return load result
      */
     LuaScriptResult loadModule(LuaScriptModule module) {
-        if (!initialized) {
+        if (!initialized || gameEnvironment != LuaManager.env) {
             return new LuaScriptResult(module.id(), null,
                     new IllegalStateException("Lua environment is not initialized: " + name));
         }
-        if (!isLuaThread()) {
+        if (!LuaScriptLoader.isLuaThread()) {
             return new LuaScriptResult(module.id(), null,
                     new IllegalStateException("Lua scripts must be loaded on the Lua thread"));
         }
 
-        if (loadedModules.contains(module.id())) {
-            return new LuaScriptResult(module.id(), loadedResults.get(module.id()), null);
+        LuaScriptResult cached = loadedResults.get(module.id());
+        if (cached != null) {
+            return cached;
         }
 
         if (!loadingModules.add(module.id())) {
@@ -218,6 +224,8 @@ public final class LuaScriptEnvironment {
             return new LuaScriptResult(module.id(), null, null);
         }
 
+        long loadingGeneration = generation;
+        KahluaThread thread = LuaManager.thread;
         Map<String, Object> beforeValues = shared ? LuaVisibilityTracker.snapshotValues() : null;
         try {
             LuaClosure closure;
@@ -226,31 +234,33 @@ public final class LuaScriptEnvironment {
                 closure = compile(reader, module.id());
             }
 
-            LuaReturn luaReturn = LuaManager.caller.protectedCall(
-                    LuaManager.thread, closure, new Object[0]);
-            if (!luaReturn.isSuccess()) {
-                logLuaError(module, luaReturn);
-                loadedModules.add(module.id());
-                loadedResults.remove(module.id());
+            LuaReturn luaReturn = LuaManager.caller.protectedCall(thread, closure, new Object[0]);
+            if (!isCurrentLoad(loadingGeneration, thread)) {
                 return new LuaScriptResult(module.id(), null,
-                        new IllegalStateException("Lua module failed: " + module.id()));
+                        new IllegalStateException("Lua environment changed while loading " + module.id()));
             }
 
-            Object value = luaReturn.isEmpty() ? null : luaReturn.getFirst();
-            loadedModules.add(module.id());
-            if (value == null) {
-                loadedResults.remove(module.id());
+            LuaScriptResult result;
+            if (!luaReturn.isSuccess()) {
+                logLuaError(module, luaReturn);
+                result = new LuaScriptResult(module.id(), null, new IllegalStateException(
+                        "Lua module failed: " + module.id() + ": " + luaReturn.getErrorString(),
+                        luaReturn.getJavaException()));
             } else {
-                loadedResults.put(module.id(), value);
+                Object value = luaReturn.isEmpty() ? null : luaReturn.getFirst();
+                result = new LuaScriptResult(module.id(), value, null);
             }
-            return new LuaScriptResult(module.id(), value, null);
+            loadedResults.put(module.id(), result);
+            return result;
         } catch (IOException | RuntimeException | LinkageError ex) {
             LOGGER.error("Failed to load Lua module '{}' from '{}'", module.id(), name, ex);
             return new LuaScriptResult(module.id(), null, ex);
         } finally {
-            loadingModules.remove(module.id());
-            if (shared) {
-                LuaVisibilityTracker.markCustomKeys(beforeValues);
+            if (generation == loadingGeneration) {
+                loadingModules.remove(module.id());
+                if (shared && isCurrentLoad(loadingGeneration, thread)) {
+                    LuaVisibilityTracker.markCustomKeys(beforeValues);
+                }
             }
         }
     }
@@ -262,20 +272,18 @@ public final class LuaScriptEnvironment {
      * @return module result, or empty when the module is not provided by custom sources
      */
     Optional<LuaScriptResult> require(String moduleName) {
-        if (!initialized) {
-            return Optional.empty();
-        }
+        synchronized (LuaScriptLoader.LOCK) {
+            if (!initialized || gameEnvironment != LuaManager.env) {
+                return Optional.empty();
+            }
 
-        String path = LuaScriptLoader.normalizeModulePath(moduleName);
-        if (path == null) {
-            return Optional.empty();
-        }
+            String path = LuaScriptLoader.normalizeModulePath(moduleName);
+            if (path == null) {
+                return Optional.empty();
+            }
 
-        Optional<LuaScriptModule> module = resolveModule(path);
-        if (module.isEmpty()) {
-            return Optional.empty();
+            return resolveModule(path).map(this::loadModule);
         }
-        return Optional.of(loadModule(module.get()));
     }
 
     /**
@@ -285,20 +293,17 @@ public final class LuaScriptEnvironment {
      * @return visible value or {@code null}
      */
     private Object resolveGlobal(String key) {
-        if (policy.deniedGlobals().contains(key)) {
+        if (!initialized || gameEnvironment != LuaManager.env || policy.deniedGlobals().contains(key)) {
             return null;
         }
         if (policy.allowedGlobals().contains(key)) {
-            return LuaManager.env == null ? null : LuaManager.env.rawget(key);
+            return gameEnvironment.rawget(key);
         }
         if (LuaVisibilityTracker.standardGlobals().contains(key)) {
             return null;
         }
 
-        if (LuaManager.env == null) {
-            return null;
-        }
-        Object value = LuaManager.env.rawget(key);
+        Object value = gameEnvironment.rawget(key);
         if (value == null) {
             return null;
         }
@@ -379,16 +384,15 @@ public final class LuaScriptEnvironment {
         }
     }
 
-    private static boolean isLuaThread() {
-        return LuaManager.thread == null
-                || LuaManager.thread.debugOwnerThread == null
-                || LuaManager.thread.debugOwnerThread == Thread.currentThread();
+    private boolean isCurrentLoad(long loadingGeneration, KahluaThread thread) {
+        return generation == loadingGeneration && LuaManager.thread == thread
+                && LuaManager.env == gameEnvironment && LuaScriptLoader.isLuaThread();
     }
 
     private void clearCaches() {
+        generation++;
         resolvedModules.clear();
         loadedResults.clear();
-        loadedModules.clear();
         loadingModules.clear();
     }
 
@@ -423,7 +427,10 @@ public final class LuaScriptEnvironment {
         @Override
         public int call(LuaCallFrame frame, int arguments) {
             Object key = frame.get(1);
-            Object value = key instanceof String string ? environment.resolveGlobal(string) : null;
+            Object value;
+            synchronized (LuaScriptLoader.LOCK) {
+                value = key instanceof String string ? environment.resolveGlobal(string) : null;
+            }
             frame.push(value);
             return 1;
         }
@@ -453,7 +460,11 @@ public final class LuaScriptEnvironment {
             if (moduleName instanceof String name) {
                 Optional<LuaScriptResult> result = environment.require(name);
                 if (result.isPresent()) {
-                    frame.push(result.get().value());
+                    LuaScriptResult loadResult = result.get();
+                    if (!loadResult.isSuccess()) {
+                        throw new IllegalStateException(loadResult.error().getMessage(), loadResult.error());
+                    }
+                    frame.push(loadResult.value());
                     return 1;
                 }
             }

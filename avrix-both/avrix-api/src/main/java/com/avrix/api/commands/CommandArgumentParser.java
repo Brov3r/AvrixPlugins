@@ -24,68 +24,63 @@ public final class CommandArgumentParser {
      * @throws IllegalArgumentException if a quote is not closed
      */
     public static List<String> parseTokens(String rawInput) {
-        if (rawInput == null || rawInput.isBlank()) {
-            return List.of();
+        return new Cursor(rawInput).remaining();
+    }
+
+    static final class Cursor {
+        private final String input;
+        private int index;
+
+        Cursor(String rawInput) {
+            input = rawInput == null ? "" : rawInput.strip();
+            index = input.startsWith("/") ? 1 : 0;
         }
 
-        String input = rawInput.strip();
-        if (input.startsWith("/")) {
-            input = input.substring(1).stripLeading();
-        }
-        if (input.isEmpty()) {
-            return List.of();
+        Cursor(String input, int index) {
+            this.input = input;
+            this.index = index;
         }
 
-        List<String> tokens = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        char quote = 0;
-        boolean tokenStarted = false;
-
-        for (int index = 0; index < input.length(); index++) {
-            char character = input.charAt(index);
-
-            if (character == '\\' && index + 1 < input.length()) {
-                current.append(input.charAt(++index));
-                tokenStarted = true;
-                continue;
+        String next() {
+            while (index < input.length() && Character.isWhitespace(input.charAt(index))) {
+                index++;
             }
-
-            if (quote != 0) {
-                if (character == quote) {
-                    quote = 0;
+            if (index == input.length()) {
+                return null;
+            }
+            StringBuilder token = new StringBuilder();
+            char quote = 0;
+            while (index < input.length()) {
+                char character = input.charAt(index++);
+                if (character == '\\' && index < input.length()) {
+                    token.append(input.charAt(index++));
+                } else if (quote != 0) {
+                    if (character == quote) {
+                        quote = 0;
+                    } else {
+                        token.append(character);
+                    }
+                } else if (character == '\'' || character == '"') {
+                    quote = character;
+                } else if (Character.isWhitespace(character)) {
+                    break;
                 } else {
-                    current.append(character);
+                    token.append(character);
                 }
-                tokenStarted = true;
-                continue;
             }
-
-            if (character == '\'' || character == '"') {
-                quote = character;
-                tokenStarted = true;
-                continue;
+            if (quote != 0) {
+                throw new IllegalArgumentException("Unclosed " + (quote == '"' ? "double" : "single") + " quote");
             }
-
-            if (Character.isWhitespace(character)) {
-                if (tokenStarted) {
-                    tokens.add(current.toString());
-                    current.setLength(0);
-                    tokenStarted = false;
-                }
-                continue;
-            }
-
-            current.append(character);
-            tokenStarted = true;
+            return token.toString();
         }
 
-        if (quote != 0) {
-            throw new IllegalArgumentException("Unclosed " + (quote == '"' ? "double" : "single") + " quote");
+        List<String> remaining() {
+            List<String> tokens = new ArrayList<>();
+            String token;
+            while ((token = next()) != null) {
+                tokens.add(token);
+            }
+            return List.copyOf(tokens);
         }
-        if (tokenStarted) {
-            tokens.add(current.toString());
-        }
-
-        return List.copyOf(tokens);
     }
 }

@@ -69,9 +69,9 @@ class NetworkManagerTest {
                 .on("client", (context, payload) -> clientPayload.set((String) payload.get("value")))
                 .on("server", (context, payload) -> serverPayload.set((String) payload.get("value")));
 
-        EventManager.invoke("OnClientCommand", "event-plugin", "client", null,
+        EventManager.publish("OnClientCommand", "event-plugin", "client", null,
                 NetworkPayload.toTable(Map.of("value", "from-client")));
-        EventManager.invoke("OnServerCommand", "event-plugin", "server",
+        EventManager.publish("OnServerCommand", "event-plugin", "server",
                 NetworkPayload.toTable(Map.of("value", "from-server")));
 
         assertThat(clientPayload.get()).isEqualTo("from-client");

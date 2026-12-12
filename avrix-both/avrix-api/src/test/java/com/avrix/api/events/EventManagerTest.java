@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -19,31 +20,12 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 /**
  * Comprehensive unit test suite for {@link EventManager}.
  * <p>
- * Covers default PZ events, custom string events, custom Event enums, priority ordering,
+ * Covers game and custom event names, priority ordering,
  * argument adaptation, primitive unboxing and defaults, numeric conversion, resilience,
  * unregistration, and concurrency.
  */
 @DisplayName("EventManager Comprehensive Unit Tests")
 class EventManagerTest {
-
-    /**
-     * Custom Enum implementing Event for testing plugin-defined event registries.
-     */
-    enum CustomPluginEvents implements Event {
-        ON_CUSTOM_QUEST_START("CustomPlugin_OnQuestStart"),
-        ON_CUSTOM_SHOP_BUY("CustomPlugin_OnShopBuy");
-
-        private final String eventName;
-
-        CustomPluginEvents(String eventName) {
-            this.eventName = eventName;
-        }
-
-        @Override
-        public String getName() {
-            return eventName;
-        }
-    }
 
     // =========================================================================
     // Default Game Events (Vanilla DefaultEvents)
@@ -57,36 +39,36 @@ class EventManagerTest {
             boolean tickCalled = false;
             String deathPlayerName = null;
 
-            @SubscribeEvent(DefaultEvents.ON_TICK)
+            @SubscribeEvent("OnTick")
             void onTick() {
                 this.tickCalled = true;
             }
 
-            @SubscribeEvent(DefaultEvents.ON_PLAYER_DEATH)
+            @SubscribeEvent("OnPlayerDeath")
             void onPlayerDeath(String playerName) {
                 this.deathPlayerName = playerName;
             }
         }
 
         @Test
-        @DisplayName("Should invoke zero-argument handler for DefaultEvents")
+        @DisplayName("Should invoke a zero-argument handler for a game event name")
         void shouldInvokeZeroArgVanillaHandler() {
             VanillaListener listener = new VanillaListener();
             EventManager.register(listener);
 
-            EventManager.invoke(DefaultEvents.ON_TICK);
+            EventManager.publish(DefaultEvents.ON_TICK.getName());
 
             assertThat(listener.tickCalled).isTrue();
             EventManager.unregister(listener);
         }
 
         @Test
-        @DisplayName("Should invoke parameterized handler for DefaultEvents")
+        @DisplayName("Should invoke a parameterized handler for a game event name")
         void shouldInvokeParameterizedVanillaHandler() {
             VanillaListener listener = new VanillaListener();
             EventManager.register(listener);
 
-            EventManager.invoke(DefaultEvents.ON_PLAYER_DEATH, "SurvivorBob");
+            EventManager.publish(DefaultEvents.ON_PLAYER_DEATH.getName(), "SurvivorBob");
 
             assertThat(listener.deathPlayerName).isEqualTo("SurvivorBob");
             EventManager.unregister(listener);
@@ -94,7 +76,7 @@ class EventManagerTest {
     }
 
     // =========================================================================
-    // Custom Events (String & Custom Enum)
+    // Custom Events
     // =========================================================================
 
     @Nested
@@ -104,17 +86,11 @@ class EventManagerTest {
         static class CustomEventListener {
             String questId = null;
             int questReward = 0;
-            String shopItem = null;
 
-            @SubscribeEvent(custom = "CustomPlugin_OnQuestStart")
+            @SubscribeEvent("CustomPlugin_OnQuestStart")
             void onQuestStart(String questId, Integer reward) {
                 this.questId = questId;
                 this.questReward = reward != null ? reward : 0;
-            }
-
-            @SubscribeEvent(custom = "CustomPlugin_OnShopBuy")
-            void onShopBuy(String item) {
-                this.shopItem = item;
             }
         }
 
@@ -124,7 +100,7 @@ class EventManagerTest {
             CustomEventListener listener = new CustomEventListener();
             EventManager.register(listener);
 
-            EventManager.invoke("CustomPlugin_OnQuestStart", "quest_01", 500);
+            EventManager.publish("CustomPlugin_OnQuestStart", "quest_01", 500);
 
             assertThat(listener.questId).isEqualTo("quest_01");
             assertThat(listener.questReward).isEqualTo(500);
@@ -133,16 +109,26 @@ class EventManagerTest {
         }
 
         @Test
-        @DisplayName("Should invoke custom event via custom Event enum")
-        void shouldInvokeCustomEventByEnum() {
-            CustomEventListener listener = new CustomEventListener();
+        @DisplayName("Should deliver the public config reload name to a constant-based subscriber in argument order")
+        void shouldDeliverPublicConfigReloadNameToConstantSubscriber() {
+            class ConfigReloadListener {
+                final List<String> reloadArguments = new ArrayList<>();
+
+                @SubscribeEvent(AvrixEvents.PLUGIN_CONFIG_RELOADED)
+                void onReload(String pluginId, String relativePath) {
+                    reloadArguments.add(pluginId);
+                    reloadArguments.add(relativePath);
+                }
+            }
+            ConfigReloadListener listener = new ConfigReloadListener();
             EventManager.register(listener);
+            try {
+                EventManager.publish("Avrix_PluginConfigReloaded", "FireAxe", "settings/weapons.yml");
 
-            EventManager.invoke(CustomPluginEvents.ON_CUSTOM_SHOP_BUY, "FireAxe");
-
-            assertThat(listener.shopItem).isEqualTo("FireAxe");
-
-            EventManager.unregister(listener);
+                assertThat(listener.reloadArguments).containsExactly("FireAxe", "settings/weapons.yml");
+            } finally {
+                EventManager.unregister(listener);
+            }
         }
     }
 
@@ -157,22 +143,22 @@ class EventManagerTest {
         static class PriorityListener {
             final List<String> executionLog = new ArrayList<>();
 
-            @SubscribeEvent(value = DefaultEvents.ON_GAME_START, priority = -100)
+            @SubscribeEvent(value = "OnGameStart", priority = -100)
             void onLow() {
                 executionLog.add("LOW");
             }
 
-            @SubscribeEvent(value = DefaultEvents.ON_GAME_START, priority = 1000)
+            @SubscribeEvent(value = "OnGameStart", priority = 1000)
             void onHighest() {
                 executionLog.add("HIGHEST");
             }
 
-            @SubscribeEvent(value = DefaultEvents.ON_GAME_START, priority = 0)
+            @SubscribeEvent(value = "OnGameStart", priority = 0)
             void onNormal() {
                 executionLog.add("NORMAL");
             }
 
-            @SubscribeEvent(value = DefaultEvents.ON_GAME_START, priority = 500)
+            @SubscribeEvent(value = "OnGameStart", priority = 500)
             void onHigh() {
                 executionLog.add("HIGH");
             }
@@ -184,7 +170,7 @@ class EventManagerTest {
             PriorityListener listener = new PriorityListener();
             EventManager.register(listener);
 
-            EventManager.invoke(DefaultEvents.ON_GAME_START);
+            EventManager.publish("OnGameStart");
 
             assertThat(listener.executionLog)
                     .containsExactly("HIGHEST", "HIGH", "NORMAL", "LOW");
@@ -207,17 +193,17 @@ class EventManagerTest {
             String secondArg = null;
             Object thirdArg = null;
 
-            @SubscribeEvent(custom = "Test_AdaptiveArgs")
+            @SubscribeEvent("Test_AdaptiveArgs")
             void onNoArgs() {
                 this.noArgsCalled = true;
             }
 
-            @SubscribeEvent(custom = "Test_AdaptiveArgs")
+            @SubscribeEvent("Test_AdaptiveArgs")
             void onSingleArg(String arg1) {
                 this.firstArg = arg1;
             }
 
-            @SubscribeEvent(custom = "Test_AdaptiveArgs")
+            @SubscribeEvent("Test_AdaptiveArgs")
             void onMultipleArgs(String arg1, String arg2, Object arg3) {
                 this.secondArg = arg2;
                 this.thirdArg = arg3;
@@ -230,7 +216,7 @@ class EventManagerTest {
             AdaptiveListener listener = new AdaptiveListener();
             EventManager.register(listener);
 
-            EventManager.invoke("Test_AdaptiveArgs", "Param1", "Param2", 42, "Extra1", "Extra2");
+            EventManager.publish("Test_AdaptiveArgs", "Param1", "Param2", 42, "Extra1", "Extra2");
 
             assertThat(listener.noArgsCalled).isTrue();
             assertThat(listener.firstArg).isEqualTo("Param1");
@@ -246,7 +232,7 @@ class EventManagerTest {
             AdaptiveListener listener = new AdaptiveListener();
             EventManager.register(listener);
 
-            EventManager.invoke("Test_AdaptiveArgs", "OnlyOne");
+            EventManager.publish("Test_AdaptiveArgs", "OnlyOne");
 
             assertThat(listener.firstArg).isEqualTo("OnlyOne");
             assertThat(listener.secondArg).isNull();
@@ -273,7 +259,7 @@ class EventManagerTest {
             short receivedShort = -1;
             byte receivedByte = -1;
 
-            @SubscribeEvent(custom = "Test_Primitives")
+            @SubscribeEvent("Test_Primitives")
             void onPrimitives(int a, float b, double c, boolean d, long e, short f, byte g) {
                 this.receivedInt = a;
                 this.receivedFloat = b;
@@ -284,7 +270,7 @@ class EventManagerTest {
                 this.receivedByte = g;
             }
 
-            @SubscribeEvent(custom = "Test_PrimitiveDefaults")
+            @SubscribeEvent("Test_PrimitiveDefaults")
             void onMissingPrimitives(int a, boolean b, float c, double d, long e) {
                 this.receivedInt = a;
                 this.receivedBoolean = b;
@@ -293,7 +279,7 @@ class EventManagerTest {
                 this.receivedLong = e;
             }
 
-            @SubscribeEvent(custom = "Test_LuaNumberAdaptation")
+            @SubscribeEvent("Test_LuaNumberAdaptation")
             void onLuaNumbers(int damageInt, float damageFloat, long xpLong) {
                 this.receivedInt = damageInt;
                 this.receivedFloat = damageFloat;
@@ -307,7 +293,7 @@ class EventManagerTest {
             PrimitiveListener listener = new PrimitiveListener();
             EventManager.register(listener);
 
-            EventManager.invoke("Test_Primitives", 100, 25.5f, 99.99d, true, 123456789L, (short) 12, (byte) 4);
+            EventManager.publish("Test_Primitives", 100, 25.5f, 99.99d, true, 123456789L, (short) 12, (byte) 4);
 
             assertThat(listener.receivedInt).isEqualTo(100);
             assertThat(listener.receivedFloat).isEqualTo(25.5f);
@@ -327,7 +313,7 @@ class EventManagerTest {
             EventManager.register(listener);
 
             // Handler expects (int, boolean, float, double, long), but we pass only the first int
-            EventManager.invoke("Test_PrimitiveDefaults", 42);
+            EventManager.publish("Test_PrimitiveDefaults", 42);
 
             assertThat(listener.receivedInt).isEqualTo(42);
             assertThat(listener.receivedBoolean).isFalse();
@@ -349,7 +335,7 @@ class EventManagerTest {
             Double luaDamage2 = 75.5d;
             Double luaXp = 1000.0d;
 
-            EventManager.invoke("Test_LuaNumberAdaptation", luaDamage1, luaDamage2, luaXp);
+            EventManager.publish("Test_LuaNumberAdaptation", luaDamage1, luaDamage2, luaXp);
 
             assertThat(listener.receivedInt).isEqualTo(50);
             assertThat(listener.receivedFloat).isEqualTo(75.5f);
@@ -370,7 +356,7 @@ class EventManagerTest {
         static class SimpleListener {
             int callCount = 0;
 
-            @SubscribeEvent(DefaultEvents.ON_TICK)
+            @SubscribeEvent("OnTick")
             void onTick() {
                 callCount++;
             }
@@ -382,12 +368,12 @@ class EventManagerTest {
             SimpleListener listener = new SimpleListener();
             EventManager.register(listener);
 
-            EventManager.invoke(DefaultEvents.ON_TICK);
+            EventManager.publish("OnTick");
             assertThat(listener.callCount).isEqualTo(1);
 
             EventManager.unregister(listener);
 
-            EventManager.invoke(DefaultEvents.ON_TICK);
+            EventManager.publish("OnTick");
             assertThat(listener.callCount).isEqualTo(1);
         }
     }
@@ -401,7 +387,7 @@ class EventManagerTest {
     class ResilienceTests {
 
         static class FaultyListener {
-            @SubscribeEvent(custom = "Test_Faulty")
+            @SubscribeEvent("Test_Faulty")
             void throwError() {
                 throw new RuntimeException("Simulated listener explosion");
             }
@@ -410,7 +396,7 @@ class EventManagerTest {
         static class HealthyListener {
             boolean survived = false;
 
-            @SubscribeEvent(custom = "Test_Faulty")
+            @SubscribeEvent("Test_Faulty")
             void onEvent() {
                 this.survived = true;
             }
@@ -425,7 +411,7 @@ class EventManagerTest {
             EventManager.register(faulty);
             EventManager.register(healthy);
 
-            assertThatCode(() -> EventManager.invoke("Test_Faulty"))
+            assertThatCode(() -> EventManager.publish("Test_Faulty"))
                     .doesNotThrowAnyException();
 
             assertThat(healthy.survived).isTrue();
@@ -435,7 +421,7 @@ class EventManagerTest {
         }
 
         static class TypeMismatchListener {
-            @SubscribeEvent(custom = "Test_TypeMismatch")
+            @SubscribeEvent("Test_TypeMismatch")
             void expectInteger(Integer number) {
                 // Throws ClassCastException if String is passed
             }
@@ -444,7 +430,7 @@ class EventManagerTest {
         static class TypeMismatchHealthyListener {
             boolean survived = false;
 
-            @SubscribeEvent(custom = "Test_TypeMismatch")
+            @SubscribeEvent("Test_TypeMismatch")
             void onEvent() {
                 this.survived = true;
             }
@@ -458,7 +444,7 @@ class EventManagerTest {
             EventManager.register(faulty);
             EventManager.register(healthy);
 
-            assertThatCode(() -> EventManager.invoke("Test_TypeMismatch", "NotAnInteger"))
+            assertThatCode(() -> EventManager.publish("Test_TypeMismatch", "NotAnInteger"))
                     .doesNotThrowAnyException();
             assertThat(healthy.survived).isTrue();
 
@@ -490,19 +476,18 @@ class EventManagerTest {
         }
 
         @Test
-        @DisplayName("Invoking event with null name or null arguments should be safe")
-        void shouldHandleNullInvocations() {
+        @DisplayName("Publishing an event with a null name or null arguments should be safe")
+        void shouldHandleNullPublications() {
             assertThatCode(() -> {
-                EventManager.invoke((String) null);
-                EventManager.invoke((Event) null);
-                EventManager.invoke("UnregisteredEvent", (Object[]) null);
+                EventManager.publish(null);
+                EventManager.publish("UnregisteredEvent", (Object[]) null);
             }).doesNotThrowAnyException();
         }
 
         static class ConcurrentListener {
             final AtomicInteger counter = new AtomicInteger(0);
 
-            @SubscribeEvent(custom = "Test_Concurrent")
+            @SubscribeEvent("Test_Concurrent")
             void onConcurrent() {
                 counter.incrementAndGet();
             }
@@ -523,7 +508,7 @@ class EventManagerTest {
                 executor.submit(() -> {
                     try {
                         for (int i = 0; i < callsPerThread; i++) {
-                            EventManager.invoke("Test_Concurrent");
+                            EventManager.publish("Test_Concurrent");
                         }
                     } finally {
                         latch.countDown();
@@ -554,7 +539,7 @@ class EventManagerTest {
         static class AnnotatedBaseListener {
             final AtomicInteger calls = new AtomicInteger();
 
-            @SubscribeEvent(custom = "Test_Inherited")
+            @SubscribeEvent("Test_Inherited")
             void onInherited() {
                 calls.incrementAndGet();
             }
@@ -573,7 +558,7 @@ class EventManagerTest {
         }
 
         static class StaticListener {
-            @SubscribeEvent(custom = "Test_Static")
+            @SubscribeEvent("Test_Static")
             static void onStatic() {
                 STATIC_CALLS.incrementAndGet();
             }
@@ -582,7 +567,7 @@ class EventManagerTest {
         static class CountingListener {
             final AtomicInteger calls = new AtomicInteger();
 
-            @SubscribeEvent(custom = "Test_Duplicate")
+            @SubscribeEvent("Test_Duplicate")
             void onDuplicate() {
                 calls.incrementAndGet();
             }
@@ -594,7 +579,7 @@ class EventManagerTest {
             InheritedListener listener = new InheritedListener();
             EventManager.register(listener);
             try {
-                EventManager.invoke("Test_Inherited");
+                EventManager.publish("Test_Inherited");
                 assertThat(listener.calls.get()).isEqualTo(1);
             } finally {
                 EventManager.unregister(listener);
@@ -607,7 +592,7 @@ class EventManagerTest {
             OverridingListener listener = new OverridingListener();
             EventManager.register(listener);
             try {
-                EventManager.invoke("Test_Inherited");
+                EventManager.publish("Test_Inherited");
                 assertThat(listener.calls.get()).isZero();
                 assertThat(listener.overrideCalls.get()).isZero();
             } finally {
@@ -622,7 +607,7 @@ class EventManagerTest {
             StaticListener listener = new StaticListener();
             EventManager.register(listener);
             try {
-                EventManager.invoke("Test_Static");
+                EventManager.publish("Test_Static");
                 assertThat(STATIC_CALLS.get()).isEqualTo(1);
             } finally {
                 EventManager.unregister(listener);
@@ -636,7 +621,7 @@ class EventManagerTest {
             EventManager.register(listener);
             EventManager.register(listener);
             try {
-                EventManager.invoke("Test_Duplicate");
+                EventManager.publish("Test_Duplicate");
                 assertThat(listener.calls.get()).isEqualTo(1);
             } finally {
                 EventManager.unregister(listener);
@@ -653,12 +638,12 @@ class EventManagerTest {
             EventManager.register(owner, first);
             EventManager.register(owner, second);
             try {
-                EventManager.invoke("Test_Duplicate");
+                EventManager.publish("Test_Duplicate");
                 assertThat(first.calls.get()).isEqualTo(1);
                 assertThat(second.calls.get()).isEqualTo(1);
 
                 EventManager.unregisterAll(owner);
-                EventManager.invoke("Test_Duplicate");
+                EventManager.publish("Test_Duplicate");
                 assertThat(first.calls.get()).isEqualTo(1);
                 assertThat(second.calls.get()).isEqualTo(1);
             } finally {
@@ -681,19 +666,60 @@ class EventManagerTest {
         }
 
         @Test
-        @DisplayName("Should normalize custom event names consistently")
+        @DisplayName("Should normalize subscription, diagnostics and publication names without folding case")
         void shouldNormalizeCustomEventName() {
-            CountingListener listener = new CountingListener();
-            CustomEvent event = new CustomEvent("  Test_Duplicate  ");
-
-            assertThat(event.getName()).isEqualTo("Test_Duplicate");
+            AtomicInteger calls = new AtomicInteger();
+            Object listener = new Object() {
+                @SubscribeEvent("\u2003 Test_Normalized \t")
+                void onEvent() {
+                    calls.incrementAndGet();
+                }
+            };
             EventManager.register(listener);
             try {
-                EventManager.invoke(event);
-                assertThat(listener.calls.get()).isEqualTo(1);
+                assertThat(EventManager.getRegisteredEvents()).contains("Test_Normalized");
+                assertThat(EventManager.getSubscriberCount("\n Test_Normalized ")).isEqualTo(1);
+                EventManager.publish("test_normalized");
+                EventManager.publish(" \t Test_Normalized  ");
+                assertThat(calls.get()).isEqualTo(1);
             } finally {
                 EventManager.unregister(listener);
             }
+        }
+
+        @Test
+        @DisplayName("Should ignore a blank subscription without registering an implicit tick listener")
+        void shouldIgnoreBlankSubscription() {
+            Object listener = new Object() {
+                @SubscribeEvent(" \t\u2003")
+                void onBlankName() {
+                }
+            };
+            Set<String> eventNames = EventManager.getRegisteredEvents();
+            int tickSubscribers = EventManager.getSubscriberCount("OnTick");
+
+            EventManager.register(listener);
+            try {
+                assertThat(EventManager.getRegisteredEvents()).isEqualTo(eventNames);
+                assertThat(EventManager.getSubscriberCount("OnTick")).isEqualTo(tickSubscribers);
+            } finally {
+                EventManager.unregister(listener);
+            }
+        }
+
+        @Test
+        @DisplayName("Should expose exact names for the verified additions to the game event reference")
+        void shouldExposeVerifiedGameEventNames() {
+            Map<DefaultEvents, String> events = Map.of(
+                    DefaultEvents.LOG_LEVEL_PERK, "LogLevelPerk",
+                    DefaultEvents.ON_TILE_OBJECT_ADDED, "OnTileObjectAdded",
+                    DefaultEvents.ON_ELECTRICITY_CHANGED, "OnElectricityChanged",
+                    DefaultEvents.ON_EXIT_VEHICLE, "OnExitVehicle");
+
+            assertThat(events).allSatisfy((event, name) -> {
+                assertThat(event.getName()).isEqualTo(name);
+                assertThat(DefaultEvents.findByName(name)).isSameAs(event);
+            });
         }
 
         @Test

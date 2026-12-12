@@ -1,6 +1,5 @@
 package com.avrix.api.network;
 
-import com.avrix.api.events.DefaultEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.SubscribeEvent;
 import org.slf4j.Logger;
@@ -40,7 +39,7 @@ public final class NetworkManager {
     private static final Map<String, NetworkChannel> CHANNELS = new ConcurrentHashMap<>();
 
     private static final Object EVENT_LISTENER = new Object() {
-        @SubscribeEvent(DefaultEvents.ON_CLIENT_COMMAND)
+        @SubscribeEvent("OnClientCommand")
         public void onClientCommand(String module, String command, IsoPlayer player, KahluaTable args) {
             UdpConnection connection = null;
             if (GameServer.server && GameServer.udpEngine != null && player != null) {
@@ -49,7 +48,7 @@ public final class NetworkManager {
             dispatchIncoming(module, command, new NetworkContext(NetworkSide.SERVER, player, connection), args);
         }
 
-        @SubscribeEvent(DefaultEvents.ON_SERVER_COMMAND)
+        @SubscribeEvent("OnServerCommand")
         public void onServerCommand(String module, String command, KahluaTable args) {
             IsoPlayer player = null;
             try {
@@ -173,7 +172,7 @@ public final class NetworkManager {
         KahluaTable table;
         try {
             table = NetworkPayload.toTable(payload);
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException | StackOverflowError ex) {
             LOGGER.error("Failed to build network payload for '{}:{}'", cleanModule, cleanCommand, ex);
             return false;
         }
@@ -211,7 +210,8 @@ public final class NetworkManager {
      * @return {@code true} if the message was handed to the game transport
      */
     private static boolean sendToServerTable(String cleanModule, String cleanCommand, KahluaTable table) {
-        if (!GameClient.client || GameClient.connection == null || GameClient.instance == null) {
+        UdpConnection connection = GameClient.connection;
+        if (!GameClient.client || connection == null || GameClient.instance == null) {
             return false;
         }
         IsoPlayer player = localPlayer();
@@ -219,9 +219,9 @@ public final class NetworkManager {
             return false;
         }
         try {
-            GameClient.instance.sendClientCommand(player, cleanModule, cleanCommand, table);
+            CommandPacket.prepare(cleanModule, cleanCommand, table, player.playerIndex).send(connection);
             return true;
-        } catch (Exception ex) {
+        } catch (Exception | StackOverflowError ex) {
             LOGGER.error("Failed to send network message '{}:{}' to the server", cleanModule, cleanCommand, ex);
             return false;
         }
@@ -264,7 +264,7 @@ public final class NetworkManager {
         KahluaTable table;
         try {
             table = NetworkPayload.toTable(payload);
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException | StackOverflowError ex) {
             LOGGER.error("Failed to build network payload for '{}:{}'", cleanModule, cleanCommand, ex);
             return false;
         }
@@ -318,9 +318,9 @@ public final class NetworkManager {
             return false;
         }
         try {
-            GameServer.sendServerCommand(cleanModule, cleanCommand, table, connection);
+            CommandPacket.prepare(cleanModule, cleanCommand, table, null).send(connection);
             return true;
-        } catch (Exception ex) {
+        } catch (Exception | StackOverflowError ex) {
             LOGGER.error("Failed to send network message '{}:{}' to a client", cleanModule, cleanCommand, ex);
             return false;
         }
@@ -412,7 +412,7 @@ public final class NetworkManager {
      * @param module  module name
      * @param command command name
      * @param payload payload map
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public static boolean broadcast(String module, String command, Map<String, ?> payload) {
         return broadcast(null, module, command, payload);
@@ -424,8 +424,7 @@ public final class NetworkManager {
      * @param module  module name
      * @param command command name
      * @param payload raw binary payload
-     * @return {@code true} if at least one client received the message; {@code false} if the payload
-     * is {@code null} or exceeds {@link #MAX_BINARY_PAYLOAD_BYTES}
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public static boolean broadcast(String module, String command, byte[] payload) {
         return broadcast(null, module, command, payload);
@@ -437,7 +436,7 @@ public final class NetworkManager {
      * @param module    module name
      * @param command   command name
      * @param keyValues alternating payload keys and values
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public static boolean broadcast(String module, String command, Object... keyValues) {
         try {
@@ -455,7 +454,7 @@ public final class NetworkManager {
      * @param module   module name
      * @param command  command name
      * @param payload  payload map
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public static boolean broadcast(
             UdpConnection excluded,
@@ -468,7 +467,7 @@ public final class NetworkManager {
         KahluaTable table;
         try {
             table = NetworkPayload.toTable(payload);
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException | StackOverflowError ex) {
             LOGGER.error("Failed to build network payload for '{}:{}'", cleanModule, cleanCommand, ex);
             return false;
         }
@@ -482,8 +481,7 @@ public final class NetworkManager {
      * @param module   module name
      * @param command  command name
      * @param payload  raw binary payload
-     * @return {@code true} if at least one client received the message; {@code false} if the payload
-     * is {@code null} or exceeds {@link #MAX_BINARY_PAYLOAD_BYTES}
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public static boolean broadcast(
             UdpConnection excluded,
@@ -510,7 +508,7 @@ public final class NetworkManager {
      * @param cleanModule  validated module name
      * @param cleanCommand validated command name
      * @param table        prepared payload table
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     private static boolean broadcastTable(
             UdpConnection excluded,
@@ -523,16 +521,17 @@ public final class NetworkManager {
         }
 
         try {
+            CommandPacket packet = CommandPacket.prepare(cleanModule, cleanCommand, table, null);
             boolean sent = false;
             for (UdpConnection connection : GameServer.udpEngine.connections) {
                 if (!isEligible(connection, excluded)) {
                     continue;
                 }
-                GameServer.sendServerCommand(cleanModule, cleanCommand, table, connection);
+                packet.send(connection);
                 sent = true;
             }
             return sent;
-        } catch (Exception ex) {
+        } catch (Exception | StackOverflowError ex) {
             LOGGER.error("Failed to broadcast network message '{}:{}'", cleanModule, cleanCommand, ex);
             return false;
         }
@@ -546,7 +545,7 @@ public final class NetworkManager {
      * @param x       world X coordinate
      * @param y       world Y coordinate
      * @param payload payload map
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public static boolean broadcastRelative(
             String module,
@@ -560,7 +559,7 @@ public final class NetworkManager {
         KahluaTable table;
         try {
             table = NetworkPayload.toTable(payload);
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException | StackOverflowError ex) {
             LOGGER.error("Failed to build network payload for '{}:{}'", cleanModule, cleanCommand, ex);
             return false;
         }
@@ -575,8 +574,7 @@ public final class NetworkManager {
      * @param x       world X coordinate
      * @param y       world Y coordinate
      * @param payload raw binary payload
-     * @return {@code true} if at least one client received the message; {@code false} if the payload
-     * is {@code null} or exceeds {@link #MAX_BINARY_PAYLOAD_BYTES}
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public static boolean broadcastRelative(
             String module,
@@ -605,7 +603,7 @@ public final class NetworkManager {
      * @param x            world X coordinate
      * @param y            world Y coordinate
      * @param table        prepared payload table
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     private static boolean broadcastRelativeTable(
             String cleanModule,
@@ -619,16 +617,17 @@ public final class NetworkManager {
         }
 
         try {
+            CommandPacket packet = CommandPacket.prepare(cleanModule, cleanCommand, table, null);
             boolean sent = false;
             for (UdpConnection connection : GameServer.udpEngine.connections) {
                 if (connection == null || !connection.isFullyConnected() || !connection.isRelevantTo(x, y)) {
                     continue;
                 }
-                GameServer.sendServerCommand(cleanModule, cleanCommand, table, connection);
+                packet.send(connection);
                 sent = true;
             }
             return sent;
-        } catch (Exception ex) {
+        } catch (Exception | StackOverflowError ex) {
             LOGGER.error("Failed to broadcast relative network message '{}:{}'", cleanModule, cleanCommand, ex);
             return false;
         }
@@ -642,7 +641,7 @@ public final class NetworkManager {
      * @param x         world X coordinate
      * @param y         world Y coordinate
      * @param keyValues alternating payload keys and values
-     * @return {@code true} if at least one client received the message
+     * @return {@code true} if the message was handed to the game transport for at least one client
      */
     public static boolean broadcastRelative(
             String module,
@@ -684,8 +683,7 @@ public final class NetworkManager {
             return false;
         }
         return excluded == null
-                || connection == excluded
-                || connection.getConnectedGUID() != excluded.getConnectedGUID();
+                || (connection != excluded && connection.getConnectedGUID() != excluded.getConnectedGUID());
     }
 
     /**

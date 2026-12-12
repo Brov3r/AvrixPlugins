@@ -1,0 +1,265 @@
+package com.avrix.api.utils;
+
+import com.avrix.api.scheduler.SchedulerRuntime;
+import com.avrix.api.utils.TemporarySanctionStore.Entry;
+import com.avrix.api.utils.TemporarySanctionStore.Key;
+import com.avrix.api.utils.TemporarySanctionStore.Kind;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import zombie.characters.IsoPlayer;
+import zombie.core.Core;
+import zombie.core.network.ByteBufferWriter;
+import zombie.core.raknet.UdpConnection;
+import zombie.core.raknet.UdpEngine;
+import zombie.network.GameServer;
+import zombie.network.ServerWorldDatabase;
+
+import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyByte;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ModerationRegressionTest {
+
+    private static final String PLUGINS_ROOT = "avrix.plugins.root";
+    private static final String USERNAME = "Survivor";
+    private static final String IP = "203.0.113.10";
+    private static final Key USER = new Key(Kind.USER, "survivor");
+    private static final Key MUTE = new Key(Kind.MUTE, "survivor");
+
+    @TempDir
+    Path directory;
+
+    private String previousPluginsRoot;
+    private String previousServerName;
+    private String previousWorld;
+    private boolean previousServer;
+    private UdpEngine previousEngine;
+    private ServerWorldDatabase previousDatabase;
+    private Connection database;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        TemporaryModerationUtils.shutdown();
+        previousPluginsRoot = System.getProperty(PLUGINS_ROOT);
+        previousServerName = GameServer.serverName;
+        previousWorld = Core.gameSaveWorld;
+        previousServer = GameServer.server;
+        previousEngine = GameServer.udpEngine;
+        previousDatabase = ServerWorldDatabase.instance;
+
+        System.setProperty(PLUGINS_ROOT, directory.resolve("plugins").toString());
+        GameServer.serverName = "moderation-test";
+        Core.gameSaveWorld = "test-world";
+        GameServer.server = true;
+        GameServer.udpEngine = null;
+        database = DriverManager.getConnection("jdbc:sqlite::memory:");
+        ServerWorldDatabase.instance = new ServerWorldDatabase();
+        Field connection = ServerWorldDatabase.class.getDeclaredField("conn");
+        connection.setAccessible(true);
+        connection.set(ServerWorldDatabase.instance, database);
+        execute("CREATE TABLE whitelist (id INTEGER PRIMARY KEY, username TEXT, world TEXT,"
+                + " role INTEGER, steamid TEXT, ownerid TEXT)");
+        execute("CREATE TABLE bannedip (ip TEXT, username TEXT, reason TEXT)");
+        execute("CREATE TABLE bannedid (steamid TEXT, reason TEXT)");
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        TemporaryModerationUtils.shutdown();
+        Core.gameSaveWorld = previousWorld;
+        GameServer.serverName = previousServerName;
+        GameServer.server = previousServer;
+        GameServer.udpEngine = previousEngine;
+        ServerWorldDatabase.instance = previousDatabase;
+        if (previousPluginsRoot == null) {
+            System.clearProperty(PLUGINS_ROOT);
+        } else {
+            System.setProperty(PLUGINS_ROOT, previousPluginsRoot);
+        }
+        if (database != null) {
+            database.close();
+        }
+    }
+
+    @Test
+    void loadsBansBeforeAdmissionAndExpiresThemOnAnEmptyServerTick() throws Exception {
+        Path state = TemporaryModerationUtils.stateFile();
+        Key expired = new Key(Kind.USER, "expired");
+        Entry active = new Entry(Instant.now().plus(Duration.ofHours(1)), "Active ban");
+        TemporarySanctionStore.write(state, Map.of(
+                USER, active, expired, new Entry(Instant.EPOCH, "Past ban")));
+        TemporaryModerationUtils.startServer();
+
+        UdpConnection connection = mock(UdpConnection.class);
+        assertThat(TemporaryModerationUtils.admissionRejection(connection, USERNAME)).contains("Active ban");
+        assertThat(TemporaryModerationUtils.admissionRejection(connection, "Expired")).isEmpty();
+        SchedulerRuntime.gameTick();
+        assertThat(TemporarySanctionStore.read(state)).containsExactlyEntriesOf(Map.of(USER, active));
+    }
+
+    @Test
+    void stoppedTaskDoesNotRewritePersistedState() throws Exception {
+        Path state = TemporaryModerationUtils.stateFile();
+        Entry expired = new Entry(Instant.EPOCH, "Past ban");
+        TemporarySanctionStore.write(state, Map.of(USER, expired));
+        TemporaryModerationUtils.startServer();
+
+        TemporaryModerationUtils.shutdown();
+        SchedulerRuntime.gameTick();
+
+        assertThat(TemporarySanctionStore.read(state)).containsExactlyEntriesOf(Map.of(USER, expired));
+    }
+
+    @Test
+    void appliesOnlyTheRenewedDeadlineAndKeepsIndependentVanillaSanctions() throws Exception {
+        TemporaryModerationUtils.startServer();
+        assertThat(TemporaryModerationUtils.banPlayer(USERNAME, "Initial", Duration.ofMinutes(1)).success()).isTrue();
+        TemporaryModerationUtils.enqueueExpired(Instant.now().plus(Duration.ofHours(1)));
+        assertThat(TemporaryModerationUtils.banPlayer(USERNAME, "Renewed", Duration.ofHours(2)).success()).isTrue();
+        execute("INSERT INTO whitelist (username, world, role) VALUES ('Survivor', 'test-world', 42)");
+        execute("INSERT INTO bannedid VALUES ('76561198000000001', 'Independent ban')");
+        execute("INSERT INTO bannedip VALUES ('203.0.113.10', 'Survivor', 'Independent ban')");
+
+        TemporaryModerationUtils.processPendingTasks();
+        UdpConnection connection = mock(UdpConnection.class);
+        assertThat(TemporaryModerationUtils.admissionRejection(connection, USERNAME)).contains("Renewed");
+        TemporaryModerationUtils.processExpired(Instant.now().plus(Duration.ofHours(3)));
+
+        assertThat(TemporaryModerationUtils.admissionRejection(connection, USERNAME)).isEmpty();
+        assertThat(selectInt("SELECT role FROM whitelist WHERE username = 'Survivor'")).isEqualTo(42);
+        assertThat(selectInt("SELECT count(*) FROM bannedid")).isEqualTo(1);
+        assertThat(selectInt("SELECT count(*) FROM bannedip")).isEqualTo(1);
+    }
+
+    @Test
+    void rejectsNewSanctionWhenTheFileCannotBeReplaced() throws Exception {
+        TemporaryModerationUtils.startServer();
+        Path state = TemporaryModerationUtils.stateFile();
+        Files.createDirectories(state);
+
+        assertThat(TemporaryModerationUtils.banPlayer(USERNAME, "", Duration.ofHours(1)).success()).isFalse();
+
+        assertThat(TemporaryModerationUtils.admissionRejection(mock(UdpConnection.class), USERNAME)).isEmpty();
+        assertThat(Files.isDirectory(state)).isTrue();
+        assertThat(selectInt("SELECT count(*) FROM whitelist")).isZero();
+    }
+
+    @Test
+    void doesNotReplaceAnUnreadableStateFileWithEmptyState() throws Exception {
+        Path state = TemporaryModerationUtils.stateFile();
+        Files.createDirectories(state.getParent());
+        String damaged = "version=1\ncount=1\n0.kind=USER\n0.target=survivor\n";
+        Files.writeString(state, damaged);
+
+        TemporaryModerationUtils.startServer();
+        SchedulerRuntime.gameTick();
+
+        assertThat(TemporaryModerationUtils.banPlayer(USERNAME, "", Duration.ofHours(1)).success()).isFalse();
+        assertThat(Files.readString(state)).isEqualTo(damaged);
+    }
+
+    @Test
+    void leavesLegacyEntriesUntouchedEvenWhenTheyHaveExpired() throws Exception {
+        Path legacy = directory.resolve("plugins").resolve("avrix-api").resolve("temporary-moderation.properties");
+        Files.createDirectories(legacy.getParent());
+        String oldState = "ban.0.target=Survivor\nban.0.expires=1970-01-01T00:00:00Z\n";
+        Files.writeString(legacy, oldState);
+        execute("INSERT INTO whitelist (username, world, role) VALUES ('Survivor', 'test-world', 42)");
+
+        TemporaryModerationUtils.startServer();
+        SchedulerRuntime.gameTick();
+
+        assertThat(TemporaryModerationUtils.unbanPlayer(USERNAME).success()).isFalse();
+        assertThat(Files.readString(legacy)).isEqualTo(oldState);
+        assertThat(selectInt("SELECT role FROM whitelist WHERE username = 'Survivor'")).isEqualTo(42);
+    }
+
+    @Test
+    void expiringOneLocalSlotsMuteKeepsTheOtherSlotsPermanentMute() throws Exception {
+        Path state = TemporaryModerationUtils.stateFile();
+        TemporarySanctionStore.write(state, Map.of(MUTE, new Entry(Instant.now().plus(Duration.ofHours(1)), "")));
+        TemporaryModerationUtils.startServer();
+        IsoPlayer temporary = mock(IsoPlayer.class);
+        IsoPlayer permanent = mock(IsoPlayer.class);
+        when(temporary.getUsername()).thenReturn(USERNAME);
+        when(permanent.getUsername()).thenReturn("OtherPlayer");
+        UdpConnection connection = mock(UdpConnection.class);
+        connection.players = new IsoPlayer[]{temporary, permanent, null, null};
+        AtomicBoolean connectionMuted = new AtomicBoolean();
+        when(connection.isAllChatMuted()).thenAnswer(invocation -> connectionMuted.get());
+        doAnswer(invocation -> {
+            connectionMuted.set(invocation.getArgument(0));
+            return null;
+        }).when(connection).setAllChatMuted(anyBoolean());
+
+        TemporaryModerationUtils.onSlotsChanged(connection);
+        assertThat(connectionMuted).isTrue();
+        when(permanent.isAllChatMuted()).thenReturn(true);
+        TemporaryModerationUtils.processExpired(Instant.now().plus(Duration.ofHours(2)));
+        TemporaryModerationUtils.onSlotsChanged(connection);
+
+        assertThat(connectionMuted).isTrue();
+        assertThat(ModerationActionUtils.isMuted(temporary)).isFalse();
+        verify(permanent, never()).setAllChatMuted(anyBoolean());
+        verify(temporary, never()).setAllChatMuted(anyBoolean());
+    }
+
+    @Test
+    void reasonsDoNotDetermineSuccessAndAddressUnbanLeavesAccountIpBan() throws Exception {
+        execute("INSERT INTO bannedip VALUES ('203.0.113.10', 'Survivor', 'Independent ban')");
+
+        assertThat(ModerationActionUtils.banIp(IP, "Player not found in Steam mode").success()).isTrue();
+        assertThat(ModerationActionUtils.unbanIp(IP).success()).isTrue();
+        assertThat(ModerationActionUtils.unbanIp(IP).success()).isFalse();
+
+        assertThat(selectInt("SELECT count(*) FROM bannedip WHERE username = 'Survivor'")).isEqualTo(1);
+    }
+
+    @Test
+    void cancelsTheOwnersPacketWhenPlayerStatsSerializationFails() {
+        UdpConnection owner = mock(UdpConnection.class);
+        IsoPlayer target = mock(IsoPlayer.class);
+        ByteBufferWriter writer = new ByteBufferWriter(ByteBuffer.allocate(16));
+        when(owner.startPacket()).thenReturn(writer);
+        when(target.createPlayerStats(writer, "Avrix")).thenThrow(new IllegalStateException("Cannot serialize stats"));
+
+        ModerationActionUtils.syncPlayerStats(target, owner);
+
+        verify(owner).cancelPacket();
+        verify(owner, never()).endPacket(anyInt(), anyInt(), anyByte());
+    }
+
+    private void execute(String sql) throws Exception {
+        try (Statement statement = database.createStatement()) {
+            statement.executeUpdate(sql);
+        }
+    }
+
+    private int selectInt(String sql) throws Exception {
+        try (Statement statement = database.createStatement(); ResultSet result = statement.executeQuery(sql)) {
+            assertThat(result.next()).isTrue();
+            return result.getInt(1);
+        }
+    }
+}

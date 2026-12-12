@@ -1,5 +1,6 @@
 package com.avrix.api.network;
 
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.SubscribeEvent;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,7 +31,7 @@ class PacketReceiveDispatcherTest {
     void shouldPublishPacketEvent() {
         AtomicReference<PacketReceivedEvent> received = new AtomicReference<>();
         Object listener = new Object() {
-            @SubscribeEvent(custom = NetworkEvents.PACKET_RECEIVED)
+            @SubscribeEvent(AvrixEvents.PACKET_RECEIVED)
             public void onPacket(PacketReceivedEvent event) {
                 received.set(event);
             }

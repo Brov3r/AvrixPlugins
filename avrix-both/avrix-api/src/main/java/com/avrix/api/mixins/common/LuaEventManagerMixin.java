@@ -2,6 +2,7 @@ package com.avrix.api.mixins.common;
 
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.PzEventBridge;
+import com.avrix.api.lua.LuaExposer;
 import com.avrix.api.lua.script.LuaScriptLoader;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -10,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import se.krka.kahlua.vm.KahluaTable;
 import se.krka.kahlua.vm.Platform;
 import zombie.Lua.LuaEventManager;
+import zombie.network.GameServer;
 
 /**
  * Mixin for {@link LuaEventManager} that bridges Lua-triggered events to the Avrix event bus.
@@ -214,7 +216,7 @@ public class LuaEventManagerMixin {
     }
 
     /**
-     * Replays Java events that were queued from non-main game threads.
+     * Processes pending Lua exposure changes, Java events, and late Lua loads at the client's Lua queue boundary.
      *
      * @param callback injection callback provided by the mixin framework
      */
@@ -223,8 +225,11 @@ public class LuaEventManagerMixin {
             at = @At("HEAD")
     )
     private static void drainQueuedJavaEvents(CallbackInfo callback) {
-        PzEventBridge.drain();
-        LuaScriptLoader.drainLate();
+        if (!GameServer.server) {
+            LuaExposer.applyPending();
+            PzEventBridge.drain();
+            LuaScriptLoader.drainLate();
+        }
     }
 
     /**

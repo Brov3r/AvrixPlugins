@@ -4,13 +4,13 @@ import com.avrix.api.ui.AvrixUi;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import zombie.Lua.LuaEventManager;
 import zombie.input.GameKeyboard;
+import zombie.input.Mouse;
 
 /**
- * Client mixin that suppresses game keyboard input while an overlay widget owns keyboard focus.
+ * Suppresses held keyboard bindings on {@link GameKeyboard} as soon as the overlay gains focus.
+ * The GLFW and keyboard snapshot hooks handle event ownership and paired releases.
  */
 @Mixin(GameKeyboard.class)
 public class GameKeyboardMixin {
@@ -51,27 +51,8 @@ public class GameKeyboardMixin {
             cancellable = true
     )
     private static void avrixBlockKey(int key, CallbackInfoReturnable<Boolean> callback) {
-        if (AvrixUi.isKeyboardCaptured()) {
+        if (key < Mouse.BTN_OFFSET && AvrixUi.isKeyboardCaptured()) {
             callback.setReturnValue(false);
-        }
-    }
-
-    /**
-     * Drops one-argument game key events while the overlay owns keyboard focus.
-     *
-     * @param event key event name
-     * @param value event argument, usually a key code
-     */
-    @Redirect(
-            method = "update()V",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lzombie/Lua/LuaEventManager;triggerEvent(Ljava/lang/String;Ljava/lang/Object;)V"
-            )
-    )
-    private static void avrixFilterKeyEvent(String event, Object value) {
-        if (!AvrixUi.isKeyboardCaptured()) {
-            LuaEventManager.triggerEvent(event, value);
         }
     }
 }

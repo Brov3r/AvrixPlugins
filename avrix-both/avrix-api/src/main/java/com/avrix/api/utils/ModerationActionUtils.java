@@ -1,31 +1,40 @@
 package com.avrix.api.utils;
 
+import com.avrix.api.network.ServerConnectionEventDispatcher;
 import com.avrix.api.permissions.PermissionsManager;
+import com.avrix.api.utils.ModerationDatabase.Account;
+import com.avrix.api.utils.TemporarySanctionStore.Kind;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import zombie.characters.Capability;
 import zombie.characters.IsoPlayer;
 import zombie.characters.Role;
+import zombie.characters.Roles;
 import zombie.core.logger.LoggerManager;
+import zombie.core.network.ByteBufferReader;
 import zombie.core.network.ByteBufferWriter;
 import zombie.core.raknet.UdpConnection;
-import zombie.network.BanSystem;
+import zombie.core.znet.SteamUtils;
+import zombie.network.GameClient;
 import zombie.network.GameServer;
 import zombie.network.PacketTypes;
 import zombie.network.ServerWorldDatabase;
 import zombie.network.Userlog;
 
+import java.net.InetAddress;
+import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Server-side helpers for common moderation actions: kick, ban and chat mute.
  * <p>
- * Ban and kick actions follow the vanilla server pipeline. Overloads that accept an
+ * Server mutations should run on the game thread. Overloads that accept an
  * {@code actor} verify the relevant capability through the Avrix permissions system;
  * overloads without an actor are intended for trusted plugin or console code. The
- * vanilla protection capabilities ({@code CantBeKickedByUser} and
- * {@code CantBeBannedByUser}) are always respected.
+ * vanilla protection capabilities are checked for the account and for identifiable
+ * affected connections. An offline IP address cannot be associated with an account by the game.
  */
 public final class ModerationActionUtils {
 
@@ -95,7 +104,7 @@ public final class ModerationActionUtils {
      *
      * @param username target username
      * @param reason   ban reason stored in the user log
-     * @return action result with the message reported by the vanilla ban pipeline
+     * @return whether the registered account ban was recorded
      */
     public static ModerationResult banPlayer(String username, String reason) {
         return setUserBanned(username, reason, true);
@@ -105,7 +114,7 @@ public final class ModerationActionUtils {
      * Removes a username ban.
      *
      * @param username target username
-     * @return action result with the message reported by the vanilla ban pipeline
+     * @return whether an account with the banned role was restored to the default user role
      */
     public static ModerationResult unbanPlayer(String username) {
         return setUserBanned(username, "", false);
@@ -143,7 +152,7 @@ public final class ModerationActionUtils {
      *
      * @param steamId unsigned SteamID64 string
      * @param reason  ban reason
-     * @return action result with the message reported by the vanilla ban pipeline
+     * @return whether the SteamID ban was recorded
      */
     public static ModerationResult banSteamId(String steamId, String reason) {
         return setSteamIdBanned(steamId, reason, true);
@@ -153,7 +162,7 @@ public final class ModerationActionUtils {
      * Removes a SteamID ban.
      *
      * @param steamId unsigned SteamID64 string
-     * @return action result with the message reported by the vanilla ban pipeline
+     * @return whether the SteamID ban was removed
      */
     public static ModerationResult unbanSteamId(String steamId) {
         return setSteamIdBanned(steamId, "", false);
@@ -191,7 +200,7 @@ public final class ModerationActionUtils {
      *
      * @param ip     IP address
      * @param reason ban reason
-     * @return action result with the message reported by the vanilla ban pipeline
+     * @return whether the address-only ban was recorded
      */
     public static ModerationResult banIp(String ip, String reason) {
         return setIpBanned(ip, reason, true);
@@ -201,7 +210,7 @@ public final class ModerationActionUtils {
      * Removes an IP ban.
      *
      * @param ip IP address
-     * @return action result with the message reported by the vanilla ban pipeline
+     * @return whether an address-only ban was removed
      */
     public static ModerationResult unbanIp(String ip) {
         return setIpBanned(ip, "", false);
@@ -239,7 +248,7 @@ public final class ModerationActionUtils {
      *
      * @param username target username
      * @param reason   ban reason
-     * @return action result with the message reported by the vanilla ban pipeline
+     * @return whether the address ban associated with the account was recorded
      */
     public static ModerationResult banPlayerIp(String username, String reason) {
         return setUserIpBanned(username, reason, true);
@@ -249,7 +258,7 @@ public final class ModerationActionUtils {
      * Removes the IP ban associated with a username.
      *
      * @param username target username
-     * @return action result with the message reported by the vanilla ban pipeline
+     * @return whether any IP bans associated with that account were removed
      */
     public static ModerationResult unbanPlayerIp(String username) {
         return setUserIpBanned(username, "", false);
@@ -285,8 +294,7 @@ public final class ModerationActionUtils {
     /**
      * Enables or disables the all-chat mute for a player.
      * <p>
-     * The server-side connection flag is updated as well, so muted players cannot send
-     * {@code /all} messages even if their client is not synchronized yet.
+     * The server blocks {@code /all} for the whole connection when any local player slot is muted.
      *
      * @param player target player
      * @param muted  {@code true} to mute, {@code false} to unmute
@@ -297,12 +305,8 @@ public final class ModerationActionUtils {
             return false;
         }
 
-        player.setAllChatMuted(muted);
         UdpConnection owner = PlayerLookupUtils.getConnection(player).orElse(null);
-        if (owner != null) {
-            owner.setAllChatMuted(muted);
-            syncPlayerStats(player);
-        }
+        TemporaryModerationUtils.updatePermanentMute(player, muted, owner);
         return true;
     }
 
@@ -364,13 +368,24 @@ public final class ModerationActionUtils {
     }
 
     /**
-     * Checks whether a player is muted in all chat.
+     * Checks whether the player is blocked by a mute from sending {@code /all}.
+     * Connected server players use the shared connection flag; local multiplayer clients use the game's
+     * aggregate client flag. For other players this returns the known personal mute state.
      *
      * @param player target player
-     * @return {@code true} if the player is muted
+     * @return {@code true} if the connection is blocked or the disconnected player has a personal mute
      */
     public static boolean isMuted(IsoPlayer player) {
-        return player != null && player.isAllChatMuted();
+        if (player == null) {
+            return false;
+        }
+        if (!GameServer.server && GameClient.client && GameClient.connection != null && player.isLocalPlayer()) {
+            return GameClient.allChatMuted;
+        }
+        UdpConnection connection = PlayerLookupUtils.getConnection(player).orElse(null);
+        return connection == null
+                ? player.isAllChatMuted() || TemporaryModerationUtils.isTemporarilyMuted(player.getUsername())
+                : connection.isAllChatMuted();
     }
 
     /**
@@ -383,30 +398,67 @@ public final class ModerationActionUtils {
         return connection != null && connection.isAllChatMuted();
     }
 
-    /**
-     * Broadcasts fresh player stats so clients reflect the new mute state.
-     *
-     * @param player target player
-     */
-    private static void syncPlayerStats(IsoPlayer player) {
-        if (GameServer.udpEngine == null || GameServer.udpEngine.connections == null) {
-            return;
-        }
+    static void syncPlayerStats(IsoPlayer player, UdpConnection owner) {
+        syncPlayerStats(player, owner, player.isAllChatMuted());
+    }
 
-        for (UdpConnection connection : GameServer.udpEngine.connections) {
-            if (connection == null) {
-                continue;
-            }
+    static boolean syncPlayerStats(IsoPlayer player, UdpConnection owner, boolean clientMuted) {
+        PacketTypes.PacketType packet = PacketTypes.PacketType.ChangePlayerStats;
+        try {
+            ByteBufferWriter buffer = owner.startPacket();
+            boolean sent = false;
             try {
-                ByteBufferWriter buffer = connection.startPacket();
-                PacketTypes.PacketType.ChangePlayerStats.doPacket(buffer);
+                packet.doPacket(buffer);
+                int statsStart = buffer.position();
+                boolean nativeMute = player.isAllChatMuted();
                 player.createPlayerStats(buffer, ISSUED_BY);
-                PacketTypes.PacketType.ChangePlayerStats.send(connection);
-            } catch (RuntimeException ex) {
-                LOGGER.warn("Failed to synchronize mute state for '{}'", player.getUsername(), ex);
-                return;
+                if (clientMuted != nativeMute) {
+                    setSerializedMute(buffer, statsStart, nativeMute, clientMuted);
+                }
+                // End the native packet directly so optional packet logging cannot fail after the lock is released.
+                owner.endPacket(packet.packetPriority, packet.packetReliability, packet.orderingChannel);
+                sent = true;
+                return true;
+            } finally {
+                if (!sent) {
+                    owner.cancelPacket();
+                }
+            }
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Failed to synchronize mute state for '{}'", player.getUsername(), ex);
+            return false;
+        }
+    }
+
+    private static void setSerializedMute(ByteBufferWriter buffer, int start, boolean nativeMute, boolean clientMuted) {
+        // Use the vanilla serialization and validate the shape before overriding its mute byte for the client only.
+        ByteBufferReader stats = new ByteBufferReader(buffer.bb.duplicate().limit(buffer.position()).position(start));
+        stats.getShort();
+        for (int field = 0; field < 5; field++) {
+            stats.getUTF();
+        }
+        if (stats.getBoolean()) {
+            stats.getUTF();
+        }
+        int muteOffset = stats.bb.position();
+        if (stats.getBoolean() != nativeMute || stats.bb.remaining() != 3 * Float.BYTES + 2) {
+            throw new IllegalStateException("Unexpected player stats mute field");
+        }
+        buffer.bb.put(muteOffset, (byte) (clientMuted ? 1 : 0));
+    }
+
+    static boolean hasMutedSlot(UdpConnection connection, IsoPlayer target) {
+        if (target != null && target.isAllChatMuted()) {
+            return true;
+        }
+        if (connection.players != null) {
+            for (IsoPlayer player : connection.players) {
+                if (player != null && player != target && player.isAllChatMuted()) {
+                    return true;
+                }
             }
         }
+        return false;
     }
 
     /**
@@ -418,8 +470,7 @@ public final class ModerationActionUtils {
      * @return {@code true} if the player was kicked
      */
     private static boolean kickConnection(IsoPlayer player, UdpConnection connection, String reason) {
-        Role role = connection.getRole();
-        if (role != null && role.hasCapability(Capability.CantBeKickedByUser)) {
+        if (hasProtectedSlot(connection, Capability.CantBeKickedByUser)) {
             return false;
         }
 
@@ -441,140 +492,411 @@ public final class ModerationActionUtils {
         } else {
             GameServer.kick(connection, "UI_Policy_KickReason", cleanReason);
         }
-        connection.forceDisconnect("avrix-kick");
+        ServerConnectionEventDispatcher.requestKick(connection, username,
+                () -> connection.forceDisconnect("avrix-kick"));
         return true;
     }
 
     /**
-     * Bans or unbans a username through the vanilla pipeline.
+     * Updates the selected account's role without changing its IP or SteamID bans.
      *
      * @param username target username
      * @param reason   ban reason
      * @param ban      {@code true} to ban, {@code false} to unban
      * @return action result
      */
-    private static ModerationResult setUserBanned(String username, String reason, boolean ban) {
+    private static synchronized ModerationResult setUserBanned(String username, String reason, boolean ban) {
         String cleanName = normalize(username);
         if (cleanName.isEmpty()) {
             return ModerationResult.failure("Username cannot be blank");
         }
-        if (!isDatabaseReady()) {
+        if (!GameServer.server) {
             return ModerationResult.failure("Server database is not available");
-        }
-        if (ban && isProtectedFromBan(cleanName)) {
-            return ModerationResult.failure("This user can't be banned");
         }
 
         try {
-            String message = BanSystem.BanUser(cleanName, null, normalize(reason), ban);
-            return ModerationResult.fromMessage(message);
+            Connection connection = ModerationDatabase.connection();
+            if (ban) {
+                String rejection = validateBan(connection, Kind.USER, cleanName);
+                if (rejection != null) {
+                    return ModerationResult.failure(rejection);
+                }
+            }
+            Account account = ModerationDatabase.findAccount(connection, cleanName);
+            if (account == null) {
+                return ModerationResult.failure("Account is not in the whitelist");
+            }
+            Role banned = Roles.getDefaultForBanned();
+            Role replacement = ban ? banned : Roles.getDefaultForUser();
+            if (banned == null || replacement == null) {
+                return ModerationResult.failure("Server moderation roles are not available");
+            }
+            if (ban == (account.roleId() == banned.getId())) {
+                return ModerationResult.failure(ban ? "Account is already banned" : "No username ban for this account");
+            }
+            if (!ModerationDatabase.changeRole(connection, account, replacement)) {
+                return ModerationResult.failure("Account changed before its ban could be updated");
+            }
+            if (ban) {
+                disconnectBannedSessions(Kind.USER, cleanName, reason);
+            }
+            logAccountBan(account.username(), reason);
+            return recordAction("user", account.username(), reason, ban);
         } catch (SQLException | RuntimeException ex) {
             LOGGER.error("Failed to {} user '{}'", ban ? "ban" : "unban", cleanName, ex);
-            return ModerationResult.failure("Database error: " + ex.getMessage());
+            return ModerationResult.failure("Could not update username ban");
         }
     }
 
     /**
-     * Bans or unbans a SteamID through the vanilla pipeline.
+     * Updates the SteamID ban without changing linked account roles or allowlist entries.
      *
      * @param steamId target SteamID64
      * @param reason  ban reason
      * @param ban     {@code true} to ban, {@code false} to unban
      * @return action result
      */
-    private static ModerationResult setSteamIdBanned(String steamId, String reason, boolean ban) {
-        String cleanSteamId = normalize(steamId);
-        if (cleanSteamId.isEmpty()) {
-            return ModerationResult.failure("SteamID cannot be blank");
+    private static synchronized ModerationResult setSteamIdBanned(String steamId, String reason, boolean ban) {
+        String cleanSteamId = canonicalSteamId(steamId);
+        if (cleanSteamId == null) {
+            return ModerationResult.failure("Invalid SteamID");
         }
-        if (!isDatabaseReady()) {
-            return ModerationResult.failure("Server database is not available");
+        if (!GameServer.server || !SteamUtils.isSteamModeEnabled()) {
+            return ModerationResult.failure("SteamID bans require a Steam server");
         }
 
         try {
-            String message = BanSystem.BanUserBySteamID(cleanSteamId, null, normalize(reason), ban);
-            if (message == null || message.isBlank()) {
-                return ModerationResult.failure("SteamID bans require Steam mode");
+            Connection connection = ModerationDatabase.connection();
+            if (ban) {
+                String rejection = validateBan(connection, Kind.STEAM, cleanSteamId);
+                if (rejection != null) {
+                    return ModerationResult.failure(rejection);
+                }
             }
-            return ModerationResult.fromMessage(message);
+            if (!ModerationDatabase.changeSteamBan(connection, cleanSteamId, normalize(reason), ban)) {
+                return ModerationResult.failure(ban ? "SteamID is already banned" : "No ban for this SteamID");
+            }
+            if (ban) {
+                disconnectBannedSessions(Kind.STEAM, cleanSteamId, reason);
+            }
+            return recordAction("SteamID", cleanSteamId, reason, ban);
         } catch (SQLException | RuntimeException ex) {
             LOGGER.error("Failed to {} SteamID '{}'", ban ? "ban" : "unban", cleanSteamId, ex);
-            return ModerationResult.failure("Database error: " + ex.getMessage());
+            return ModerationResult.failure("Could not update SteamID ban");
         }
     }
 
     /**
-     * Bans or unbans an IP through the vanilla pipeline.
+     * Updates the address-only IP ban, leaving account-associated entries intact.
      *
      * @param ip     target IP
      * @param reason ban reason
      * @param ban    {@code true} to ban, {@code false} to unban
      * @return action result
      */
-    private static ModerationResult setIpBanned(String ip, String reason, boolean ban) {
+    private static synchronized ModerationResult setIpBanned(String ip, String reason, boolean ban) {
         String cleanIp = normalize(ip);
-        if (cleanIp.isEmpty()) {
-            return ModerationResult.failure("IP address cannot be blank");
+        if (canonicalIp(cleanIp) == null) {
+            return ModerationResult.failure("Invalid IP address");
         }
-        if (!isDatabaseReady()) {
+        if (!GameServer.server) {
             return ModerationResult.failure("Server database is not available");
         }
 
         try {
-            return ModerationResult.fromMessage(BanSystem.BanIP(cleanIp, null, normalize(reason), ban));
+            Connection connection = ModerationDatabase.connection();
+            if (ban) {
+                String rejection = validateBan(connection, Kind.IP, cleanIp);
+                if (rejection != null) {
+                    return ModerationResult.failure(rejection);
+                }
+                for (UdpConnection peer : serverConnections()) {
+                    if (matchesConnection(peer, Kind.IP, cleanIp) && !cleanIp.equals(peer.getIP())) {
+                        return ModerationResult.failure("Use the connection's recorded IP address: " + peer.getIP());
+                    }
+                }
+            }
+            boolean changed = ban ? ModerationDatabase.addIpBan(connection, cleanIp, "", normalize(reason))
+                    : ModerationDatabase.removeIpBan(connection, cleanIp);
+            if (!changed) {
+                return ModerationResult.failure(ban ? "Address is already banned" : "No address-only ban for this IP");
+            }
+            return recordAction("IP", cleanIp, reason, ban);
         } catch (SQLException | RuntimeException ex) {
             LOGGER.error("Failed to {} IP '{}'", ban ? "ban" : "unban", cleanIp, ex);
-            return ModerationResult.failure("Database error: " + ex.getMessage());
+            return ModerationResult.failure("Could not update IP ban");
         }
     }
 
     /**
-     * Bans or unbans the IP address associated with a username.
+     * Updates IP bans associated with the selected username without changing account roles.
      *
      * @param username target username
      * @param reason   ban reason
      * @param ban      {@code true} to ban, {@code false} to unban
      * @return action result
      */
-    private static ModerationResult setUserIpBanned(String username, String reason, boolean ban) {
+    private static synchronized ModerationResult setUserIpBanned(String username, String reason, boolean ban) {
         String cleanName = normalize(username);
         if (cleanName.isEmpty()) {
             return ModerationResult.failure("Username cannot be blank");
         }
-        if (!isDatabaseReady()) {
+        if (!GameServer.server) {
             return ModerationResult.failure("Server database is not available");
         }
 
         try {
-            return ModerationResult.fromMessage(BanSystem.BanUserByIP(cleanName, null, normalize(reason), ban));
+            Connection database = ModerationDatabase.connection();
+            Account account = ModerationDatabase.findAccount(database, cleanName);
+            String accountName = account == null ? cleanName : account.username();
+            if (ban) {
+                if (isProtectedAccount(account)) {
+                    return ModerationResult.failure("This user cannot be banned");
+                }
+                UdpConnection connection = findAccountConnection(accountName);
+                if (connection == null) {
+                    return ModerationResult.failure("Player connection not found");
+                }
+                String ip = connection.getIP();
+                String rejection = validateBan(database, Kind.IP, ip);
+                if (rejection != null) {
+                    return ModerationResult.failure(rejection);
+                }
+                if (!ModerationDatabase.addIpBan(database, ip, accountName, normalize(reason))) {
+                    return ModerationResult.failure("An IP ban already exists for this account and address");
+                }
+            } else if (!ModerationDatabase.removeAccountIpBans(database, accountName)) {
+                return ModerationResult.failure("No associated IP ban for this account");
+            }
+            return recordAction("account IP", accountName, reason, ban);
         } catch (SQLException | RuntimeException ex) {
             LOGGER.error("Failed to {} IP for user '{}'", ban ? "ban" : "unban", cleanName, ex);
-            return ModerationResult.failure("Database error: " + ex.getMessage());
+            return ModerationResult.failure("Could not update account IP ban");
         }
     }
 
-    /**
-     * Checks whether the server world database is ready for moderation persistence.
-     *
-     * @return {@code true} if the database is available
-     */
-    private static boolean isDatabaseReady() {
-        return GameServer.server && ServerWorldDatabase.instance != null;
+    static String validateBan(Kind kind, String target) {
+        try {
+            return validateBan(ModerationDatabase.connection(), kind, target);
+        } catch (SQLException | RuntimeException ex) {
+            LOGGER.warn("Could not verify ban protection for '{}'", target, ex);
+            return "Could not verify ban protection";
+        }
     }
 
-    /**
-     * Checks the vanilla ban protection capability for a username.
-     *
-     * @param username target username
-     * @return {@code true} if the assigned role cannot be banned
-     */
-    private static boolean isProtectedFromBan(String username) {
-        try {
-            Role role = ServerWorldDatabase.instance.getUserRoleNameByUsername(username);
-            return role != null && role.hasCapability(Capability.CantBeBannedByUser);
-        } catch (RuntimeException ex) {
-            LOGGER.warn("Failed to resolve the role of '{}' before banning", username, ex);
+    private static String validateBan(Connection database, Kind kind, String target) throws SQLException {
+        String identity = target;
+        if (kind == Kind.USER) {
+            if (target.length() > 32) {
+                return "Invalid account name";
+            }
+            Account account = ModerationDatabase.findAccount(database, target);
+            if (isProtectedAccount(account)) {
+                return "This user cannot be banned";
+            }
+        } else if (kind == Kind.STEAM) {
+            if (!SteamUtils.isSteamModeEnabled()) {
+                return "SteamID bans require Steam mode";
+            }
+            identity = canonicalSteamId(target);
+            if (identity == null) {
+                return "Invalid SteamID";
+            }
+            if (ModerationDatabase.hasProtectedSteamAccount(database, identity)) {
+                return "SteamID is associated with a protected account";
+            }
+        } else {
+            identity = canonicalIp(target);
+            if (identity == null || InetAddress.ofLiteral(identity).isLoopbackAddress()) {
+                return "Invalid or local IP address";
+            }
+            if (SteamUtils.isSteamModeEnabled()) {
+                return "Project Zomboid does not enforce IP bans in Steam mode";
+            }
+        }
+
+        for (UdpConnection connection : serverConnections()) {
+            if (!matchesConnection(connection, kind, identity)) {
+                continue;
+            }
+            if (hasProtectedSlot(connection, Capability.CantBeBannedByUser)) {
+                return "Ban would affect a protected player";
+            }
+            if (kind == Kind.IP && connection.getConnectionType() == UdpConnection.ConnectionType.Steam) {
+                return "Cannot ban a shared Steam Relay address";
+            }
+            if (kind == Kind.USER && hasOtherSlot(connection, target)) {
+                return "Cannot disconnect only this player from a shared connection";
+            }
+        }
+        return null;
+    }
+
+    static boolean isProtectedFromBan(Role role) {
+        return role.hasCapability(Capability.CantBeBannedByUser);
+    }
+
+    private static boolean isProtectedAccount(Account account) {
+        if (account == null) {
             return false;
+        }
+        Role role = Roles.getRoleById(account.roleId());
+        return role == null || isProtectedFromBan(role);
+    }
+
+    private static boolean hasProtectedSlot(UdpConnection connection, Capability capability) {
+        if (connection.getRole() != null && connection.getRole().hasCapability(capability)) {
+            return true;
+        }
+        if (connection.players != null) {
+            for (IsoPlayer player : connection.players) {
+                if (player != null && player.getRole() != null && player.getRole().hasCapability(capability)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasOtherSlot(UdpConnection connection, String username) {
+        String identity = accountKey(username);
+        if (connection.players != null) {
+            for (IsoPlayer player : connection.players) {
+                if (player != null && !identity.equals(accountKey(player.getUsername()))) {
+                    return true;
+                }
+            }
+        }
+        if (connection.usernames != null) {
+            for (String slot : connection.usernames) {
+                if (slot != null && !identity.equals(accountKey(slot))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static void disconnectBannedSessions(Kind kind, String target, String reason) {
+        for (UdpConnection connection : serverConnections()) {
+            try {
+                if (matchesConnection(connection, kind, target)) {
+                    disconnectWithNotice(connection);
+                }
+            } catch (RuntimeException ex) {
+                LOGGER.warn("Ban was recorded for '{}', but a session could not be disconnected: {}",
+                        target, normalize(reason), ex);
+            }
+        }
+    }
+
+    private static void disconnectWithNotice(UdpConnection connection) {
+        try {
+            GameServer.kick(connection, "You were banned", null);
+        } finally {
+            connection.forceDisconnect("avrix-ban");
+        }
+    }
+
+    private static UdpConnection findAccountConnection(String username) throws SQLException {
+        UdpConnection match = null;
+        for (UdpConnection connection : serverConnections()) {
+            if (matchesConnection(connection, Kind.USER, username)) {
+                if (match != null) {
+                    throw new SQLException("More than one connection matches the username");
+                }
+                match = connection;
+            }
+        }
+        return match;
+    }
+
+    private static List<UdpConnection> serverConnections() {
+        return GameServer.udpEngine == null || GameServer.udpEngine.connections == null
+                ? List.of() : new ArrayList<>(GameServer.udpEngine.connections);
+    }
+
+    private static boolean matchesConnection(UdpConnection connection, Kind kind, String target) {
+        if (connection == null || target == null) {
+            return false;
+        }
+        return switch (kind) {
+            case USER -> hasAccountSlot(connection, accountKey(target));
+            case STEAM -> target.equals(Long.toUnsignedString(connection.getSteamId()))
+                    || target.equals(Long.toUnsignedString(connection.getOwnerId()));
+            case IP -> canonicalIp(target).equals(canonicalIp(connection.getIP()));
+            case MUTE -> false;
+        };
+    }
+
+    private static boolean hasAccountSlot(UdpConnection connection, String target) {
+        if (target.equals(accountKey(connection.getUserName()))) {
+            return true;
+        }
+        if (connection.players != null) {
+            for (IsoPlayer player : connection.players) {
+                if (player != null && target.equals(accountKey(player.getUsername()))) {
+                    return true;
+                }
+            }
+        }
+        if (connection.usernames != null) {
+            for (String username : connection.usernames) {
+                if (target.equals(accountKey(username))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static String accountKey(String username) {
+        if (username == null) {
+            return null;
+        }
+        // SQLite LOWER(), used by vanilla authentication, folds ASCII letters only.
+        StringBuilder folded = null;
+        for (int index = 0; index < username.length(); index++) {
+            char character = username.charAt(index);
+            if (character >= 'A' && character <= 'Z') {
+                if (folded == null) {
+                    folded = new StringBuilder(username);
+                }
+                folded.setCharAt(index, Character.toLowerCase(character));
+            }
+        }
+        return folded == null ? username : folded.toString();
+    }
+
+    static String canonicalIp(String value) {
+        try {
+            return InetAddress.ofLiteral(normalize(value)).getHostAddress();
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    static String canonicalSteamId(String value) {
+        try {
+            long id = Long.parseUnsignedLong(normalize(value));
+            return id == 0 ? null : Long.toUnsignedString(id);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static ModerationResult recordAction(String kind, String target, String reason, boolean ban) {
+        String message = (ban ? "Banned " : "Unbanned ") + kind + " " + target;
+        LOGGER.info("{}: {}", message, normalize(reason));
+        return ModerationResult.success(message);
+    }
+
+    private static void logAccountBan(String username, String reason) {
+        try {
+            ServerWorldDatabase.instance.addUserlog(username, Userlog.UserlogType.Banned,
+                    normalize(reason), ISSUED_BY, 1);
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Could not write user log for '{}'", username, ex);
         }
     }
 
@@ -592,7 +914,7 @@ public final class ModerationActionUtils {
      * Outcome of a moderation action.
      *
      * @param success whether the action was applied
-     * @param message human-readable message returned by the vanilla pipeline
+     * @param message human-readable outcome
      */
     public record ModerationResult(boolean success, String message) {
 
@@ -616,26 +938,5 @@ public final class ModerationActionUtils {
             return new ModerationResult(false, message);
         }
 
-        /**
-         * Derives success from a vanilla pipeline response.
-         *
-         * @param message response text
-         * @return parsed result
-         */
-        private static ModerationResult fromMessage(String message) {
-            if (message == null || message.isBlank()) {
-                return failure("The server did not return a result");
-            }
-
-            String lower = message.toLowerCase(Locale.ROOT);
-            boolean failed = lower.contains("can't be banned")
-                    || lower.contains("don't have capability")
-                    || lower.contains("not in the whitelist")
-                    || lower.contains("cannot ban ip")
-                    || lower.contains("player not found")
-                    || lower.contains("connection not found")
-                    || lower.contains("steam mode");
-            return new ModerationResult(!failed, message);
-        }
     }
 }

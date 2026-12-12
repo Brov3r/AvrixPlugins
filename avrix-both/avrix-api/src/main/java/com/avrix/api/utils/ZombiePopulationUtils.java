@@ -1,12 +1,13 @@
 package com.avrix.api.utils;
 
+import com.avrix.api.mixins.common.ZombiePopulationAccess;
 import com.avrix.api.permissions.PermissionsManager;
 import zombie.characters.Capability;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
 import zombie.iso.IsoCell;
+import zombie.iso.IsoMetaGrid;
 import zombie.iso.IsoWorld;
-import zombie.network.GameServer;
 import zombie.popman.ZombiePopulationManager;
 
 import java.util.ArrayList;
@@ -17,7 +18,8 @@ import java.util.List;
  * <p>
  * Actor-aware overloads require {@link Capability#CreateHorde},
  * {@link Capability#PopmanManage} or {@link Capability#ManipulateZombie}
- * depending on the operation.
+ * depending on the operation. Mutations must run on the server or single-player
+ * world thread after native population initialization.
  */
 public final class ZombiePopulationUtils {
 
@@ -67,15 +69,11 @@ public final class ZombiePopulationUtils {
     /**
      * Sets the minimum zombie count per chunk.
      *
-     * @param count minimum count; negative values are ignored
-     * @return {@code true} if the value was applied
+     * @param count finite non-negative minimum, no greater than the current maximum
+     * @return {@code true} if the limit was stored and submitted to the native manager
      */
     public static boolean setMinPerChunk(float count) {
-        if (count < 0.0f || !isServerReady()) {
-            return false;
-        }
-        ZombiePopulationManager.instance.setZombiesMinPerChunk(count);
-        return true;
+        return withPopulation((manager, access, grid) -> applyChunkLimit(manager, access, count, true));
     }
 
     /**
@@ -83,7 +81,7 @@ public final class ZombiePopulationUtils {
      *
      * @param actor player performing the action
      * @param count minimum count
-     * @return {@code true} if the actor is allowed and the value was applied
+     * @return {@code true} if the actor is allowed and the limit was submitted to the native manager
      */
     public static boolean setMinPerChunk(IsoPlayer actor, float count) {
         return PermissionsManager.hasCapability(actor, Capability.PopmanManage)
@@ -93,14 +91,27 @@ public final class ZombiePopulationUtils {
     /**
      * Sets the maximum zombie count per chunk.
      *
-     * @param count maximum count; negative values are ignored
-     * @return {@code true} if the value was applied
+     * @param count finite non-negative maximum, no smaller than the current minimum
+     * @return {@code true} if the limit was stored and submitted to the native manager
      */
     public static boolean setMaxPerChunk(float count) {
-        if (count < 0.0f || !isServerReady()) {
+        return withPopulation((manager, access, grid) -> applyChunkLimit(manager, access, count, false));
+    }
+
+    static boolean applyChunkLimit(
+            ZombiePopulationManager manager, ZombiePopulationAccess access, float count, boolean minimum
+    ) {
+        float min = minimum ? count : access.avrixGetMinPerChunk();
+        float max = minimum ? access.avrixGetMaxPerChunk() : count;
+        if (!Float.isFinite(min) || !Float.isFinite(max) || min < 0.0f || min > max) {
             return false;
         }
-        ZombiePopulationManager.instance.setZombiesMaxPerChunk(count);
+        if (minimum) {
+            manager.setZombiesMinPerChunk(count);
+        } else {
+            manager.setZombiesMaxPerChunk(count);
+        }
+        manager.onConfigReloaded();
         return true;
     }
 
@@ -109,7 +120,7 @@ public final class ZombiePopulationUtils {
      *
      * @param actor player performing the action
      * @param count maximum count
-     * @return {@code true} if the actor is allowed and the value was applied
+     * @return {@code true} if the actor is allowed and the limit was submitted to the native manager
      */
     public static boolean setMaxPerChunk(IsoPlayer actor, float count) {
         return PermissionsManager.hasCapability(actor, Capability.PopmanManage)
@@ -117,25 +128,27 @@ public final class ZombiePopulationUtils {
     }
 
     /**
-     * Creates a horde that moves from a spawn area to a target point.
+     * Requests a horde moving from a spawn point to a target point.
      *
      * @param spawnX  spawn X
      * @param spawnY  spawn Y
      * @param targetX target X
      * @param targetY target Y
-     * @param count   zombie count
-     * @return {@code true} if the horde was created
+     * @param count   positive requested zombie count
+     * @return {@code true} if the request was submitted, without confirmation of the horde or count
      */
     public static boolean createHorde(int spawnX, int spawnY, int targetX, int targetY, int count) {
-        if (!isServerReady() || count <= 0) {
-            return false;
-        }
-        ZombiePopulationManager.instance.createHordeFromTo(spawnX, spawnY, targetX, targetY, count);
-        return true;
+        return count > 0 && withPopulation((manager, access, grid) -> {
+            if (!grid.isValidSquare(spawnX, spawnY) || !grid.isValidSquare(targetX, targetY)) {
+                return false;
+            }
+            manager.createHordeFromTo(spawnX, spawnY, targetX, targetY, count);
+            return true;
+        });
     }
 
     /**
-     * Creates a horde after checking the actor's capability.
+     * Requests a horde after checking the actor's capability.
      *
      * @param actor   player performing the action
      * @param spawnX  spawn X
@@ -143,7 +156,7 @@ public final class ZombiePopulationUtils {
      * @param targetX target X
      * @param targetY target Y
      * @param count   zombie count
-     * @return {@code true} if the actor is allowed and the horde was created
+     * @return {@code true} if the actor is allowed and the request was submitted
      */
     public static boolean createHorde(
             IsoPlayer actor, int spawnX, int spawnY, int targetX, int targetY, int count
@@ -153,7 +166,7 @@ public final class ZombiePopulationUtils {
     }
 
     /**
-     * Creates a horde from a rectangular spawn area to a target point.
+     * Requests a horde moving from a rectangular spawn area to a target point.
      *
      * @param spawnX  spawn area X
      * @param spawnY  spawn area Y
@@ -161,22 +174,23 @@ public final class ZombiePopulationUtils {
      * @param spawnH  spawn area height
      * @param targetX target X
      * @param targetY target Y
-     * @param count   zombie count
-     * @return {@code true} if the horde was created
+     * @param count   positive requested zombie count
+     * @return {@code true} if the request was submitted, without confirmation of the horde or count
      */
     public static boolean createHordeInArea(
             int spawnX, int spawnY, int spawnW, int spawnH, int targetX, int targetY, int count
     ) {
-        if (!isServerReady() || count <= 0 || spawnW <= 0 || spawnH <= 0) {
-            return false;
-        }
-        ZombiePopulationManager.instance.createHordeInAreaTo(
-                spawnX, spawnY, spawnW, spawnH, targetX, targetY, count);
-        return true;
+        return count > 0 && withPopulation((manager, access, grid) -> {
+            if (!isValidSpawnArea(grid, spawnX, spawnY, spawnW, spawnH) || !grid.isValidSquare(targetX, targetY)) {
+                return false;
+            }
+            manager.createHordeInAreaTo(spawnX, spawnY, spawnW, spawnH, targetX, targetY, count);
+            return true;
+        });
     }
 
     /**
-     * Creates a horde from an area after checking the actor's capability.
+     * Requests a horde from an area after checking the actor's capability.
      *
      * @param actor   player performing the action
      * @param spawnX  spawn area X
@@ -186,7 +200,7 @@ public final class ZombiePopulationUtils {
      * @param targetX target X
      * @param targetY target Y
      * @param count   zombie count
-     * @return {@code true} if the actor is allowed and the horde was created
+     * @return {@code true} if the actor is allowed and the request was submitted
      */
     public static boolean createHordeInArea(
             IsoPlayer actor, int spawnX, int spawnY, int spawnW, int spawnH,
@@ -197,27 +211,29 @@ public final class ZombiePopulationUtils {
     }
 
     /**
-     * Clears the zombie population data for a population cell.
+     * Requests clearing the zombie population data for a population cell.
      *
      * @param cellX population cell X
      * @param cellY population cell Y
-     * @return {@code true} if the request was applied
+     * @return {@code true} if the request was submitted, without confirmation of the effect
      */
     public static boolean clearCell(int cellX, int cellY) {
-        if (!isServerReady()) {
-            return false;
-        }
-        ZombiePopulationManager.instance.dbgClearZombies(cellX, cellY);
-        return true;
+        return withPopulation((manager, access, grid) -> {
+            if (!isValidPopulationCell(grid, cellX, cellY)) {
+                return false;
+            }
+            manager.dbgClearZombies(cellX, cellY);
+            return true;
+        });
     }
 
     /**
-     * Clears a population cell after checking the actor's capability.
+     * Requests clearing a population cell after checking the actor's capability.
      *
      * @param actor player performing the action
      * @param cellX population cell X
      * @param cellY population cell Y
-     * @return {@code true} if the actor is allowed and the request was applied
+     * @return {@code true} if the actor is allowed and the request was submitted
      */
     public static boolean clearCell(IsoPlayer actor, int cellX, int cellY) {
         return PermissionsManager.hasCapability(actor, Capability.ManipulateZombie)
@@ -225,27 +241,29 @@ public final class ZombiePopulationUtils {
     }
 
     /**
-     * Spawns the queued zombie population for a population cell immediately.
+     * Requests immediate spawning of the queued zombie population for a population cell.
      *
      * @param cellX population cell X
      * @param cellY population cell Y
-     * @return {@code true} if the request was applied
+     * @return {@code true} if the request was submitted, without confirmation of the effect
      */
     public static boolean spawnNow(int cellX, int cellY) {
-        if (!isServerReady()) {
-            return false;
-        }
-        ZombiePopulationManager.instance.dbgSpawnNow(cellX, cellY);
-        return true;
+        return withPopulation((manager, access, grid) -> {
+            if (!isValidPopulationCell(grid, cellX, cellY)) {
+                return false;
+            }
+            manager.dbgSpawnNow(cellX, cellY);
+            return true;
+        });
     }
 
     /**
-     * Spawns a population cell immediately after checking the actor's capability.
+     * Requests spawning the population cell immediately after checking the actor's capability.
      *
      * @param actor player performing the action
      * @param cellX population cell X
      * @param cellY population cell Y
-     * @return {@code true} if the actor is allowed and the request was applied
+     * @return {@code true} if the actor is allowed and the request was submitted
      */
     public static boolean spawnNow(IsoPlayer actor, int cellX, int cellY) {
         return PermissionsManager.hasCapability(actor, Capability.ManipulateZombie)
@@ -261,12 +279,43 @@ public final class ZombiePopulationUtils {
         return IsoWorld.instance == null ? null : IsoWorld.instance.currentCell;
     }
 
-    /**
-     * Checks whether the server world is ready for population changes.
-     *
-     * @return {@code true} if the server is running and a world is loaded
-     */
-    private static boolean isServerReady() {
-        return GameServer.server && IsoWorld.instance != null;
+    static boolean isValidSpawnArea(IsoMetaGrid grid, int x, int y, int width, int height) {
+        long lastX = (long) x + width - 1;
+        long lastY = (long) y + height - 1;
+        return width > 0 && height > 0 && lastX <= Integer.MAX_VALUE && lastY <= Integer.MAX_VALUE
+                && grid.isValidSquare(x, y) && grid.isValidSquare((int) lastX, (int) lastY);
+    }
+
+    static boolean isValidPopulationCell(IsoMetaGrid grid, int cellX, int cellY) {
+        return cellX >= grid.getMinX() && cellX <= grid.getMaxX()
+                && cellY >= grid.getMinY() && cellY <= grid.getMaxY();
+    }
+
+    private static boolean withPopulation(PopulationRequest request) {
+        if (!WorldEnvironmentUtils.isOnAuthoritativeWorldThread()) {
+            return false;
+        }
+        ZombiePopulationManager manager = ZombiePopulationManager.instance;
+        if (!((Object) manager instanceof ZombiePopulationAccess access)) {
+            return false;
+        }
+        return withInitializedPopulation(manager, access, IsoWorld.instance.getMetaGrid(), request);
+    }
+
+    static boolean withInitializedPopulation(
+            ZombiePopulationManager manager, ZombiePopulationAccess access, IsoMetaGrid grid, PopulationRequest request
+    ) {
+        if (grid == null) {
+            return false;
+        }
+        // The lifecycle mixin also holds this monitor during engine startup and shutdown.
+        synchronized (manager) {
+            return access.avrixIsPopulationReady() && request.submit(manager, access, grid);
+        }
+    }
+
+    @FunctionalInterface
+    interface PopulationRequest {
+        boolean submit(ZombiePopulationManager manager, ZombiePopulationAccess access, IsoMetaGrid grid);
     }
 }

@@ -1,94 +1,66 @@
 package com.avrix.api.utils;
 
 import com.avrix.api.config.ConfigManager;
-import com.avrix.api.events.DefaultEvents;
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
-import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.permissions.PermissionsManager;
+import com.avrix.api.scheduler.ScheduledTask;
+import com.avrix.api.scheduler.Scheduler;
 import com.avrix.api.utils.ModerationActionUtils.ModerationResult;
+import com.avrix.api.utils.TemporarySanctionStore.Entry;
+import com.avrix.api.utils.TemporarySanctionStore.Key;
+import com.avrix.api.utils.TemporarySanctionStore.Kind;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import zombie.characters.Capability;
 import zombie.characters.IsoPlayer;
+import zombie.core.Core;
+import zombie.core.raknet.UdpConnection;
+import zombie.core.znet.SteamUtils;
+import zombie.network.GameServer;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Properties;
-import java.util.Queue;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BiConsumer;
+import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Time-limited bans and chat mutes with automatic expiration.
  * <p>
- * Pending expirations are persisted in {@code plugins/avrix-api/temporary-moderation.properties}
- * and processed on the server tick. Temporary mutes are reapplied when the player reconnects.
- * Ban expiry uses the vanilla unban pipeline.
+ * Sanctions are stored per server and world and processed on the server tick.
+ * Temporary bans affect admission independently of the game's database bans and roles.
+ * Natural expiration is published as {@link TemporarySanctionExpired} only after persisted removal.
+ * Server mutations should run on the game thread.
  */
 public final class TemporaryModerationUtils {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TemporaryModerationUtils.class);
 
-    private static final Map<String, TemporaryEntry> BANS = new ConcurrentHashMap<>();
-    private static final Map<String, TemporaryEntry> STEAM_BANS = new ConcurrentHashMap<>();
-    private static final Map<String, TemporaryEntry> IP_BANS = new ConcurrentHashMap<>();
-    private static final Map<String, TemporaryEntry> MUTES = new ConcurrentHashMap<>();
-    private static final Set<String> PENDING_EXPIRATIONS = ConcurrentHashMap.newKeySet();
-    private static final Queue<Runnable> PENDING_TASKS = new ConcurrentLinkedQueue<>();
-    private static final AtomicBoolean TICK_REGISTERED = new AtomicBoolean();
-    private static final AtomicBoolean LOGIN_REGISTERED = new AtomicBoolean();
-
-    private static final Object TICK_LISTENER = new Object() {
-        @SubscribeEvent(DefaultEvents.ON_TICK)
-        public void onTick() {
-            processPendingTasks();
-        }
-    };
-
-    private static final Object LOGIN_LISTENER = new Object() {
-        @SubscribeEvent(custom = "OnPlayerConnected")
-        public void onPlayerConnected(IsoPlayer player) {
-            applyMuteOnLogin(player);
-        }
-    };
-
-    private static final ScheduledExecutorService SCHEDULER = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread thread = new Thread(r, "Avrix-Temporary-Moderation");
-        thread.setDaemon(true);
-        return thread;
-    });
-
-    static {
-        loadState();
-        registerListeners();
-        SCHEDULER.scheduleAtFixedRate(() -> {
-            try {
-                if (TICK_REGISTERED.get()) {
-                    enqueueExpired(Instant.now());
-                } else {
-                    expireNow(Instant.now());
-                }
-            } catch (Throwable t) {
-                LOGGER.error("Failed to process temporary moderation expirations", t);
-            }
-        }, 10, 10, TimeUnit.SECONDS);
-    }
+    private static final Object SCHEDULER_OWNER = new Object();
+    private static final Duration EXPIRATION_INTERVAL = Duration.ofSeconds(1);
+    private static final Map<UdpConnection, ConnectionMute> CONNECTION_MUTES = new IdentityHashMap<>();
+    private static final Map<IsoPlayer, Key> UNCONNECTED_MUTES = new IdentityHashMap<>();
+    private static Map<Key, Entry> entries = Map.of();
+    private static Path activeFile;
+    private static boolean stateReadable;
+    private static boolean restorePending;
+    private static boolean running;
+    private static Instant pendingExpiration;
+    private static ScheduledTask expeditedExpiration;
 
     private TemporaryModerationUtils() {
         throw new UnsupportedOperationException("Utility class cannot be instantiated");
@@ -103,18 +75,7 @@ public final class TemporaryModerationUtils {
      * @return result of the initial ban action
      */
     public static ModerationResult banPlayer(String username, String reason, Duration duration) {
-        if (!isValidDuration(duration)) {
-            return ModerationResult.failure("Duration must be positive");
-        }
-
-        ModerationResult result = ModerationActionUtils.banPlayer(username, reason);
-        String cleanName = normalizeTarget(username);
-        if (result.success() && !cleanName.isEmpty()) {
-            BANS.put(cleanName, new TemporaryEntry(
-                    username.strip(), Instant.now().plus(duration), reason == null ? "" : reason.strip()));
-            saveState();
-        }
-        return result;
+        return ban(Kind.USER, username, reason, duration);
     }
 
     /**
@@ -141,11 +102,7 @@ public final class TemporaryModerationUtils {
      * @return result of the unban action
      */
     public static ModerationResult unbanPlayer(String username) {
-        ModerationResult result = ModerationActionUtils.unbanPlayer(username);
-        if (result.success() && BANS.remove(normalizeTarget(username)) != null) {
-            saveState();
-        }
-        return result;
+        return unban(Kind.USER, username);
     }
 
     /**
@@ -157,18 +114,7 @@ public final class TemporaryModerationUtils {
      * @return result of the initial ban action
      */
     public static ModerationResult banSteamId(String steamId, String reason, Duration duration) {
-        if (!isValidDuration(duration)) {
-            return ModerationResult.failure("Duration must be positive");
-        }
-
-        ModerationResult result = ModerationActionUtils.banSteamId(steamId, reason);
-        String key = normalizeTarget(steamId);
-        if (result.success() && !key.isEmpty()) {
-            STEAM_BANS.put(key, new TemporaryEntry(
-                    steamId.strip(), Instant.now().plus(duration), reason == null ? "" : reason.strip()));
-            saveState();
-        }
-        return result;
+        return ban(Kind.STEAM, steamId, reason, duration);
     }
 
     /**
@@ -195,11 +141,7 @@ public final class TemporaryModerationUtils {
      * @return result of the unban action
      */
     public static ModerationResult unbanSteamId(String steamId) {
-        ModerationResult result = ModerationActionUtils.unbanSteamId(steamId);
-        if (result.success() && STEAM_BANS.remove(normalizeTarget(steamId)) != null) {
-            saveState();
-        }
-        return result;
+        return unban(Kind.STEAM, steamId);
     }
 
     /**
@@ -211,18 +153,7 @@ public final class TemporaryModerationUtils {
      * @return result of the initial ban action
      */
     public static ModerationResult banIp(String ip, String reason, Duration duration) {
-        if (!isValidDuration(duration)) {
-            return ModerationResult.failure("Duration must be positive");
-        }
-
-        ModerationResult result = ModerationActionUtils.banIp(ip, reason);
-        String key = normalizeTarget(ip);
-        if (result.success() && !key.isEmpty()) {
-            IP_BANS.put(key, new TemporaryEntry(
-                    ip.strip(), Instant.now().plus(duration), reason == null ? "" : reason.strip()));
-            saveState();
-        }
-        return result;
+        return ban(Kind.IP, ip, reason, duration);
     }
 
     /**
@@ -247,29 +178,54 @@ public final class TemporaryModerationUtils {
      * @return result of the unban action
      */
     public static ModerationResult unbanIp(String ip) {
-        ModerationResult result = ModerationActionUtils.unbanIp(ip);
-        if (result.success() && IP_BANS.remove(normalizeTarget(ip)) != null) {
-            saveState();
-        }
-        return result;
+        return unban(Kind.IP, ip);
     }
 
     /**
      * Temporarily mutes all chat for a player.
+     * The deadline must still be active when the persisted sanction is applied to the player.
      *
      * @param player   target player
      * @param duration mute duration
      * @return {@code true} if the mute was applied
      */
     public static boolean mutePlayer(IsoPlayer player, Duration duration) {
-        if (!isValidDuration(duration) || player == null || player.getUsername() == null
-                || player.getUsername().isBlank() || !ModerationActionUtils.mutePlayer(player)) {
+        return mutePlayer(player, duration, Instant::now);
+    }
+
+    static synchronized boolean mutePlayer(IsoPlayer player, Duration duration, Supplier<Instant> clock) {
+        Instant expires = expiration(duration, clock);
+        if (!GameServer.server || player == null || expires == null || !ensureState()) {
+            return false;
+        }
+        Key key = key(Kind.MUTE, player.getUsername());
+        UdpConnection connection = PlayerLookupUtils.getConnection(player).orElse(null);
+        if (key == null || (connection == null && (running || !PlayerLookupUtils.isOnline(player)))
+                || (connection != null && !containsSlot(connection, player))) {
+            return false;
+        }
+        Map<Key, Entry> previous = entries;
+        Map<Key, Entry> updated = new LinkedHashMap<>(entries);
+        updated.put(key, new Entry(expires, ""));
+        if (!commit(updated, () -> clock.get().isBefore(expires))) {
             return false;
         }
 
-        MUTES.put(normalizeTarget(player.getUsername()), new TemporaryEntry(
-                player.getUsername().strip(), Instant.now().plus(duration), ""));
-        saveState();
+        Instant appliedAt = clock.get();
+        if (!appliedAt.isBefore(expires)) {
+            // A rename can finish after the deadline even though the forced write finished in time.
+            if (!commit(previous)) {
+                entries = previous;
+                restorePending = true;
+            }
+            return false;
+        }
+        if (connection != null) {
+            refreshMute(connection, appliedAt, false, null);
+        } else if (!player.isAllChatMuted()) {
+            UNCONNECTED_MUTES.put(player, key);
+            player.setAllChatMuted(true);
+        }
         return true;
     }
 
@@ -293,26 +249,23 @@ public final class TemporaryModerationUtils {
      * @return {@code true} if the player was unmuted
      */
     public static boolean unmutePlayer(IsoPlayer player) {
-        if (player == null || !ModerationActionUtils.unmutePlayer(player)) {
-            return false;
-        }
-        if (player.getUsername() != null) {
-            MUTES.remove(normalizeTarget(player.getUsername()));
-            saveState();
-        }
-        return true;
+        return player != null && unmutePlayer(player.getUsername());
     }
 
     /**
      * Removes a temporary mute by username.
      *
      * @param username target username
-     * @return {@code true} if the player was online and unmuted
+     * @return {@code true} if a tracked temporary mute was removed
      */
-    public static boolean unmutePlayer(String username) {
-        return PlayerLookupUtils.getPlayerByUsername(username)
-                .map(TemporaryModerationUtils::unmutePlayer)
-                .orElse(false);
+    public static synchronized boolean unmutePlayer(String username) {
+        Key key = key(Kind.MUTE, username);
+        if (!GameServer.server || key == null || !ensureState() || !entries.containsKey(key)
+                || !commitEntry(key, null)) {
+            return false;
+        }
+        refreshMutes(Instant.now());
+        return true;
     }
 
     /**
@@ -322,8 +275,7 @@ public final class TemporaryModerationUtils {
      * @return expiration instant, or empty when the user has no tracked temporary ban
      */
     public static Optional<Instant> getBanExpiration(String username) {
-        TemporaryEntry entry = BANS.get(normalizeTarget(username));
-        return entry == null ? Optional.empty() : Optional.of(entry.expiresAt());
+        return getExpiration(Kind.USER, username);
     }
 
     /**
@@ -333,8 +285,7 @@ public final class TemporaryModerationUtils {
      * @return expiration instant, or empty when the user has no tracked temporary mute
      */
     public static Optional<Instant> getMuteExpiration(String username) {
-        TemporaryEntry entry = MUTES.get(normalizeTarget(username));
-        return entry == null ? Optional.empty() : Optional.of(entry.expiresAt());
+        return getExpiration(Kind.MUTE, username);
     }
 
     /**
@@ -344,8 +295,7 @@ public final class TemporaryModerationUtils {
      * @return expiration instant, or empty when the SteamID has no tracked temporary ban
      */
     public static Optional<Instant> getSteamBanExpiration(String steamId) {
-        TemporaryEntry entry = STEAM_BANS.get(normalizeTarget(steamId));
-        return entry == null ? Optional.empty() : Optional.of(entry.expiresAt());
+        return getExpiration(Kind.STEAM, steamId);
     }
 
     /**
@@ -355,8 +305,7 @@ public final class TemporaryModerationUtils {
      * @return expiration instant, or empty when the IP has no tracked temporary ban
      */
     public static Optional<Instant> getIpBanExpiration(String ip) {
-        TemporaryEntry entry = IP_BANS.get(normalizeTarget(ip));
-        return entry == null ? Optional.empty() : Optional.of(entry.expiresAt());
+        return getExpiration(Kind.IP, ip);
     }
 
     /**
@@ -366,7 +315,7 @@ public final class TemporaryModerationUtils {
      * @return {@code true} if the ban has not expired
      */
     public static boolean isTemporarilyBanned(String username) {
-        return isActive(BANS, username);
+        return getBanExpiration(username).isPresent();
     }
 
     /**
@@ -376,7 +325,7 @@ public final class TemporaryModerationUtils {
      * @return {@code true} if the mute has not expired
      */
     public static boolean isTemporarilyMuted(String username) {
-        return isActive(MUTES, username);
+        return getMuteExpiration(username).isPresent();
     }
 
     /**
@@ -386,7 +335,7 @@ public final class TemporaryModerationUtils {
      * @return {@code true} if the ban has not expired
      */
     public static boolean isTemporarilySteamBanned(String steamId) {
-        return isActive(STEAM_BANS, steamId);
+        return getSteamBanExpiration(steamId).isPresent();
     }
 
     /**
@@ -396,399 +345,474 @@ public final class TemporaryModerationUtils {
      * @return {@code true} if the ban has not expired
      */
     public static boolean isTemporarilyIpBanned(String ip) {
-        return isActive(IP_BANS, ip);
+        return getIpBanExpiration(ip).isPresent();
     }
 
     /**
-     * Stops the background expiration worker and unregisters listeners.
+     * Loads the current world's sanctions and schedules expiration from the server lifecycle hook.
      */
-    public static void shutdown() {
-        SCHEDULER.shutdownNow();
-        if (TICK_REGISTERED.compareAndSet(true, false)) {
-            EventManager.unregister(TICK_LISTENER);
+    public static synchronized void startServer() {
+        if (running || !GameServer.server) {
+            return;
         }
-        if (LOGIN_REGISTERED.compareAndSet(true, false)) {
-            EventManager.unregister(LOGIN_LISTENER);
+        ensureState();
+        Path legacy = ConfigManager.resolvePath("avrix-api", "temporary-moderation.properties");
+        if (Files.exists(legacy)) {
+            LOGGER.warn("Legacy sanctions at '{}' have no ownership or world metadata and require manual review",
+                    legacy);
         }
-        PENDING_TASKS.clear();
-        PENDING_EXPIRATIONS.clear();
-        BANS.clear();
-        STEAM_BANS.clear();
-        IP_BANS.clear();
-        MUTES.clear();
+        Scheduler.get().runRepeatingOnTick(SCHEDULER_OWNER, Duration.ZERO, EXPIRATION_INTERVAL,
+                TemporaryModerationUtils::tick);
+        running = true;
     }
 
     /**
-     * Scans for expired entries and schedules their cleanup.
+     * Cancels expiration processing and releases in-memory state when the runtime stops.
+     */
+    public static synchronized void shutdown() {
+        if (running) {
+            Scheduler.get().cancelAll(SCHEDULER_OWNER);
+        }
+        running = false;
+        if (restorePending) {
+            commit(entries);
+        }
+        releaseMutes();
+        entries = Map.of();
+        activeFile = null;
+        stateReadable = false;
+        restorePending = false;
+        pendingExpiration = null;
+        expeditedExpiration = null;
+    }
+
+    /**
+     * Checks admission from the server connection lifecycle hook.
      *
-     * @param now comparison instant
+     * @param connection connection with resolved login identifiers
+     * @param username account name for the connecting slot
+     * @return ban reason, or empty when no temporary ban applies
      */
-    static void enqueueExpired(Instant now) {
-        enqueueExpired(now, "ban", BANS, TemporaryModerationUtils::expireBan);
-        enqueueExpired(now, "steamban", STEAM_BANS, TemporaryModerationUtils::expireSteamBan);
-        enqueueExpired(now, "ipban", IP_BANS, TemporaryModerationUtils::expireIpBan);
-
-        for (Map.Entry<String, TemporaryEntry> entry : MUTES.entrySet()) {
-            if (entry.getValue().isExpired(now) && PENDING_EXPIRATIONS.add("mute:" + entry.getKey())) {
-                TemporaryEntry value = entry.getValue();
-                PENDING_TASKS.offer(() -> {
-                    try {
-                        expireMute(entry.getKey(), value);
-                    } finally {
-                        PENDING_EXPIRATIONS.remove("mute:" + entry.getKey());
-                    }
-                });
-            }
+    public static synchronized Optional<String> admissionRejection(UdpConnection connection, String username) {
+        if (!running || connection == null) {
+            return Optional.empty();
         }
+        Instant now = Instant.now();
+        Entry usernameBan = activeAccountEntry(Kind.USER, username, now, true);
+        if (usernameBan != null) {
+            return Optional.of(usernameBan.reason());
+        }
+        if (!SteamUtils.isSteamModeEnabled()) {
+            return Optional.ofNullable(activeEntry(key(Kind.IP, connection.getIP()), now, true)).map(Entry::reason);
+        }
+        Entry steamBan = activeEntry(key(Kind.STEAM, Long.toUnsignedString(connection.getSteamId())), now, true);
+        return Optional.ofNullable(steamBan != null
+                ? steamBan : activeEntry(key(Kind.STEAM, Long.toUnsignedString(connection.getOwnerId())), now, true))
+                .map(Entry::reason);
     }
 
     /**
-     * Enqueues expired entries from a ban map.
+     * Updates the all-chat flag when a server player slot is added or removed.
      *
-     * @param now      comparison instant
-     * @param prefix   pending key prefix
-     * @param entries  entry map
-     * @param expirer  expiration action
+     * @param connection connection whose slot membership changed
      */
-    private static void enqueueExpired(
-            Instant now,
-            String prefix,
-            Map<String, TemporaryEntry> entries,
-            BiConsumer<String, TemporaryEntry> expirer
-    ) {
-        for (Map.Entry<String, TemporaryEntry> entry : entries.entrySet()) {
-            String pendingKey = prefix + ":" + entry.getKey();
-            if (entry.getValue().isExpired(now) && PENDING_EXPIRATIONS.add(pendingKey)) {
-                TemporaryEntry value = entry.getValue();
-                PENDING_TASKS.offer(() -> {
-                    try {
-                        expirer.accept(entry.getKey(), value);
-                    } finally {
-                        PENDING_EXPIRATIONS.remove(pendingKey);
-                    }
-                });
-            }
+    public static synchronized void onSlotsChanged(UdpConnection connection) {
+        if (running && connection != null) {
+            refreshMute(connection, Instant.now(), true, null);
         }
     }
 
-    /**
-     * Processes a bounded batch of queued expiration tasks.
-     */
+    static synchronized void updatePermanentMute(IsoPlayer player, boolean muted, UdpConnection connection) {
+        UNCONNECTED_MUTES.remove(player);
+        if (connection != null) {
+            ConnectionMute state = CONNECTION_MUTES.get(connection);
+            if (state == null) {
+                boolean previousFlag = connection.isAllChatMuted();
+                boolean external = previousFlag && !ModerationActionUtils.hasMutedSlot(connection, player);
+                state = new ConnectionMute(external, previousFlag);
+                CONNECTION_MUTES.put(connection, state);
+            }
+            state.presented.putIfAbsent(player, player.isAllChatMuted());
+        }
+        player.setAllChatMuted(muted);
+        if (connection != null) {
+            refreshMute(connection, Instant.now(), false, player);
+        }
+    }
+
+    static synchronized void enqueueExpired(Instant now) {
+        // Keep only the cutoff. The scheduled pass evaluates current entries, including renewals.
+        pendingExpiration = now;
+    }
+
     static void processPendingTasks() {
-        Runnable task;
-        int processed = 0;
-        while (processed < 64 && (task = PENDING_TASKS.poll()) != null) {
-            try {
-                task.run();
-            } catch (Throwable t) {
-                LOGGER.error("Failed to process a temporary moderation expiration", t);
+        List<TemporarySanctionExpired> expired;
+        synchronized (TemporaryModerationUtils.class) {
+            Instant cutoff = pendingExpiration;
+            pendingExpiration = null;
+            expired = cutoff == null ? List.of() : expireTrackedSanctions(cutoff);
+        }
+        queueNotifications(expired);
+    }
+
+    static void processExpired(Instant now) {
+        List<TemporarySanctionExpired> expired;
+        synchronized (TemporaryModerationUtils.class) {
+            expired = expireTrackedSanctions(now);
+        }
+        queueNotifications(expired);
+    }
+
+    private static List<TemporarySanctionExpired> expireTrackedSanctions(Instant now) {
+        List<TemporarySanctionExpired> expired = List.of();
+        if (stateReadable && entries.values().stream().anyMatch(entry -> !entry.isActive(now))) {
+            Map<Key, Entry> previous = entries;
+            Map<Key, Entry> remaining = new LinkedHashMap<>(previous);
+            remaining.values().removeIf(entry -> !entry.isActive(now));
+            if (commit(remaining) && EventManager.hasListeners(AvrixEvents.TEMPORARY_SANCTION_EXPIRED)) {
+                Instant processedAt = Instant.now();
+                expired = new ArrayList<>(previous.size() - remaining.size());
+                for (Map.Entry<Key, Entry> record : previous.entrySet()) {
+                    if (!remaining.containsKey(record.getKey())) {
+                        expired.add(TemporarySanctionExpired.from(
+                                record.getKey(), record.getValue().expiresAt(), processedAt));
+                    }
+                }
             }
-            processed++;
+        } else if (restorePending) {
+            commit(entries);
         }
-    }
-
-    /**
-     * Processes expired entries immediately when the tick listener is unavailable.
-     *
-     * @param now comparison instant
-     */
-    private static void expireNow(Instant now) {
-        for (Map.Entry<String, TemporaryEntry> entry : BANS.entrySet()) {
-            if (entry.getValue().isExpired(now)) {
-                expireBan(entry.getKey(), entry.getValue());
-            }
-        }
-        for (Map.Entry<String, TemporaryEntry> entry : STEAM_BANS.entrySet()) {
-            if (entry.getValue().isExpired(now)) {
-                expireSteamBan(entry.getKey(), entry.getValue());
-            }
-        }
-        for (Map.Entry<String, TemporaryEntry> entry : IP_BANS.entrySet()) {
-            if (entry.getValue().isExpired(now)) {
-                expireIpBan(entry.getKey(), entry.getValue());
-            }
-        }
-        for (Map.Entry<String, TemporaryEntry> entry : MUTES.entrySet()) {
-            if (entry.getValue().isExpired(now)) {
-                expireMute(entry.getKey(), entry.getValue());
-            }
-        }
-    }
-
-    /**
-     * Expires one temporary ban.
-     *
-     * @param key   normalized username
-     * @param entry entry snapshot
-     */
-    private static void expireBan(String key, TemporaryEntry entry) {
-        ModerationResult result = ModerationActionUtils.unbanPlayer(entry.target());
-        if (!result.success()) {
-            LOGGER.warn("Failed to expire temporary ban for '{}': {}", entry.target(), result.message());
-            return;
-        }
-
-        if (BANS.remove(key, entry)) {
-            saveState();
-            LOGGER.info("Temporary ban expired for '{}'", entry.target());
-        }
-    }
-
-    /**
-     * Expires one temporary SteamID ban.
-     *
-     * @param key   normalized SteamID
-     * @param entry entry snapshot
-     */
-    private static void expireSteamBan(String key, TemporaryEntry entry) {
-        ModerationResult result = ModerationActionUtils.unbanSteamId(entry.target());
-        if (!result.success()) {
-            LOGGER.warn("Failed to expire temporary SteamID ban for '{}': {}", entry.target(), result.message());
-            return;
-        }
-
-        if (STEAM_BANS.remove(key, entry)) {
-            saveState();
-            LOGGER.info("Temporary SteamID ban expired for '{}'", entry.target());
-        }
-    }
-
-    /**
-     * Expires one temporary IP ban.
-     *
-     * @param key   normalized IP
-     * @param entry entry snapshot
-     */
-    private static void expireIpBan(String key, TemporaryEntry entry) {
-        ModerationResult result = ModerationActionUtils.unbanIp(entry.target());
-        if (!result.success()) {
-            LOGGER.warn("Failed to expire temporary IP ban for '{}': {}", entry.target(), result.message());
-            return;
-        }
-
-        if (IP_BANS.remove(key, entry)) {
-            saveState();
-            LOGGER.info("Temporary IP ban expired for '{}'", entry.target());
-        }
-    }
-
-    /**
-     * Expires one temporary mute.
-     *
-     * @param key   normalized username
-     * @param entry entry snapshot
-     */
-    private static void expireMute(String key, TemporaryEntry entry) {
-        PlayerLookupUtils.getPlayerByUsername(entry.target())
-                .ifPresent(ModerationActionUtils::unmutePlayer);
-        if (MUTES.remove(key, entry)) {
-            saveState();
-            LOGGER.info("Temporary mute expired for '{}'", entry.target());
-        }
-    }
-
-    /**
-     * Reapplies an active temporary mute when a player connects.
-     *
-     * @param player connected player
-     */
-    private static void applyMuteOnLogin(IsoPlayer player) {
-        if (player == null || player.getUsername() == null) {
-            return;
-        }
-
-        String key = normalizeTarget(player.getUsername());
-        TemporaryEntry entry = MUTES.get(key);
-        if (entry == null) {
-            return;
-        }
-        if (entry.isExpired(Instant.now())) {
-            MUTES.remove(key, entry);
-            saveState();
-            return;
-        }
-        ModerationActionUtils.setMuted(player, true);
-    }
-
-    /**
-     * Registers tick and login listeners.
-     */
-    private static void registerListeners() {
+        // Expiration follows the durable timestamp even when cleaning up the file fails.
         try {
-            EventManager.register(TICK_LISTENER);
-            TICK_REGISTERED.set(true);
-        } catch (Throwable t) {
-            LOGGER.warn("Failed to register temporary moderation tick listener; using scheduler fallback", t);
+            refreshMutes(now);
+        } catch (RuntimeException ex) {
+            LOGGER.error("Could not refresh temporary mutes after checking expiration", ex);
         }
-        try {
-            EventManager.register(LOGIN_LISTENER);
-            LOGIN_REGISTERED.set(true);
-        } catch (Throwable t) {
-            LOGGER.warn("Failed to register temporary moderation login listener", t);
-        }
+        return expired;
     }
 
-    /**
-     * Checks whether a tracked entry is still active.
-     *
-     * @param entries  entry map
-     * @param username target username
-     * @return {@code true} if an active entry exists
-     */
-    private static boolean isActive(Map<String, TemporaryEntry> entries, String username) {
-        TemporaryEntry entry = entries.get(normalizeTarget(username));
-        return entry != null && !entry.isExpired(Instant.now());
-    }
-
-    /**
-     * Validates a temporary action duration.
-     *
-     * @param duration requested duration
-     * @return {@code true} if the duration is positive
-     */
-    private static boolean isValidDuration(Duration duration) {
-        return duration != null && !duration.isZero() && !duration.isNegative();
-    }
-
-    /**
-     * Normalizes a username for case-insensitive tracking.
-     *
-     * @param username raw username
-     * @return normalized key, or an empty string
-     */
-    private static String normalizeTarget(String username) {
-        return username == null ? "" : username.strip().toLowerCase(Locale.ROOT);
-    }
-
-    /**
-     * Loads persisted temporary moderation entries.
-     */
-    private static synchronized void loadState() {
-        Path stateFile = stateFile();
-        if (!Files.isRegularFile(stateFile)) {
-            return;
-        }
-
-        Properties properties = new Properties();
-        try (InputStream input = Files.newInputStream(stateFile)) {
-            properties.load(input);
-            loadEntries(properties, "ban", BANS);
-            loadEntries(properties, "steamban", STEAM_BANS);
-            loadEntries(properties, "ipban", IP_BANS);
-            loadEntries(properties, "mute", MUTES);
-        } catch (IOException | RuntimeException ex) {
-            LOGGER.error("Failed to load temporary moderation state from '{}'", stateFile, ex);
+    private static void publishExpirations(List<TemporarySanctionExpired> expired) {
+        for (TemporarySanctionExpired context : expired) {
+            EventManager.publish(AvrixEvents.TEMPORARY_SANCTION_EXPIRED, context);
         }
     }
 
-    /**
-     * Loads a group of persisted entries.
-     *
-     * @param properties state properties
-     * @param prefix     entry prefix
-     * @param target     destination map
-     */
-    private static void loadEntries(Properties properties, String prefix, Map<String, TemporaryEntry> target) {
-        for (int index = 0; ; index++) {
-            String key = prefix + "." + index + ".";
-            String username = properties.getProperty(key + "target");
-            if (username == null) {
+    private static void queueNotifications(List<TemporarySanctionExpired> expired) {
+        if (!expired.isEmpty()) {
+            Scheduler.get().runNextTick(SCHEDULER_OWNER, () -> publishExpirations(expired));
+        }
+    }
+
+    private static void tick() {
+        List<TemporarySanctionExpired> expired;
+        synchronized (TemporaryModerationUtils.class) {
+            if (expeditedExpiration != null) {
+                expeditedExpiration.cancel();
+                expeditedExpiration = null;
+            }
+            if (!running || !ensureState()) {
                 return;
             }
+            expired = expireTrackedSanctions(Instant.now());
+        }
+        publishExpirations(expired);
+    }
 
-            String expiration = properties.getProperty(key + "expires");
-            if (expiration == null) {
+    private static void requestExpiration() {
+        if (expeditedExpiration == null) {
+            // Login hooks may observe an expired record before the periodic pass.
+            try {
+                expeditedExpiration = Scheduler.get().runNextTick(SCHEDULER_OWNER, TemporaryModerationUtils::tick);
+            } catch (RejectedExecutionException ex) {
+                LOGGER.debug("Could not request an expedited expiration pass during shutdown", ex);
+            }
+        }
+    }
+
+    private static synchronized ModerationResult ban(Kind kind, String target, String reason, Duration duration) {
+        Instant expires = expiration(duration);
+        Key key = key(kind, target);
+        if (expires == null || key == null) {
+            return ModerationResult.failure("Invalid ban target or duration");
+        }
+        if (!running || !GameServer.server || !ensureState()) {
+            return ModerationResult.failure("Temporary moderation is unavailable");
+        }
+        String rejection = ModerationActionUtils.validateBan(kind, target.strip());
+        if (rejection != null) {
+            return ModerationResult.failure(rejection);
+        }
+        Entry entry = new Entry(expires, reason == null ? "" : reason.strip());
+        if (!commitEntry(key, entry)) {
+            return ModerationResult.failure("Could not save temporary ban");
+        }
+        if (entry.isActive(Instant.now())) {
+            ModerationActionUtils.disconnectBannedSessions(kind, key.target(), entry.reason());
+        }
+        return ModerationResult.success("Temporary ban set for " + target.strip());
+    }
+
+    private static synchronized ModerationResult unban(Kind kind, String target) {
+        Key key = key(kind, target);
+        if (!GameServer.server || key == null || !ensureState() || !entries.containsKey(key)) {
+            return ModerationResult.failure("No owned temporary ban for this target");
+        }
+        return commitEntry(key, null)
+                ? ModerationResult.success("Temporary ban removed for " + target.strip())
+                : ModerationResult.failure("Could not save removal of temporary ban");
+    }
+
+    private static void refreshMutes(Instant now) {
+        UNCONNECTED_MUTES.entrySet().removeIf(record -> {
+            Entry entry = entries.get(record.getValue());
+            if (entry != null && entry.isActive(now)) {
+                return false;
+            }
+            record.getKey().setAllChatMuted(false);
+            return true;
+        });
+        Iterator<Map.Entry<UdpConnection, ConnectionMute>> tracked = CONNECTION_MUTES.entrySet().iterator();
+        while (tracked.hasNext()) {
+            Map.Entry<UdpConnection, ConnectionMute> record = tracked.next();
+            if (reconcileMute(record.getKey(), record.getValue(), now, false, null) == null) {
+                tracked.remove();
+            }
+        }
+    }
+
+    private static void releaseMutes() {
+        UNCONNECTED_MUTES.keySet().forEach(player -> player.setAllChatMuted(false));
+        UNCONNECTED_MUTES.clear();
+        CONNECTION_MUTES.forEach((connection, state) -> reconcileMute(connection, state, null, false, null));
+        CONNECTION_MUTES.clear();
+    }
+
+    private static void refreshMute(UdpConnection connection, Instant now, boolean expedite, IsoPlayer changed) {
+        ConnectionMute state = reconcileMute(connection, CONNECTION_MUTES.get(connection), now, expedite, changed);
+        if (state == null) {
+            CONNECTION_MUTES.remove(connection);
+        } else {
+            CONNECTION_MUTES.put(connection, state);
+        }
+    }
+
+    private static ConnectionMute reconcileMute(
+            UdpConnection connection, ConnectionMute state, Instant now, boolean expedite, IsoPlayer changed
+    ) {
+        if (connection.players == null) {
+            return null;
+        }
+        boolean oldFlag = connection.isAllChatMuted();
+        int personalMutes = 0;
+        boolean nativeMute = false;
+        int first = -1;
+        int mutedSlot = -1;
+        IsoPlayer[] slots = connection.players;
+        for (int index = 0; index < slots.length; index++) {
+            IsoPlayer player = slots[index];
+            if (player == null) {
                 continue;
             }
-            try {
-                TemporaryEntry entry = new TemporaryEntry(
-                        username,
-                        Instant.parse(expiration),
-                        properties.getProperty(key + "reason", "")
-                );
-                target.put(normalizeTarget(username), entry);
-            } catch (RuntimeException ex) {
-                LOGGER.warn("Ignoring invalid temporary moderation entry for '{}'", username, ex);
+            if (first < 0) {
+                first = index;
+            }
+            boolean permanent = player.isAllChatMuted();
+            nativeMute |= permanent;
+            boolean temporary = now != null
+                    && activeAccountEntry(Kind.MUTE, player.getUsername(), now, expedite) != null;
+            if (permanent || temporary) {
+                personalMutes |= 1 << index;
+                mutedSlot = index;
             }
         }
-    }
-
-    /**
-     * Persists all temporary moderation entries.
-     */
-    private static synchronized void saveState() {
-        Properties properties = new Properties();
-        writeEntries(properties, "ban", BANS);
-        writeEntries(properties, "steamban", STEAM_BANS);
-        writeEntries(properties, "ipban", IP_BANS);
-        writeEntries(properties, "mute", MUTES);
-
-        Path stateFile = stateFile();
-        try {
-            Path parent = stateFile.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Path temporary = Files.createTempFile(parent, "avrix-temporary-moderation-", ".tmp");
-            try {
-                try (OutputStream output = Files.newOutputStream(temporary)) {
-                    properties.store(output, "Avrix temporary moderation state");
-                }
-                try {
-                    Files.move(temporary, stateFile,
-                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException ex) {
-                    Files.move(temporary, stateFile, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
-        } catch (IOException ex) {
-            LOGGER.error("Failed to save temporary moderation state to '{}'", stateFile, ex);
+        if (state == null && !oldFlag && mutedSlot < 0 && changed == null) {
+            return null;
         }
+        if (state == null) {
+            state = new ConnectionMute(oldFlag && !nativeMute, oldFlag);
+        } else if (oldFlag != state.projected) {
+            // An unaccounted change can only be observed when the game's shared bit actually changes.
+            state.external = oldFlag && !nativeMute;
+        }
+        boolean effective = state.external || mutedSlot >= 0;
+        state.projected = effective;
+        if (oldFlag != effective) {
+            connection.setAllChatMuted(effective);
+        }
+        if (first < 0) {
+            return null;
+        }
+        int representative = mutedSlot >= 0 ? mutedSlot : first;
+        boolean forceAggregate = oldFlag != effective || (expedite && effective);
+        boolean allSent = syncMuteProjection(connection, state, changed, personalMutes, representative,
+                effective, forceAggregate);
+        return effective || !allSent ? state : null;
     }
 
-    private static Path stateFile() {
-        return ConfigManager.resolvePath("avrix-api", "temporary-moderation.properties");
-    }
-
-    /**
-     * Writes a group of entries into the state properties.
-     *
-     * @param properties state properties
-     * @param prefix     entry prefix
-     * @param entries    source map
-     */
-    private static void writeEntries(
-            Properties properties, String prefix, Map<String, TemporaryEntry> entries
+    private static boolean syncMuteProjection(
+            UdpConnection connection, ConnectionMute state, IsoPlayer changed, int personalMutes,
+            int representative, boolean effective, boolean forceAggregate
     ) {
-        int index = 0;
-        for (TemporaryEntry entry : entries.values()) {
-            String key = prefix + "." + index + ".";
-            properties.setProperty(key + "target", entry.target());
-            properties.setProperty(key + "expires", entry.expiresAt().toString());
-            properties.setProperty(key + "reason", entry.reason());
-            index++;
+        boolean sendAggregate = state.aggregatePending || forceAggregate;
+        boolean allSent = true;
+        state.presented.keySet().removeIf(player -> !containsSlot(connection, player));
+        IsoPlayer[] slots = connection.players;
+        for (int index = 0; index < slots.length; index++) {
+            IsoPlayer player = slots[index];
+            if (player == null) {
+                continue;
+            }
+            boolean personal = (personalMutes & (1 << index)) != 0;
+            boolean desired = index == representative ? effective : personal;
+            boolean dirty = player == changed
+                    || state.presented.getOrDefault(player, player.isAllChatMuted()) != desired;
+            if (index == representative) {
+                sendAggregate |= dirty;
+            } else if (dirty) {
+                boolean sent = reportMute(state, connection, player, desired);
+                allSent &= sent;
+                sendAggregate |= sent;
+            }
+        }
+        // The last ChangePlayerStats also sets GameClient.allChatMuted for the entire connection.
+        state.aggregatePending = sendAggregate && !reportMute(state, connection, slots[representative], effective);
+        return allSent && !state.aggregatePending;
+    }
+
+    private static boolean reportMute(ConnectionMute state, UdpConnection connection, IsoPlayer player, boolean muted) {
+        if (!ModerationActionUtils.syncPlayerStats(player, connection, muted)) {
+            return false;
+        }
+        state.presented.put(player, muted);
+        return true;
+    }
+
+    private static boolean containsSlot(UdpConnection connection, IsoPlayer target) {
+        if (connection.players != null) {
+            for (IsoPlayer player : connection.players) {
+                if (player == target) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static synchronized Optional<Instant> getExpiration(Kind kind, String target) {
+        Entry entry = activeEntry(kind, target, Instant.now());
+        return entry == null ? Optional.empty() : Optional.of(entry.expiresAt());
+    }
+
+    private static Entry activeEntry(Kind kind, String target, Instant now) {
+        return activeEntry(key(kind, target), now, false);
+    }
+
+    private static Entry activeAccountEntry(Kind kind, String target, Instant now, boolean expedite) {
+        if (entries.isEmpty()) {
+            return null;
+        }
+        String identity = ModerationActionUtils.accountKey(target);
+        return identity == null ? null : activeEntry(new Key(kind, identity), now, expedite);
+    }
+
+    private static Entry activeEntry(Key key, Instant now, boolean expedite) {
+        Entry entry = key == null ? null : entries.get(key);
+        if (entry == null || entry.isActive(now)) {
+            return entry;
+        }
+        if (expedite) {
+            requestExpiration();
+        }
+        return null;
+    }
+
+    private static Key key(Kind kind, String target) {
+        String normalized = TemporarySanctionStore.canonicalTarget(kind, target);
+        return normalized == null ? null : new Key(kind, normalized);
+    }
+
+    private static Instant expiration(Duration duration) {
+        return expiration(duration, Instant::now);
+    }
+
+    private static Instant expiration(Duration duration, Supplier<Instant> clock) {
+        if (duration == null || duration.isZero() || duration.isNegative()) {
+            return null;
+        }
+        try {
+            return clock.get().plus(duration);
+        } catch (DateTimeException | ArithmeticException ex) {
+            LOGGER.debug("Temporary moderation duration is out of range", ex);
+            return null;
         }
     }
 
-    /**
-     * Temporary moderation entry.
-     *
-     * @param target    original username
-     * @param expiresAt expiration instant
-     * @param reason    configured reason
-     */
-    private record TemporaryEntry(String target, Instant expiresAt, String reason) {
+    private static boolean ensureState() {
+        Path file = stateFile();
+        if (!file.equals(activeFile)) {
+            if (restorePending) {
+                commit(entries);
+            }
+            entries = Map.of();
+            releaseMutes();
+            stateReadable = false;
+            restorePending = false;
+            activeFile = file;
+        }
+        if (!stateReadable) {
+            try {
+                entries = TemporarySanctionStore.read(file);
+                stateReadable = true;
+            } catch (IOException | RuntimeException ex) {
+                LOGGER.error("Could not load temporary moderation state from '{}'", file, ex);
+            }
+        }
+        return stateReadable;
+    }
 
-        /**
-         * Checks whether this entry has expired.
-         *
-         * @param now comparison instant
-         * @return {@code true} if the expiration time is not in the future
-         */
-        private boolean isExpired(Instant now) {
-            return !expiresAt.isAfter(now);
+    static Path stateFile() {
+        String scope = GameServer.serverName + '\0' + Core.gameSaveWorld;
+        UUID id = UUID.nameUUIDFromBytes(scope.getBytes(StandardCharsets.UTF_8));
+        return ConfigManager.resolvePath("avrix-api", "temporary-moderation-" + id + ".properties");
+    }
+
+    private static boolean commitEntry(Key key, Entry entry) {
+        Map<Key, Entry> updated = new LinkedHashMap<>(entries);
+        if (entry == null) {
+            updated.remove(key);
+        } else {
+            updated.put(key, entry);
+        }
+        return commit(updated);
+    }
+
+    private static boolean commit(Map<Key, Entry> updated) {
+        return commit(updated, () -> true);
+    }
+
+    private static boolean commit(Map<Key, Entry> updated, BooleanSupplier readyToReplace) {
+        try {
+            if (!TemporarySanctionStore.write(activeFile, updated, readyToReplace)) {
+                return false;
+            }
+            entries = updated;
+            restorePending = false;
+            return true;
+        } catch (IOException | RuntimeException ex) {
+            LOGGER.error("Could not save temporary moderation state to '{}'", activeFile, ex);
+            return false;
+        }
+    }
+
+    private static final class ConnectionMute {
+        private final Map<IsoPlayer, Boolean> presented = new IdentityHashMap<>();
+        private boolean external;
+        private boolean projected;
+        private boolean aggregatePending;
+
+        private ConnectionMute(boolean external, boolean projected) {
+            this.external = external;
+            this.projected = projected;
         }
     }
 }

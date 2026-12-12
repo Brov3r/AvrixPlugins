@@ -40,7 +40,11 @@ public class LuaRequireMixin {
     private static void interceptRequire(String moduleName, CallbackInfoReturnable<Object> callback) {
         Optional<LuaScriptResult> result = LuaScriptLoader.tryRequire(moduleName);
         if (result.isPresent()) {
-            callback.setReturnValue(result.get().value());
+            LuaScriptResult loadResult = result.get();
+            if (!loadResult.isSuccess()) {
+                throw new IllegalStateException(loadResult.error().getMessage(), loadResult.error());
+            }
+            callback.setReturnValue(loadResult.value());
         }
     }
 }
