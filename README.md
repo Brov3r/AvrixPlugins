@@ -8,12 +8,15 @@
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Gradle" src="https://img.shields.io/badge/Gradle-9.9.3-02303A">
     <img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Brov3r/AvrixPlugins/codeql.yml?label=CodeQL">
+    <a href="https://github.com/Brov3r/AvrixPlugins/actions/workflows/gradle.yml"><img alt="Gradle CI" src="https://img.shields.io/github/actions/workflow/status/Brov3r/AvrixPlugins/gradle.yml?branch=main&amp;label=Gradle%20CI"></a>
     <img alt="License" src="https://img.shields.io/github/license/Brov3r/AvrixPlugins">
 </p>
 
 Monorepo for [Avrix](https://github.com/Brov3r/Avrix) plugins for Project Zomboid. Every plugin is a separate Gradle
 module with its own name, version, metadata and artifact, while build conventions, dependencies and code-quality checks
 are shared.
+
+<sub>Note: AI tools tools were used in the development of some plugins..</sub>
 
 ## 📦 Plugins
 
