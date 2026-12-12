@@ -1,6 +1,6 @@
 package io.github.brov3r.protegon.modules;
 
-import com.avrix.api.events.DefaultEvents;
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.SubscribeEvent;
 import io.github.brov3r.protegon.Main;
 import io.github.brov3r.protegon.utils.ModuleUtils;
@@ -81,7 +81,7 @@ public class SafehousePrivacyModule extends Module {
      * @param connection disconnected connection
      * @param reason     disconnect reason
      */
-    @SubscribeEvent(custom = "OnClientDisconnect")
+    @SubscribeEvent(AvrixEvents.CLIENT_DISCONNECT)
     public void onClientDisconnect(UdpConnection connection, String reason) {
         forgetConnection(policy, connection);
     }
@@ -113,7 +113,7 @@ public class SafehousePrivacyModule extends Module {
     /**
      * Resyncs known safehouses for every connected client at a bounded interval.
      */
-    @SubscribeEvent(DefaultEvents.ON_TICK)
+    @SubscribeEvent("OnTick")
     public void onTick() {
         if (!isEnabled() || policy == null) {
             return;
@@ -133,7 +133,7 @@ public class SafehousePrivacyModule extends Module {
      * @param player     disconnecting player
      * @param connection disconnecting connection
      */
-    @SubscribeEvent(custom = "OnPlayerDisconnect")
+    @SubscribeEvent(AvrixEvents.PLAYER_DISCONNECT)
     public void onPlayerDisconnect(IsoPlayer player, IConnection connection) {
         SafehousePrivacyPolicy current = policy;
         if (current != null && connection != null) {

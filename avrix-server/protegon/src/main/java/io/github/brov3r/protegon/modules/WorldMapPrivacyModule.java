@@ -1,5 +1,6 @@
 package io.github.brov3r.protegon.modules;
 
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.SubscribeEvent;
 import io.github.brov3r.protegon.Main;
 import io.github.brov3r.protegon.utils.ModuleUtils;
@@ -108,7 +109,7 @@ public class WorldMapPrivacyModule extends Module {
      * @param connection disconnected connection
      * @param reason     disconnect reason
      */
-    @SubscribeEvent(custom = "OnClientDisconnect")
+    @SubscribeEvent(AvrixEvents.CLIENT_DISCONNECT)
     public void onClientDisconnect(UdpConnection connection, String reason) {
         WorldMapPrivacyPolicy current = policy;
         if (current != null && connection != null) {

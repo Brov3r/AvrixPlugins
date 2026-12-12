@@ -61,6 +61,6 @@ class SafehousePrivacyModuleTest {
                 .getMethod("onClientDisconnect", UdpConnection.class, String.class)
                 .getAnnotation(SubscribeEvent.class);
         assertThat(annotation).as("client disconnect handler annotation").isNotNull();
-        assertThat(annotation.custom()).isEqualTo("OnClientDisconnect");
+        assertThat(annotation.value()).isEqualTo("Avrix_ClientDisconnect");
     }
 }

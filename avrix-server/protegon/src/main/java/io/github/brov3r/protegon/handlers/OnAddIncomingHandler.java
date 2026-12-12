@@ -1,7 +1,7 @@
 package io.github.brov3r.protegon.handlers;
 
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.SubscribeEvent;
-import com.avrix.api.network.NetworkEvents;
 import com.avrix.api.network.NetworkSide;
 import com.avrix.api.network.PacketReceivedEvent;
 import io.github.brov3r.protegon.Main;
@@ -35,7 +35,7 @@ public final class OnAddIncomingHandler {
      *
      * @param event packet event published by the Avrix network layer
      */
-    @SubscribeEvent(custom = NetworkEvents.PACKET_RECEIVED)
+    @SubscribeEvent(AvrixEvents.PACKET_RECEIVED)
     public void onPacketReceived(PacketReceivedEvent event) {
         if (event.side() != NetworkSide.SERVER) {
             return;

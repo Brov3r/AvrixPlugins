@@ -1,5 +1,6 @@
 package io.github.brov3r.protegon.modules;
 
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.PzEventBridge;
 import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.utils.PlayerLookupUtils;
@@ -61,7 +62,7 @@ public class VpnModule extends Module {
      * @param player     fully connected player
      * @param connection network connection owned by the player
      */
-    @SubscribeEvent(custom = "OnPlayerConnected")
+    @SubscribeEvent(AvrixEvents.PLAYER_CONNECTED)
     public void onPlayerConnected(IsoPlayer player, UdpConnection connection) {
         if (player == null || connection == null || !connection.isFullyConnected()) {
             return;
@@ -125,7 +126,7 @@ public class VpnModule extends Module {
      * @param connection disconnected connection
      * @param reason     disconnect reason
      */
-    @SubscribeEvent(custom = "OnClientDisconnect")
+    @SubscribeEvent(AvrixEvents.CLIENT_DISCONNECT)
     public void onClientDisconnect(UdpConnection connection, String reason) {
         CHECKED_CONNECTIONS.forget(connection);
     }
@@ -234,7 +235,7 @@ public class VpnModule extends Module {
      *
      * @param action action to execute
      */
-    @SubscribeEvent(custom = THREAD_HANDOFF_EVENT)
+    @SubscribeEvent(THREAD_HANDOFF_EVENT)
     public void onThreadHandoff(Runnable action) {
         if (action == null) {
             return;

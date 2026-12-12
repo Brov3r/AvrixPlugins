@@ -1,6 +1,5 @@
 package io.github.brov3r.protegon.modules;
 
-import com.avrix.api.events.DefaultEvents;
 import com.avrix.api.events.SubscribeEvent;
 import io.github.brov3r.protegon.Main;
 import io.github.brov3r.protegon.utils.ModuleUtils;
@@ -70,7 +69,7 @@ public class JoinPrivacyGuardModule extends Module {
      * queried again. This sweep also releases knowledge of vehicles that are never queried
      * again, so a server with many short-lived vehicle identifiers does not grow forever.</p>
      */
-    @SubscribeEvent(DefaultEvents.ON_TICK)
+    @SubscribeEvent("OnTick")
     public void onTick() {
         JoinPrivacyGuardPolicy current = policy;
         if (current == null || !isEnabled()) {
