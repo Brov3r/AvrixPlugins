@@ -1,6 +1,5 @@
 package io.github.brov3r.richmessages.message;
 
-import com.avrix.api.events.DefaultEvents;
 import com.avrix.api.events.SubscribeEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,7 +10,7 @@ import zombie.network.ServerOptions;
  *
  * <p>{@link ServerOptions} must not be touched during plugin initialization: its static
  * initializer uses the game random source, which is not ready that early. Deferring to
- * {@link DefaultEvents#ON_SERVER_STARTED} keeps the plugin load safe.</p>
+ * {@link #onServerStarted() OnServerStarted} keeps the plugin load safe.</p>
  */
 public final class VanillaDeathAnnouncement {
     private static final Logger LOGGER = LoggerFactory.getLogger(VanillaDeathAnnouncement.class);
@@ -31,7 +30,7 @@ public final class VanillaDeathAnnouncement {
     /**
      * Disables the vanilla death announcement after the server is ready.
      */
-    @SubscribeEvent(DefaultEvents.ON_SERVER_STARTED)
+    @SubscribeEvent("OnServerStarted")
     public void onServerStarted() {
         if (!suppress || suppressed) {
             return;

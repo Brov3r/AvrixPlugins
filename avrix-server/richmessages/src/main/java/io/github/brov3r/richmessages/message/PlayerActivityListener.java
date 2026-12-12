@@ -1,6 +1,6 @@
 package io.github.brov3r.richmessages.message;
 
-import com.avrix.api.events.DefaultEvents;
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.SubscribeEvent;
 import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
@@ -26,7 +26,7 @@ public final class PlayerActivityListener {
      *
      * @param player connected player
      */
-    @SubscribeEvent(custom = PlayerEventNames.PLAYER_CONNECTED)
+    @SubscribeEvent(AvrixEvents.PLAYER_CONNECTED)
     public void onPlayerConnected(IsoPlayer player) {
         messages.handleConnected(player);
     }
@@ -36,7 +36,7 @@ public final class PlayerActivityListener {
      *
      * @param player disconnecting player
      */
-    @SubscribeEvent(custom = PlayerEventNames.PLAYER_DISCONNECT)
+    @SubscribeEvent(AvrixEvents.PLAYER_DISCONNECT)
     public void onPlayerDisconnected(IsoPlayer player) {
         messages.handleDisconnected(player);
     }
@@ -49,7 +49,7 @@ public final class PlayerActivityListener {
      * @param weapon   weapon used for the hit
      * @param damage   damage amount dealt by the hit
      */
-    @SubscribeEvent(DefaultEvents.ON_WEAPON_HIT_CHARACTER)
+    @SubscribeEvent("OnWeaponHitCharacter")
     public void onWeaponHitCharacter(IsoGameCharacter attacker, IsoGameCharacter victim, HandWeapon weapon,
             float damage) {
         messages.recordWeaponHit(attacker, victim);
@@ -62,7 +62,7 @@ public final class PlayerActivityListener {
      * @param damageType game damage type such as {@code FIRE} or {@code FALLDOWN}
      * @param damage     damage amount
      */
-    @SubscribeEvent(DefaultEvents.ON_PLAYER_GET_DAMAGE)
+    @SubscribeEvent("OnPlayerGetDamage")
     public void onPlayerGetDamage(IsoGameCharacter victim, String damageType, float damage) {
         messages.recordDamage(victim, damageType);
     }
@@ -72,7 +72,7 @@ public final class PlayerActivityListener {
      *
      * @param character dead character
      */
-    @SubscribeEvent(DefaultEvents.ON_CHARACTER_DEATH)
+    @SubscribeEvent("OnCharacterDeath")
     public void onCharacterDeath(IsoGameCharacter character) {
         messages.handleDeath(character);
     }

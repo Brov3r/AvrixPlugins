@@ -1,6 +1,6 @@
 package io.github.brov3r.richmessages.message;
 
-import com.avrix.api.events.DefaultEvents;
+import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.utils.ChatMessageUtils;
 import com.avrix.api.utils.PlayerLookupUtils;
@@ -58,7 +58,7 @@ public final class AdvertisementScheduler {
     /**
      * Restarts the initial delay when the server becomes ready.
      */
-    @SubscribeEvent(DefaultEvents.ON_SERVER_STARTED)
+    @SubscribeEvent("OnServerStarted")
     public void onServerStarted() {
         resetTimer(settings.initialDelaySeconds());
     }
@@ -68,7 +68,7 @@ public final class AdvertisementScheduler {
      *
      * @param player joining player
      */
-    @SubscribeEvent(custom = PlayerEventNames.PLAYER_CONNECTED)
+    @SubscribeEvent(AvrixEvents.PLAYER_CONNECTED)
     public void onPlayerConnected(IsoPlayer player) {
         if (onlinePlayers.getAsInt() <= 1) {
             resetTimer(settings.initialDelaySeconds());
@@ -80,7 +80,7 @@ public final class AdvertisementScheduler {
      *
      * @param tick current game tick
      */
-    @SubscribeEvent(DefaultEvents.ON_TICK)
+    @SubscribeEvent("OnTick")
     public void onTick(long tick) {
         if (!settings.enabled() || settings.messages().isEmpty()) {
             return;
