@@ -3,7 +3,7 @@
 </div>
 
 <p align="center">
-    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.6.2-red">
+    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.7.0-red">
     <img alt="Project Zomboid" src="https://img.shields.io/badge/Project_Zomboid-42.22.2-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Gradle" src="https://img.shields.io/badge/Gradle-9.9.3-02303A">
@@ -25,18 +25,15 @@ See the full plugin catalog at [brov3r.github.io/AvrixPlugins](https://brov3r.gi
 |:---|:---|
 | **[Java](https://adoptium.net/temurin/releases/?version=25)** | 25 |
 | **[Gradle](https://gradle.org/)** | Bundled wrapper — `./gradlew` or `.\gradlew.bat` |
-| **Runtime JARs** | [`Avrix-Loader`](https://github.com/Brov3r/Avrix/releases) and [`projectzomboid`](https://store.steampowered.com/app/108600/Project_Zomboid/), placed in the root `libs/` directory |
-
-```text
-libs/
-├── Avrix-Loader-X.X.X.jar
-└── projectzomboid-X.X.X.jar
-```
+| **Avrix Loader** | Gradle downloads `com.github.Brov3r:Avrix:v2.7.0` from [JitPack](https://jitpack.io/#Brov3r/Avrix/v2.7.0) |
+| **Project Zomboid JAR** | Copy the JAR from a local [Project Zomboid](https://store.steampowered.com/app/108600/Project_Zomboid/) installation into the root `libs/` directory as `projectzomboid.jar` or `projectzomboid-X.X.X.jar` |
 
 > [!IMPORTANT]
-> These JARs are runtime-provided and ignored by Git. Download Avrix Loader from its GitHub Releases, and copy
-> `projectzomboid-X.X.X.jar` from a local Project Zomboid installation. A clean clone will not compile until both
-> files are present.
+> A clean clone needs the local game JAR, which is ignored by Git. The root build uses Avrix and the game JAR
+> to compile plugins and run tests. Both are provided at runtime and neither is bundled into plugin JARs.
+
+The JitPack artifact already includes Mixin, MixinExtras, ASM and SLF4J. Plugins that use these libraries do not need
+separate dependencies for them.
 
 ## ⚖️ License
 

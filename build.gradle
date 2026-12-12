@@ -3,6 +3,9 @@ plugins {
     id 'com.gradleup.shadow' version '9.6.1' apply false
 }
 
+def avrixLoader = 'com.github.Brov3r:Avrix:v2.7.0'
+def gameJars = fileTree(dir: 'libs', include: ['projectzomboid.jar', 'projectzomboid-*.jar'])
+
 configure(subprojects.findAll { it.buildFile.isFile() }) {
     apply plugin: 'java-library'
     apply plugin: 'checkstyle'
@@ -12,7 +15,7 @@ configure(subprojects.findAll { it.buildFile.isFile() }) {
 
     repositories {
         mavenCentral()
-        // Required by plugin modules that resolve the avrix-api project's LixUI dependency.
+        // Avrix Loader and the avrix-api project's LixUI dependency are published on JitPack.
         maven { url = uri('https://jitpack.io') }
     }
 
@@ -25,8 +28,10 @@ configure(subprojects.findAll { it.buildFile.isFile() }) {
     }
 
     dependencies {
-        compileOnly fileTree(dir: rootProject.file('libs'), include: ['*.jar'])
-        testImplementation fileTree(dir: rootProject.file('libs'), include: ['*.jar'])
+        compileOnly avrixLoader
+        compileOnly gameJars
+        testImplementation avrixLoader
+        testImplementation gameJars
 
         testImplementation platform('org.junit:junit-bom:6.2.0-M1')
         testImplementation 'org.junit.jupiter:junit-jupiter'
