@@ -15,7 +15,9 @@ import java.util.Optional;
  * Distance and radius helpers for Project Zomboid world coordinates and entities.
  * <p>
  * Two-dimensional methods ignore the vertical (floor) coordinate and are the usual
- * choice for gameplay ranges. Three-dimensional methods account for height.
+ * choice for gameplay ranges. Three-dimensional methods account for height. Radius,
+ * nearest-object and sorting queries require finite horizontal coordinates and reject
+ * negative or non-finite radii. Distance ties retain the candidates' iteration order.
  */
 public final class WorldDistanceUtils {
 
@@ -33,7 +35,7 @@ public final class WorldDistanceUtils {
      * @return horizontal distance
      */
     public static float distance2D(float fromX, float fromY, float toX, float toY) {
-        return (float) Math.hypot(toX - fromX, toY - fromY);
+        return (float) Math.hypot((double) toX - fromX, (double) toY - fromY);
     }
 
     /**
@@ -48,16 +50,14 @@ public final class WorldDistanceUtils {
      * @return three-dimensional distance
      */
     public static float distance3D(float fromX, float fromY, float fromZ, float toX, float toY, float toZ) {
-        double dx = toX - fromX;
-        double dy = toY - fromY;
-        double dz = toZ - fromZ;
-        return (float) Math.sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        double dz = (double) toZ - fromZ;
+        return (float) Math.sqrt(squaredDistance2D(fromX, fromY, toX, toY) + dz * dz);
     }
 
     /**
      * Calculates the squared horizontal distance between two points.
      * <p>
-     * Squared distances are cheaper for comparisons and avoid a square root.
+     * The result may overflow to infinity; use {@code isWithinRadius} for range checks.
      *
      * @param fromX first point X
      * @param fromY first point Y
@@ -66,13 +66,11 @@ public final class WorldDistanceUtils {
      * @return squared horizontal distance
      */
     public static float distanceSquared2D(float fromX, float fromY, float toX, float toY) {
-        float dx = toX - fromX;
-        float dy = toY - fromY;
-        return (dx * dx) + (dy * dy);
+        return (float) squaredDistance2D(fromX, fromY, toX, toY);
     }
 
     /**
-     * Calculates the squared three-dimensional distance between two points.
+     * Calculates the squared three-dimensional distance between two points as a float.
      *
      * @param fromX first point X
      * @param fromY first point Y
@@ -83,10 +81,8 @@ public final class WorldDistanceUtils {
      * @return squared three-dimensional distance
      */
     public static float distanceSquared3D(float fromX, float fromY, float fromZ, float toX, float toY, float toZ) {
-        float dx = toX - fromX;
-        float dy = toY - fromY;
-        float dz = toZ - fromZ;
-        return (dx * dx) + (dy * dy) + (dz * dz);
+        double dz = (double) toZ - fromZ;
+        return (float) (squaredDistance2D(fromX, fromY, toX, toY) + dz * dz);
     }
 
     /**
@@ -99,7 +95,7 @@ public final class WorldDistanceUtils {
      * @return Manhattan distance
      */
     public static float distanceManhattan2D(float fromX, float fromY, float toX, float toY) {
-        return Math.abs(toX - fromX) + Math.abs(toY - fromY);
+        return (float) (Math.abs((double) toX - fromX) + Math.abs((double) toY - fromY));
     }
 
     /**
@@ -181,8 +177,8 @@ public final class WorldDistanceUtils {
      * @return {@code true} if both objects are non-null and the distance does not exceed the radius
      */
     public static boolean isWithinRadius(IsoObject from, IsoObject to, float radius) {
-        return from != null && to != null && radius >= 0.0f
-                && distanceSquared2D(from.getX(), from.getY(), to.getX(), to.getY()) <= radius * radius;
+        return from != null && to != null && isValidRadius(radius)
+                && squaredDistance2D(from.getX(), from.getY(), to.getX(), to.getY()) <= (double) radius * radius;
     }
 
     /**
@@ -196,7 +192,7 @@ public final class WorldDistanceUtils {
      * @return {@code true} if the distance does not exceed the radius
      */
     public static boolean isWithinRadius(float fromX, float fromY, float toX, float toY, float radius) {
-        return radius >= 0.0f && distanceSquared2D(fromX, fromY, toX, toY) <= radius * radius;
+        return isValidRadius(radius) && squaredDistance2D(fromX, fromY, toX, toY) <= (double) radius * radius;
     }
 
     /**
@@ -213,19 +209,11 @@ public final class WorldDistanceUtils {
             Collection<T> candidates,
             float radius
     ) {
-        if (center == null || candidates == null || candidates.isEmpty() || radius < 0.0f) {
+        if (center == null || candidates == null || candidates.isEmpty() || !isValidRadius(radius)) {
             return List.of();
         }
 
-        float maxDistanceSquared = radius * radius;
-        List<T> matches = new ArrayList<>();
-        for (T candidate : candidates) {
-            if (candidate != null && distanceSquared2D(center, candidate) <= maxDistanceSquared) {
-                matches.add(candidate);
-            }
-        }
-        matches.sort(distanceComparator(center));
-        return List.copyOf(matches);
+        return sortedWithinDistance(center.getX(), center.getY(), candidates, (double) radius * radius);
     }
 
     /**
@@ -248,21 +236,11 @@ public final class WorldDistanceUtils {
      * @return matching players sorted by distance, or an empty list
      */
     public static List<IsoPlayer> getPlayersWithinRadius(float centerX, float centerY, float radius) {
-        if (radius < 0.0f) {
+        if (!isValidRadius(radius) || !Float.isFinite(centerX) || !Float.isFinite(centerY)) {
             return List.of();
         }
 
-        float maxDistanceSquared = radius * radius;
-        List<IsoPlayer> matches = new ArrayList<>();
-        for (IsoPlayer player : PlayerLookupUtils.getOnlinePlayers()) {
-            if (distanceSquared2D(centerX, centerY, player.getX(), player.getY()) <= maxDistanceSquared) {
-                matches.add(player);
-            }
-        }
-        matches.sort(Comparator.comparingDouble(
-                player -> distanceSquared2D(centerX, centerY, player.getX(), player.getY())
-        ));
-        return List.copyOf(matches);
+        return sortedWithinDistance(centerX, centerY, PlayerLookupUtils.getOnlinePlayers(), (double) radius * radius);
     }
 
     /**
@@ -271,10 +249,10 @@ public final class WorldDistanceUtils {
      * @param origin     comparison origin
      * @param candidates candidate objects
      * @param <T>        candidate type
-     * @return nearest candidate, or empty when no non-null candidate is available
+     * @return nearest candidate with finite horizontal coordinates, or empty when none is available
      */
     public static <T extends IsoObject> Optional<T> getClosest(IsoObject origin, Collection<T> candidates) {
-        return getClosest(origin, candidates, Float.POSITIVE_INFINITY);
+        return closestWithinDistance(origin, candidates, Double.MAX_VALUE);
     }
 
     /**
@@ -291,18 +269,34 @@ public final class WorldDistanceUtils {
             Collection<T> candidates,
             float maxRadius
     ) {
-        if (origin == null || candidates == null || candidates.isEmpty() || maxRadius < 0.0f) {
+        if (!isValidRadius(maxRadius)) {
+            return Optional.empty();
+        }
+        return closestWithinDistance(origin, candidates, (double) maxRadius * maxRadius);
+    }
+
+    private static <T extends IsoObject> Optional<T> closestWithinDistance(
+            IsoObject origin,
+            Collection<T> candidates,
+            double maxDistanceSquared
+    ) {
+        if (origin == null || candidates == null || candidates.isEmpty()) {
             return Optional.empty();
         }
 
-        float maxDistanceSquared = maxRadius * maxRadius;
+        float originX = origin.getX();
+        float originY = origin.getY();
+        if (!Float.isFinite(originX) || !Float.isFinite(originY)) {
+            return Optional.empty();
+        }
+
         T closest = null;
-        float closestDistanceSquared = Float.POSITIVE_INFINITY;
+        double closestDistanceSquared = Double.POSITIVE_INFINITY;
         for (T candidate : candidates) {
             if (candidate == null) {
                 continue;
             }
-            float distanceSquared = distanceSquared2D(origin, candidate);
+            double distanceSquared = squaredDistance2D(originX, originY, candidate.getX(), candidate.getY());
             if (distanceSquared <= maxDistanceSquared && distanceSquared < closestDistanceSquared) {
                 closest = candidate;
                 closestDistanceSquared = distanceSquared;
@@ -338,31 +332,50 @@ public final class WorldDistanceUtils {
      * @param origin     comparison origin
      * @param candidates candidate objects
      * @param <T>        candidate type
-     * @return sorted candidates, or an empty list
+     * @return sorted candidates with finite horizontal coordinates, or an empty list
      */
     public static <T extends IsoObject> List<T> sortByDistance(IsoObject origin, Collection<T> candidates) {
         if (origin == null || candidates == null || candidates.isEmpty()) {
             return List.of();
         }
 
-        List<T> sorted = new ArrayList<>(candidates.size());
-        for (T candidate : candidates) {
-            if (candidate != null) {
-                sorted.add(candidate);
-            }
-        }
-        sorted.sort(distanceComparator(origin));
-        return List.copyOf(sorted);
+        return sortedWithinDistance(origin.getX(), origin.getY(), candidates, Double.MAX_VALUE);
     }
 
-    /**
-     * Builds a comparator that orders objects by horizontal distance from the origin.
-     *
-     * @param origin comparison origin
-     * @param <T>    compared type
-     * @return distance comparator
-     */
-    private static <T extends IsoObject> Comparator<T> distanceComparator(IsoObject origin) {
-        return Comparator.comparingDouble(candidate -> distanceSquared2D(origin, candidate));
+    private static <T extends IsoObject> List<T> sortedWithinDistance(
+            float originX,
+            float originY,
+            Collection<T> candidates,
+            double maxDistanceSquared
+    ) {
+        if (!Float.isFinite(originX) || !Float.isFinite(originY)) {
+            return List.of();
+        }
+
+        List<CandidateDistance<T>> matches = new ArrayList<>();
+        for (T candidate : candidates) {
+            if (candidate == null) {
+                continue;
+            }
+            double distanceSquared = squaredDistance2D(originX, originY, candidate.getX(), candidate.getY());
+            if (distanceSquared <= maxDistanceSquared) {
+                matches.add(new CandidateDistance<>(candidate, distanceSquared));
+            }
+        }
+        matches.sort(Comparator.comparingDouble(CandidateDistance::distanceSquared));
+        return matches.stream().map(CandidateDistance::candidate).toList();
+    }
+
+    private static boolean isValidRadius(float radius) {
+        return radius >= 0.0f && Float.isFinite(radius);
+    }
+
+    private static double squaredDistance2D(float fromX, float fromY, float toX, float toY) {
+        double dx = (double) toX - fromX;
+        double dy = (double) toY - fromY;
+        return dx * dx + dy * dy;
+    }
+
+    private record CandidateDistance<T extends IsoObject>(T candidate, double distanceSquared) {
     }
 }

@@ -1,5 +1,6 @@
 package com.avrix.api.utils;
 
+import zombie.characters.IsoPlayer;
 import zombie.core.Core;
 import zombie.iso.IsoCamera;
 import zombie.iso.IsoObject;
@@ -11,8 +12,8 @@ import java.util.Objects;
 /**
  * Client-side helpers for screen geometry and world-to-screen coordinate conversion.
  * <p>
- * Methods that take a player index support split-screen viewports. Calling these helpers
- * before the game display and camera are initialized raises an {@link IllegalStateException}.
+ * Viewport geometry describes the layout of a split-screen slot even when it is unoccupied.
+ * Coordinate conversion and camera zoom require an active local player viewport.
  */
 public final class ClientScreenUtils {
 
@@ -49,7 +50,7 @@ public final class ClientScreenUtils {
     }
 
     /**
-     * Returns the left edge of a player viewport.
+     * Returns the nominal left edge of a player viewport.
      *
      * @param playerIndex player index (0-3)
      * @return viewport left coordinate in pixels
@@ -61,7 +62,7 @@ public final class ClientScreenUtils {
     }
 
     /**
-     * Returns the top edge of a player viewport.
+     * Returns the nominal top edge of a player viewport.
      *
      * @param playerIndex player index (0-3)
      * @return viewport top coordinate in pixels
@@ -73,7 +74,7 @@ public final class ClientScreenUtils {
     }
 
     /**
-     * Returns the width of a player viewport.
+     * Returns the nominal width of a player viewport.
      *
      * @param playerIndex player index (0-3)
      * @return viewport width in pixels
@@ -85,7 +86,7 @@ public final class ClientScreenUtils {
     }
 
     /**
-     * Returns the height of a player viewport.
+     * Returns the nominal height of a player viewport.
      *
      * @param playerIndex player index (0-3)
      * @return viewport height in pixels
@@ -102,10 +103,10 @@ public final class ClientScreenUtils {
      * @param playerIndex player index (0-3)
      * @return positive zoom multiplier
      * @throws IllegalArgumentException if the player index is out of range
-     * @throws IllegalStateException    if the player camera is not initialized
+     * @throws IllegalStateException    if the player viewport is not active
      */
     public static float getZoom(int playerIndex) {
-        return resolveZoom(camera(playerIndex));
+        return resolveZoom(requireActiveCamera(playerIndex));
     }
 
     /**
@@ -117,10 +118,10 @@ public final class ClientScreenUtils {
      * @param playerIndex player index (0-3)
      * @return screen position in pixels
      * @throws IllegalArgumentException if the player index is out of range
-     * @throws IllegalStateException    if the player camera is not initialized
+     * @throws IllegalStateException    if the player viewport is not active
      */
     public static ScreenPoint worldToScreen(float worldX, float worldY, float worldZ, int playerIndex) {
-        PlayerCamera camera = camera(playerIndex);
+        PlayerCamera camera = requireActiveCamera(playerIndex);
         float zoom = resolveZoom(camera);
         float screenX = IsoCamera.getScreenLeft(playerIndex)
                 + ((IsoUtils.XToScreen(worldX, worldY, worldZ, 0) - camera.getOffX()) / zoom);
@@ -137,7 +138,7 @@ public final class ClientScreenUtils {
      * @return screen position in pixels
      * @throws NullPointerException     if {@code object} is {@code null}
      * @throws IllegalArgumentException if the player index is out of range
-     * @throws IllegalStateException    if the player camera is not initialized
+     * @throws IllegalStateException    if the player viewport is not active
      */
     public static ScreenPoint worldToScreen(IsoObject object, int playerIndex) {
         Objects.requireNonNull(object, "object");
@@ -152,6 +153,8 @@ public final class ClientScreenUtils {
      * @param worldZ      world Z coordinate (floor)
      * @param playerIndex player index (0-3)
      * @return screen X coordinate in pixels
+     * @throws IllegalArgumentException if the player index is out of range
+     * @throws IllegalStateException    if the player viewport is not active
      */
     public static float worldToScreenX(float worldX, float worldY, float worldZ, int playerIndex) {
         return worldToScreen(worldX, worldY, worldZ, playerIndex).x();
@@ -165,6 +168,8 @@ public final class ClientScreenUtils {
      * @param worldZ      world Z coordinate (floor)
      * @param playerIndex player index (0-3)
      * @return screen Y coordinate in pixels
+     * @throws IllegalArgumentException if the player index is out of range
+     * @throws IllegalStateException    if the player viewport is not active
      */
     public static float worldToScreenY(float worldX, float worldY, float worldZ, int playerIndex) {
         return worldToScreen(worldX, worldY, worldZ, playerIndex).y();
@@ -179,14 +184,19 @@ public final class ClientScreenUtils {
      * @param playerIndex player index (0-3)
      * @return world position
      * @throws IllegalArgumentException if the player index is out of range
-     * @throws IllegalStateException    if the player camera is not initialized
+     * @throws IllegalStateException    if the player viewport is not active
      */
     public static WorldPoint screenToWorld(float screenX, float screenY, int floor, int playerIndex) {
-        PlayerCamera camera = camera(playerIndex);
+        PlayerCamera camera = requireActiveCamera(playerIndex);
         float zoom = resolveZoom(camera);
         float localX = (screenX - IsoCamera.getScreenLeft(playerIndex)) * zoom;
         float localY = (screenY - IsoCamera.getScreenTop(playerIndex)) * zoom;
-        return new WorldPoint(camera.XToIso(localX, localY, floor), camera.YToIso(localX, localY, floor), floor);
+        // The PlayerCamera inverse truncates to integer pixels; the indexed IsoUtils inverse does not.
+        return new WorldPoint(
+                IsoUtils.XToIso(playerIndex, localX, localY, floor),
+                IsoUtils.YToIso(playerIndex, localX, localY, floor),
+                floor
+        );
     }
 
     /**
@@ -197,6 +207,8 @@ public final class ClientScreenUtils {
      * @param floor       world floor
      * @param playerIndex player index (0-3)
      * @return world X coordinate
+     * @throws IllegalArgumentException if the player index is out of range
+     * @throws IllegalStateException    if the player viewport is not active
      */
     public static float screenToWorldX(float screenX, float screenY, int floor, int playerIndex) {
         return screenToWorld(screenX, screenY, floor, playerIndex).x();
@@ -210,44 +222,59 @@ public final class ClientScreenUtils {
      * @param floor       world floor
      * @param playerIndex player index (0-3)
      * @return world Y coordinate
+     * @throws IllegalArgumentException if the player index is out of range
+     * @throws IllegalStateException    if the player viewport is not active
      */
     public static float screenToWorldY(float screenX, float screenY, int floor, int playerIndex) {
         return screenToWorld(screenX, screenY, floor, playerIndex).y();
     }
 
     /**
-     * Checks whether the screen position lies inside the player viewport.
+     * Checks whether the screen position lies inside an active player viewport.
      *
      * @param screen      screen position
      * @param playerIndex player index (0-3)
-     * @return {@code true} if the point is visible inside the viewport
+     * @return {@code true} if the slot is active and the point is within its viewport bounds
+     * @throws IllegalArgumentException if the point is non-null and the player index is out of range
      */
     public static boolean isOnScreen(ScreenPoint screen, int playerIndex) {
         if (screen == null) {
             return false;
         }
 
-        int left = getViewportLeft(playerIndex);
-        int top = getViewportTop(playerIndex);
+        validatePlayerIndex(playerIndex);
+        if (!hasActiveViewport(playerIndex)) {
+            return false;
+        }
+
+        int left = IsoCamera.getScreenLeft(playerIndex);
+        int top = IsoCamera.getScreenTop(playerIndex);
         return screen.x() >= left
-                && screen.x() < left + getViewportWidth(playerIndex)
+                && screen.x() < left + IsoCamera.getScreenWidth(playerIndex)
                 && screen.y() >= top
-                && screen.y() < top + getViewportHeight(playerIndex);
+                && screen.y() < top + IsoCamera.getScreenHeight(playerIndex);
     }
 
     /**
-     * Resolves and validates the camera for a player index.
+     * Resolves the camera for an active viewport.
      *
      * @param playerIndex player index (0-3)
-     * @return initialized camera
+     * @return camera for the occupied slot
      */
-    private static PlayerCamera camera(int playerIndex) {
+    private static PlayerCamera requireActiveCamera(int playerIndex) {
         validatePlayerIndex(playerIndex);
-        PlayerCamera camera = IsoCamera.cameras[playerIndex];
-        if (camera == null) {
-            throw new IllegalStateException("Player camera " + playerIndex + " is not initialized");
+        if (!hasActiveViewport(playerIndex)) {
+            throw new IllegalStateException("Player viewport " + playerIndex + " is not active");
         }
-        return camera;
+        return IsoCamera.cameras[playerIndex];
+    }
+
+    private static boolean hasActiveViewport(int playerIndex) {
+        return playerIndex < IsoPlayer.numPlayers
+                && IsoPlayer.players[playerIndex] != null
+                && IsoCamera.cameras[playerIndex] != null
+                && IsoCamera.getScreenWidth(playerIndex) > 0
+                && IsoCamera.getScreenHeight(playerIndex) > 0;
     }
 
     /**
@@ -270,10 +297,10 @@ public final class ClientScreenUtils {
      */
     private static float resolveZoom(PlayerCamera camera) {
         float zoom = Core.getInstance().getZoom(camera.playerIndex);
-        if (zoom <= 0.0f) {
-            zoom = camera.zoom;
+        if (zoom > 0.0f && Float.isFinite(zoom)) {
+            return zoom;
         }
-        return zoom > 0.0f ? zoom : 1.0f;
+        return camera.zoom > 0.0f && Float.isFinite(camera.zoom) ? camera.zoom : 1.0f;
     }
 
     /**

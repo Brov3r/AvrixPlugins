@@ -78,7 +78,7 @@ public final class ChatTextParser {
      * {@code <RGB:...>} tag.
      *
      * @param raw       raw text
-     * @param baseColor base color name, channels, hex value, or existing RGB tag
+     * @param baseColor base color in the same format as a {@code <color:...>} span
      * @return native rich text
      */
     public static String parse(String raw, String baseColor) {
@@ -119,7 +119,7 @@ public final class ChatTextParser {
             return parsed;
         }
         if (colorsEnabled && !parsed.startsWith("<RGB:")) {
-            parsed = ChatText.colorTag(baseColor).orElse(DEFAULT_COLOR_TAG) + parsed;
+            parsed = resolveNativeColor(baseColor).orElse(DEFAULT_COLOR_TAG) + parsed;
         }
         return preserveInlineSpaces(parsed);
     }
@@ -282,6 +282,9 @@ public final class ChatTextParser {
     }
 
     private static Optional<String> resolveNativeColor(String value) {
+        if (value == null || value.isBlank()) {
+            return Optional.empty();
+        }
         Optional<String> floatTag = ChatText.colorTag("<RGB:" + value + ">");
         return floatTag.isPresent() ? floatTag : ChatText.colorTag(value);
     }

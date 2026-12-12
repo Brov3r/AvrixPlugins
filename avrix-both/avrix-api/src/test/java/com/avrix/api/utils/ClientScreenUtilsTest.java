@@ -3,6 +3,7 @@ package com.avrix.api.utils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import zombie.characters.IsoPlayer;
 import zombie.core.Core;
 import zombie.iso.IsoCamera;
 import zombie.iso.IsoObject;
@@ -10,34 +11,52 @@ import zombie.iso.PlayerCamera;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 class ClientScreenUtilsTest {
 
     private PlayerCamera previousCamera;
+    private IsoPlayer previousPlayer;
+    private int previousPlayerCount;
     private int previousWidth;
     private int previousHeight;
+    private float previousInitialWidth;
+    private float previousZoom;
 
     @BeforeEach
     void setUp() {
         previousCamera = IsoCamera.cameras[0];
+        previousPlayer = IsoPlayer.players[0];
+        previousPlayerCount = IsoPlayer.numPlayers;
         previousWidth = Core.width;
         previousHeight = Core.height;
+        previousInitialWidth = Core.initialWidth;
+        previousZoom = Core.getInstance().offscreenBuffer.getZoom(0);
 
-        Core.width = 1280;
-        Core.height = 720;
-
+        IsoPlayer player = mock(IsoPlayer.class);
         PlayerCamera camera = new PlayerCamera(0);
         camera.offX = 100.0f;
         camera.offY = 50.0f;
         camera.zoom = 1.0f;
+
+        Core.width = 1280;
+        Core.height = 720;
+        Core.initialWidth = 1280.0f;
+        Core.getInstance().offscreenBuffer.setZoom(0, 1.0f);
+        IsoPlayer.players[0] = player;
+        IsoPlayer.numPlayers = 1;
         IsoCamera.cameras[0] = camera;
     }
 
     @AfterEach
     void tearDown() {
         IsoCamera.cameras[0] = previousCamera;
+        IsoPlayer.players[0] = previousPlayer;
+        IsoPlayer.numPlayers = previousPlayerCount;
         Core.width = previousWidth;
         Core.height = previousHeight;
+        Core.initialWidth = previousInitialWidth;
+        Core.getInstance().offscreenBuffer.setZoom(0, previousZoom);
     }
 
     @Test
