@@ -1,6 +1,5 @@
 package io.github.brov3r.chatx.event;
 
-import com.avrix.api.events.DefaultEvents;
 import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.ui.AvrixUi;
 import io.github.brov3r.chatx.ui.ChatXWindow;
@@ -29,7 +28,7 @@ public final class ChatHotkeyListener {
      *
      * @param key pressed key code
      */
-    @SubscribeEvent(DefaultEvents.ON_KEY_START_PRESSED)
+    @SubscribeEvent("OnKeyStartPressed")
     public void onKeyStartPressed(int key) {
         if (key == Keyboard.KEY_ESCAPE && window.isOpen()) {
             GameKeyboard.eatKeyPress(key);
@@ -42,7 +41,7 @@ public final class ChatHotkeyListener {
      *
      * @param key pressed key code
      */
-    @SubscribeEvent(DefaultEvents.ON_KEY_PRESSED)
+    @SubscribeEvent("OnKeyPressed")
     public void onKeyPressed(int key) {
         Core core = Core.getInstance();
         boolean captured = AvrixUi.isKeyboardCaptured();

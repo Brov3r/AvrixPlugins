@@ -1,7 +1,6 @@
 package io.github.brov3r.chatx.event;
 
 import com.avrix.api.chat.ChatText;
-import com.avrix.api.events.DefaultEvents;
 import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.ui.AvrixUi;
 import io.github.brov3r.chatx.i18n.ChatLocale;
@@ -25,7 +24,6 @@ import java.util.Objects;
  */
 public final class ChatEventHandler {
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
-    private static final String CUSTOM_EVENT_ADD_MESSAGE = "OnAddMessage";
 
     private final ChatXWindow window;
 
@@ -41,7 +39,7 @@ public final class ChatEventHandler {
     /**
      * Starts the chat when the client enters a multiplayer session.
      */
-    @SubscribeEvent(custom = "OnChatWindowInit")
+    @SubscribeEvent("OnChatWindowInit")
     public void onChatWindowInit() {
         if (isMultiplayerClient()) {
             AvrixUi.run(window::onSessionStarted);
@@ -52,7 +50,7 @@ public final class ChatEventHandler {
      * Stops the chat in single-player. Multiplayer sessions are started by
      * {@link #onChatWindowInit()} because the chat system is not ready during this event.
      */
-    @SubscribeEvent(DefaultEvents.ON_GAME_START)
+    @SubscribeEvent("OnGameStart")
     public void onGameStart() {
         if (!isMultiplayerClient()) {
             AvrixUi.run(window::onSessionEnded);
@@ -62,7 +60,7 @@ public final class ChatEventHandler {
     /**
      * Drains UI-initiated game operations on the game thread.
      */
-    @SubscribeEvent(DefaultEvents.ON_TICK)
+    @SubscribeEvent("OnTick")
     public void onTick() {
         window.drainGameTasks();
     }
@@ -70,7 +68,7 @@ public final class ChatEventHandler {
     /**
      * Stops the chat when the client returns to the main menu.
      */
-    @SubscribeEvent(DefaultEvents.ON_MAIN_MENU_ENTER)
+    @SubscribeEvent("OnMainMenuEnter")
     public void onMainMenuEnter() {
         AvrixUi.run(window::onSessionEnded);
     }
@@ -78,7 +76,7 @@ public final class ChatEventHandler {
     /**
      * Stops the chat when the client disconnects from the server.
      */
-    @SubscribeEvent(DefaultEvents.ON_DISCONNECT)
+    @SubscribeEvent("OnDisconnect")
     public void onDisconnect() {
         AvrixUi.run(window::onSessionEnded);
     }
@@ -100,7 +98,7 @@ public final class ChatEventHandler {
      * @param message incoming game message
      * @param tabId destination tab from OnAddMessage
      */
-    @SubscribeEvent(custom = CUSTOM_EVENT_ADD_MESSAGE)
+    @SubscribeEvent("OnAddMessage")
     public void onAddMessage(ChatMessage message, int tabId) {
         if (message == null || message.getChat() == null) {
             return;
@@ -121,7 +119,7 @@ public final class ChatEventHandler {
      * @param title localized room name
      * @param id zero-based game tab ID
      */
-    @SubscribeEvent(custom = "OnTabAdded")
+    @SubscribeEvent("OnTabAdded")
     public void onTabAdded(String title, int id) {
         AvrixUi.run(() -> window.addRoom(title, id));
     }
@@ -130,7 +128,7 @@ public final class ChatEventHandler {
      * @param title localized room name
      * @param id zero-based game tab ID
      */
-    @SubscribeEvent(custom = "OnTabRemoved")
+    @SubscribeEvent("OnTabRemoved")
     public void onTabRemoved(String title, int id) {
         AvrixUi.run(() -> window.removeRoom(id));
     }
@@ -138,7 +136,7 @@ public final class ChatEventHandler {
     /** Selects the default room announced by the game.
      * @param title localized default room name
      */
-    @SubscribeEvent(custom = "OnSetDefaultTab")
+    @SubscribeEvent("OnSetDefaultTab")
     public void onSetDefaultTab(String title) {
         AvrixUi.run(() -> window.selectDefaultRoom(title));
     }

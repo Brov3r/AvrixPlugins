@@ -3,7 +3,6 @@ package io.github.brov3r.chatx;
 import com.avrix.api.config.Config;
 import com.avrix.api.config.ConfigManager;
 import com.avrix.api.events.EventManager;
-import com.avrix.api.events.DefaultEvents;
 import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.localization.PluginTranslations;
 import com.avrix.api.ui.AvrixUi;
@@ -49,7 +48,7 @@ public final class Main implements Plugin {
     }
 
     /** Creates the translated widgets once the game has loaded its language tables. */
-    @SubscribeEvent(DefaultEvents.ON_GAME_BOOT)
+    @SubscribeEvent("OnGameBoot")
     public void onGameBoot() {
         if (window != null || data == null) {
             return;
