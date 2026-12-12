@@ -1,451 +1,162 @@
-[Главная](../wiki-language.md) > [Документация](wiki-main.md) > Команды чата и консоли
+# 💬 Команды чата и консоли
 
-## 💬 Команды чата и консоли
+[← Документация](wiki-main.md) · [Права](wiki-permissions.md) · [События](wiki-events.md) · [English](../en-US/wiki-commands.md)
 
-Фреймворк команд **Avrix** предоставляет декларативную регистрацию, кастомные префиксы, алиасы, subcommand'ы,
-области выполнения, permissions, capabilities, cooldown'ы, события жизненного цикла команд и поддержку серверных
-и клиентских источников.
+- [Добавить серверную команду](#add-command)
+- [Найти команду или разобраться с конфликтом](#find-command)
+- [Выбрать, где проверять доступ](#check-access)
+- [Отследить команды и сообщения чата](#watch-chat)
+- [Оформить объявление сервера](#format-chat)
 
-Команды выполняют логику из `execute(...)` и возвращают строку ответа.
+<a name="add-command"></a>
 
----
+## 🧰 Добавить серверную команду
 
-### Создание базовой команды
-
-Реализуйте `Command` и добавьте аннотацию `@CommandInfo`.
+Подключите этот плагин на сервере. В чате попробуйте `!greet "Miss Bekket"`, `!hi "Miss Bekket"` и `!greet status`.
+Первые две строки вызывают одну команду, последняя — её подкоманду `status`.
 
 ```java
-package com.example.plugin.commands;
-
 import com.avrix.api.commands.Command;
 import com.avrix.api.commands.CommandContext;
 import com.avrix.api.commands.CommandInfo;
+import com.avrix.api.commands.CommandManager;
 import com.avrix.api.commands.CommandScope;
+import com.avrix.api.commands.Subcommand;
+import com.avrix.plugins.Plugin;
+import com.avrix.plugins.PluginData;
+import java.util.Map;
 
-@CommandInfo(
-        name = "heal",
-        aliases = {"healme", "hp"},
-        description = "Восстанавливает здоровье отправителю",
-        usage = "/heal",
-        permission = {"avrix.commands.heal"},
-        cooldown = 10,
-        scope = CommandScope.BOTH
-)
-public class HealCommand implements Command {
-
+public final class GreetingPlugin implements Plugin {
     @Override
-    public String execute(CommandContext context) {
-        if (!context.isPlayer()) {
-            return "Команда требует игрока.";
-        }
-
-        return "Лечение: " + context.senderName();
-    }
-}
-```
-
-Возвращённая строка отправляется обычному каналу ответа команды. При возврате `null` используется сообщение
-`"Command executed successfully."`.
-
----
-
-### Префиксы команд
-
-По умолчанию каждая команда использует префикс `/`. Чтобы заменить его, укажите `prefix` в `@CommandInfo`:
-
-```java
-@CommandInfo(
-        name = "heal",
-        prefix = "!",
-        scope = CommandScope.BOTH
-)
-public class HealCommand implements Command {
-    // ...
-}
-```
-
-Теперь команда вызывается как `!heal`; `/heal` для неё больше не принимается. Префикс должен содержать хотя бы
-один небуквенно-цифровой символ и не может содержать пробелы, кавычки или обратный слэш. Консоль и RCON
-по-прежнему могут выполнить команду по голому имени (`heal`).
-
-Команды с одинаковым именем и разными префиксами — независимые регистрации. Например, `/heal` и `!heal` могут
-существовать одновременно, иметь разные права и отдельные cooldown'ы.
-
-Кастомные префиксы приходят через обычный поток чата. Если команда зарегистрирована на клиенте, Avrix выполняет
-её локально и вообще не отправляет строку на сервер. Если клиент не знает команду, строка уходит обычным чатом,
-и серверный перехватчик может выполнить команду, зарегистрированную на сервере. Перехватываются только строки,
-которые указывают на зарегистрированную команду; остальные строки с префиксом остаются обычным чатом.
-
-Команды с префиксом по умолчанию `/` подчиняются тому же правилу «сначала клиент»: если `/command` зарегистрирована
-на клиенте, Avrix выполняет её локально и не отправляет на сервер. Команды, неизвестные клиенту, уходят ванильным
-командным пакетом.
-
-Активные префиксы доступны через `CommandManager.getPrefixes()`.
-
----
-
-### Регистрация и отмена регистрации
-
-Используйте owner-токен, например `PluginData`, чтобы удалить все команды плагина одной операцией.
-
-```java
-public class ExamplePlugin implements Plugin {
-
-    private final HealCommand healCommand = new HealCommand();
-    private PluginData pluginData;
-
-    @Override
-    public void onInitialize(PluginData pluginData) {
-        this.pluginData = pluginData;
-        CommandManager.register(pluginData, healCommand);
+    public void onInitialize(PluginData data) {
+        CommandManager.register(this, new Greet());
     }
 
     @Override
     public void onShutdown() {
-        CommandManager.unregisterAll(pluginData);
-    }
-}
-```
-
-Также доступны `CommandManager.unregister("heal")`, `CommandManager.unregister(command)` и legacy-метод
-`CommandManager.register(command)`. Идентификатор без префикса сначала ищет команду с префиксом по умолчанию;
-для команды с кастомным префиксом используйте `CommandManager.unregister("!heal")`.
-
-Правила регистрации:
-
-- имена и алиасы нечувствительны к регистру;
-- имена с пробелами отклоняются;
-- primary-имя не может забрать алиас другой команды **с тем же префиксом**;
-- конфликтующие алиасы внутри одного префикса логируются и пропускаются;
-- повторная регистрация команды того же класса с тем же именем и префиксом заменяет предыдущий экземпляр;
-- ванильную команду PZ нельзя заменить без `overrideVanilla = true`;
-- кастомный префикс не заменяет ванильную команду, поэтому имя может совпадать с ванильным.
-
-Зарегистрированные команды автоматически добавляются в нативный вывод `/help`. Список фильтруется по области
-выполнения, permissions и capabilities, поэтому игроки видят только доступные им команды.
-
----
-
-### Программная регистрация
-
-Команды, создаваемые во время выполнения, можно регистрировать с помощью `CommandMetadata` вместо аннотации:
-
-```java
-CommandMetadata metadata = CommandMetadata.builder()
-        .name("heal")
-        .prefix("!")
-        .aliases("hp")
-        .description("Восстанавливает здоровье отправителю")
-        .usage("!heal")
-        .permission("avrix.commands.heal")
-        .cooldown(10)
-        .scope(CommandScope.BOTH)
-        .build();
-
-CommandManager.register(pluginData, new HealCommand(), metadata);
-```
-
-Builder поддерживает те же параметры, что и `@CommandInfo`: `name`, `prefix`, `aliases`, `description`, `usage`,
-`permission`, `capability`, `scope`, `cooldown`, `cooldownUnit` и `overrideVanilla`.
-
----
-
-### Источники команд и клиентские команды
-
-`CommandSource` явно описывает источник:
-
-```java
-public enum Type {
-    PLAYER,  // игрок на сервере
-    CLIENT,  // локальный клиентский игрок
-    CONSOLE, // серверная консоль/терминал
-    RCON     // удалённая консоль
-}
-```
-
-Вызов с явным источником:
-
-```java
-CommandManager.dispatchCommand("/heal", CommandSource.serverConsole());
-CommandManager.dispatchCommand("/heal", CommandSource.rcon());
-CommandManager.dispatchCommand("/heal", CommandSource.player(connection, player));
-```
-
-Клиентский helper:
-
-```java
-String response = CommandManager.handleClientCommand("/heal", localPlayer);
-```
-
-Legacy-серверный вызов сохранён:
-
-```java
-String response = CommandManager.handleCommand("/heal", connection);
-```
-
-Поддержка клиентских команд — API-уровня: плагин сам вызывает `handleClientCommand` из клиентского UI, keybind,
-чата или другого клиентского хука. Встроенный игровой mixin покрывает только серверный пайплайн.
-
-Правила `CommandScope`:
-
-- `CHAT` разрешает `PLAYER` и `CLIENT`;
-- `CONSOLE` разрешает `CONSOLE` и `RCON`;
-- `BOTH` разрешает все источники.
-
----
-
-### Subcommand'ы
-
-```java
-@CommandInfo(
-        name = "kit",
-        description = "Получение наборов предметов",
-        usage = "/kit <starter|vip>",
-        permission = {"kit.use"},
-        scope = CommandScope.BOTH
-)
-public class KitCommand implements Command {
-
-    @Override
-    public Map<String, Subcommand> subcommands() {
-        return Map.of(
-                "starter", new StarterKitSubcommand(),
-                "vip", new VipKitSubcommand()
-        );
+        CommandManager.unregisterAll(this);
     }
 
-    @Override
-    public String execute(CommandContext context) {
-        return "Доступные наборы: starter, vip";
-    }
-
-    private static class StarterKitSubcommand implements Subcommand {
-        @Override
-        public String[] aliases() {
-            return new String[]{"start"};
-        }
-
-        @Override
-        public String description() {
-            return "Стартовый набор";
-        }
-
-        @Override
-        public String usage() {
-            return "kit starter";
-        }
-
-        @Override
-        public String[] permission() {
-            return new String[]{"kit.starter"};
-        }
-
-        @Override
-        public long cooldown() {
-            return 1;
-        }
-
-        @Override
-        public TimeUnit cooldownUnit() {
-            return TimeUnit.HOURS;
-        }
-
+    @CommandInfo(name = "greet", prefix = "!", aliases = {"hi"}, scope = CommandScope.BOTH,
+            description = "Greets a player", usage = "!greet <name> | !greet status", cooldown = 3)
+    private static final class Greet implements Command {
         @Override
         public String execute(CommandContext context) {
-            return "Стартовый набор получен!";
-        }
-    }
-
-    private static class VipKitSubcommand implements Subcommand {
-        @Override
-        public String[] permission() {
-            return new String[]{"kit.vip"};
+            return "Hello, " + context.getString(0, context.senderName()) + "!";
         }
 
         @Override
-        public long cooldown() {
-            return 24;
-        }
-
-        @Override
-        public TimeUnit cooldownUnit() {
-            return TimeUnit.HOURS;
-        }
-
-        @Override
-        public String execute(CommandContext context) {
-            return "VIP-набор получен!";
+        public Map<String, Subcommand> subcommands() {
+            return Map.of("status", context -> "Greetings are enabled.");
         }
     }
 }
 ```
 
-Имена и алиасы subcommand'ов нормализуются в lowercase. Алиасы ведут на тот же subcommand и используют его
-cooldown и путь в событиях; алиас, конфликтующий с другим именем или алиасом, пропускается. Snapshot subcommand'ов
-делается при регистрации родительской команды, поэтому возвращайте immutable map и не меняйте её во время работы.
+В терминале или RCON запустите `!greet "Miss Bekket"`. Имя без префикса, `greet`, сработает там, если оно однозначно
+и в игре нет одноимённой команды. В обработчике `context.source().type()` отличает `CONSOLE` от `RCON`.
+Если параметры берутся из конфига, соберите имя, префикс и алиасы через `CommandMetadata.builder()` и передайте
+результат в `CommandManager.register(owner, command, metadata)`.
 
-Подробные метаданные subcommand'а доступны из дескриптора команды:
+Avrix разбирает аргументы после того, как находит зарегистрированную команду. Имена с пробелами и апострофами
+заключайте в двойные кавычки; двойную кавычку внутри них экранируйте как `\"`. При ошибке в синтаксисе своей
+команды Avrix ответит с ошибкой. Штатный ввод вроде `servermsg Don't restart` разбирает сама игра.
+
+<a name="find-command"></a>
+
+## 🔎 Найти команду или разобраться с конфликтом
+
+- **Посмотреть одну команду:** введите `/help !hi` или `/help !greet`. Оба запроса покажут описание и синтаксис
+  `!greet`. Указывайте префикс, если одинаковый алиас есть у разных префиксов. `/help` выводит список доступных
+  отправителю серверных команд.
+- **Проверить регистрацию:** посмотрите `CommandManager.getDescriptor("!hi")` или
+  `CommandManager.getCommands().keySet()`. Если алиаса нет, проверьте журнал регистрации. При конфликте
+  сочетание префикса и имени остаётся у первой команды, даже если обе реализованы одним Java-классом.
+- **Заменить или удалить команду:** чтобы заменить экземпляр, зарегистрируйте тот же класс с теми же основным
+  триггером и владельцем. `CommandManager.unregister("!greet")` уберёт команду и её алиасы.
+  `unregisterAll(owner)` удалит весь набор владельца до вызова обработчиков удаления.
+- **Сохранить штатную команду:** используйте свой префикс для команды с таким же именем. Для намеренной
+  замены штатной команды со слешем нужен `overrideVanilla = true`.
+- **Перевести справку:** для `description` или `usage` укажите [загруженный ключ `UI_`](wiki-localization.md).
+  После смены языка запросите новый дескриптор, чтобы получить текст на этом языке.
+
+<a name="check-access"></a>
+
+## 🔐 Выбрать, где проверять доступ
+
+Регистрируйте игровые и административные действия на **сервере**. Добавьте, например,
+`permission = {"example.greet"}` и выдайте право нужному игроку или группе в [permissions.yml](wiki-permissions.md).
+Для серверной команды игрока можно также задать нативную возможность, например `Capability.AdminChat`.
+Достаточно совпадения права **или** capability. Дополнительные ограничения подкоманды проверяются после основной.
+
+Локальные действия интерфейса регистрируйте на **клиенте**. Если клиент знает введённую команду, он выполнит её у
+себя. Клиент проверяет нативные capabilities роли локального игрока; серверные права Avrix на клиент не передаются
+и не открывают локальный доступ. Локальная проверка capability не авторизует действие на сервере. Если команда
+не доходит до сервера, проверьте, не зарегистрирован ли тот же триггер на клиенте, а для своего префикса —
+доступен ли выбранный канал. Незнакомая строка с кастомным префиксом остаётся сообщением чата; незнакомую Avrix
+команду со слешем обрабатывает игра.
+
+`CHAT` разрешает команды от онлайн-игроков и локального клиента, `CONSOLE` — от терминала и RCON,
+`BOTH` — от обеих групп. Терминал и RCON пропускают проверки прав, capabilities и задержек, но соблюдают scope.
+
+<a name="watch-chat"></a>
+
+## 🧭 Отследить команды и сообщения чата
+
+Зарегистрируйте экземпляр обработчика вызовом `EventManager.register(listener)` на сервере и удалите подписку при
+остановке плагина. Пример пишет в журнал маршрут сообщения без содержимого. При ошибке команды найдите в журнале
+короткий идентификатор из ответа.
 
 ```java
-CommandDescriptor descriptor = CommandManager.getDescriptor("kit");
-SubcommandDescriptor starter = descriptor.subcommandDetails().get("starter");
+import com.avrix.api.chat.ChatMessageRouted;
+import com.avrix.api.commands.CommandContext;
+import com.avrix.api.events.AvrixEvents;
+import com.avrix.api.events.SubscribeEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-starter.aliases();       // ["start"]
-starter.description();   // "Стартовый набор"
-starter.usage();         // "kit starter"
-```
+final class ChatDiagnostics {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ChatDiagnostics.class);
 
-`descriptor.subcommands()` по-прежнему возвращает множество канонических имён subcommand'ов.
+    @SubscribeEvent(AvrixEvents.CHAT_MESSAGE_ROUTED)
+    void onRouted(ChatMessageRouted message) {
+        LOGGER.info("Chat routed: source={}, channel={}", message.source(), message.channel());
+    }
 
----
-
-### Параметры `@CommandInfo`
-
-| Параметр          | Тип            | По умолчанию        | Описание                                                                 |
-|:------------------|:---------------|:--------------------|:-------------------------------------------------------------------------|
-| `name`            | `String`       | *(обязательно)*     | Основной триггер команды без префикса.                                   |
-| `prefix`          | `String`       | `"/"`               | Префикс команды. Должен содержать хотя бы один небуквенно-цифровой символ. |
-| `aliases`         | `String[]`     | `{}`                | Альтернативные триггеры.                                                 |
-| `description`     | `String`       | `""`                | Описание для help/UI.                                                    |
-| `usage`           | `String`       | `""`                | Подсказка по синтаксису.                                                 |
-| `permission`      | `String[]`     | `{}`                | Пользовательские permission-ноды. Достаточно совпадения одной.            |
-| `capability`      | `Capability[]` | `{}`                | Нативные capabilities PZ. Достаточно одной.                              |
-| `scope`           | `CommandScope` | `CommandScope.BOTH` | Разрешённые источники.                                                   |
-| `cooldown`        | `long`         | `0`                 | Cooldown для игровых источников.                                         |
-| `cooldownUnit`    | `TimeUnit`     | `TimeUnit.SECONDS`  | Единица cooldown'а.                                                      |
-| `overrideVanilla` | `boolean`      | `false`             | Разрешает замену ванильной команды PZ с таким же именем или алиасом.     |
-
----
-
-### Права и cooldown
-
-1. **Консоль и RCON** обходят проверку прав и cooldown.
-2. **OR-логика** внутри `permission`, внутри `capability` и между этими группами.
-3. **AND-логика** между родительской командой и выбранным subcommand'ом.
-4. Cooldown'ы учитываются по identity источника и пути команды/subcommand'а.
-5. Проверка cooldown атомарна, просроченные записи периодически очищаются.
-
----
-
-### CommandContext
-
-`CommandContext` immutable. Аксессор `args()` возвращает защищённую копию.
-
-```java
-public record CommandContext(
-        String senderName,
-        CommandSource source,
-        IsoPlayer player,
-        UdpConnection connection,
-        String rawCommand,
-        String[] args
-) {
-    boolean isPlayer();
-    Optional<IsoPlayer> getPlayer();
-    int length();
-    Optional<String> getArg(int index);
-    String getString(int index, String fallback);
-    Optional<Integer> getInt(int index);
-    int getInt(int index, int fallback);
-    Optional<Double> getDouble(int index);
-    double getDouble(int index, double fallback);
-    Optional<Boolean> getBoolean(int index);
-    boolean getBoolean(int index, boolean fallback);
-    String joinArgs(int startIndex);
-    CommandContext subContext(int shift);
+    @SubscribeEvent(AvrixEvents.COMMAND_SUCCESS)
+    void onCommand(CommandContext context, String path) {
+        LOGGER.debug("Command completed: source={}, path={}", context.source().type(), path);
+    }
 }
 ```
 
-Legacy-конструктор с пятью аргументами сохранён и сам выводит `CommandSource` из player/connection.
+`Avrix_ChatMessageRouted` передаёт один неизменяемый `ChatMessageRouted` после возврата штатного метода
+маршрутизации, в том же серверном потоке и вне блокировки реестра чатов. Событие приходит один раз на сообщение,
+в том числе для shout и whisper на этом пути. Оно не подтверждает, что клиент получил или показал сообщение.
 
----
+- `PLAYER`: для `general`, `say` и `shout` доступны автор и текст после игрового фильтра слов. Для whisper,
+  faction, safehouse, admin и остальных закрытых каналов `author()` и `text()` равны `null`; видны только
+  источник и тип канала.
+- `SERVER_ANNOUNCEMENT`: `channel()` равен `server`, `text()` содержит текст объявления до рендеринга на клиенте,
+  а `author()` — необязательную подпись, заданную при отправке.
+- Команды и их ответы (включая широковещательный результат броска кости или вытягивания карты), серверные
+  сообщения одному соединению и сообщения из Discord не вызывают это событие. Сообщение, отправленное через
+  `servermsg`, считается объявлением.
 
-### Кавычки и экранирование
+<a name="format-chat"></a>
 
-`CommandArgumentParser` поддерживает одинарные, двойные кавычки и backslash-экранирование.
+## 🎨 Оформить объявление сервера
 
-| Ввод                                      | `args()[0]`    | `args()[1]`    |
-|:------------------------------------------|:---------------|:---------------|
-| `/heal "Miss Bekket"`                     | `Miss Bekket`  | *(нет)*        |
-| `/tp 'John Doe' "Safe Zone 1"`            | `John Doe`     | `Safe Zone 1`  |
-| `/heal "Player \"One\""`                  | `Player "One"` | *(нет)*        |
-| `/give Brov3r Base.Axe 2`                 | `Brov3r`       | `Base.Axe`     |
-
-Незакрытые кавычки отклоняются с ответом invalid-syntax, а не превращаются в мусорные токены.
-
----
-
-### Дескрипторы и help
+В серверном потоке отформатируйте свой текст и передайте его штатному методу объявления:
 
 ```java
-Map<String, CommandDescriptor> descriptors = CommandManager.getDescriptors();
-Map<String, Command> primaryCommands = CommandManager.getPrimaryCommands();
+import com.avrix.api.chat.ChatTextParser;
+import zombie.network.chat.ChatServer;
 
-CommandDescriptor heal = CommandManager.getDescriptor("heal");
-if (heal != null) {
-    System.out.println(heal.name());
-    System.out.println(heal.prefix());
-    System.out.println(heal.aliases());
-    System.out.println(heal.description());
-    System.out.println(heal.usage());
-    System.out.println(heal.scope());
-    System.out.println(heal.subcommands());
-    System.out.println(heal.subcommandDetails());
-}
+String announcement = ChatTextParser.parse("<color:1,0,0>Restart</color> in five minutes.", "1,1,1");
+ChatServer.getInstance().sendServerAlertMessageToServerChat(announcement);
 ```
 
-`getCommands()` по-прежнему возвращает legacy-map с алиасами. Команды с префиксом по умолчанию сохраняют ключи
-вида `heal`, а команды с кастомным префиксом используют ключи вида `!heal`. Если имя команды с префиксом по
-умолчанию совпадает с custom-prefix триггером, такая команда доступна под полным триггером, например `/!heal`.
-
-`CommandManager.isCommandRegistered(input)` сообщает, начинается ли ввод с зарегистрированного триггера команды,
-ничего не выполняя. Именно эта проверка используется перехватом чата перед обработкой строки с префиксом.
-
----
-
-### События команд
-
-Жизненный цикл и выполнение команд используют event bus Avrix:
-
-| Событие                            | Параметры                                               | Описание                                      |
-|:-----------------------------------|:--------------------------------------------------------|:----------------------------------------------|
-| `ServerEvents.COMMAND_REGISTERED`   | `CommandDescriptor descriptor`                          | Команда успешно зарегистрирована              |
-| `ServerEvents.COMMAND_UNREGISTERED` | `CommandDescriptor descriptor`                          | Команда удалена                               |
-| `ServerEvents.COMMAND_EXECUTE`      | `CommandContext context, String commandPath`            | Перед выполнением команды/subcommand'а        |
-| `ServerEvents.COMMAND_SUCCESS`      | `CommandContext context, String commandPath, String result, long elapsedMs` | После успешного выполнения |
-| `ServerEvents.COMMAND_FAILURE`      | `CommandContext context, String commandPath, String reason, Throwable error` | Ошибка валидации или исключение |
-
-```java
-@SubscribeEvent(custom = "OnCommandRegistered")
-public void onCommandRegistered(CommandDescriptor descriptor) {
-    System.out.println("Зарегистрирована: " + descriptor.name());
-}
-```
-
-События регистрации/удаления также приходят для клиентских команд, зарегистрированных через API.
-
----
-
-### Сообщения и ошибки
-
-Сообщения валидации проходят через `CommandMessages`: сначала ищется translation key Project Zomboid, затем
-используется английский fallback. Детали исключения не отправляются игроку: в ответе только короткий correlation id,
-а полный stack trace пишется в лог сервера.
-
-### Переводы в `@CommandInfo`
-
-В `description` и `usage` можно передать обычную строку или полный ключ `UI_`.
-Например, для плагина с ID `my-plugin` добавьте в `lang/RU.json`:
-
-```json
-{"greet.description": "Приветствует игрока", "greet.usage": "/greet <имя>"}
-```
-
-```java
-@CommandInfo(name = "greet", description = "UI_Avrix:my-plugin:greet.description",
-        usage = "UI_Avrix:my-plugin:greet.usage")
-```
-
-После [загрузки словарей](wiki-localization.md) `CommandManager.getDescriptor("greet")` и
-`getDescriptors()` возвращают описания на текущем языке. Если перевода нет, поле содержит сам ключ.
-После смены языка запросите новый дескриптор. Имя команды, псевдонимы и права остаются идентификаторами.
+Базовый цвет и цвет внутри `<color:...>` одинаково воспринимают `1,0,0` как ярко-красный. Для байтовых каналов
+укажите однозначное значение, например `#010000` для красного канала со значением `1`. Отдельный метод
+`ChatText.colorTag("1,0,0")` по-прежнему читает тройку целых чисел без тега как байты.

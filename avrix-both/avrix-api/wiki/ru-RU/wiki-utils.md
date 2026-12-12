@@ -1,495 +1,349 @@
 [Главная](../wiki-language.md) > [Документация](wiki-main.md) > Утилиты
 
-# 🧰 API утилит
+# 🧰 Утилиты
 
-Пакет `com.avrix.api.utils` содержит специализированные помощники для типовых задач плагинов:
-поиска игроков, расчёта дистанций, преобразования координат, телепортации, работы с safehouse,
-фракциями, предметами, опытом, окружающим миром, популяцией зомби, видимостью, модерацией,
-временной модерацией и чатом.
+Примеры — методы, которые можно добавить в плагин или обработчик команды. Классы `*Utils` находятся в
+`com.avrix.api.utils`; остальные типы указаны рядом с примерами.
 
-Большинство изменяющих методов имеют две формы:
+### 🧵 Выберите поток до обращения к миру
 
-- метод без actor — для доверенного кода плагина или консоли;
-- перегрузка с `IsoPlayer actor`, которая проверяет нужную capability через систему прав Avrix.
+- На **выделенном сервере** ищите игроков и меняйте игровое состояние на серверном игровом потоке.
+  В **одиночной игре** выполняйте поддерживаемые операции на локальном игровом потоке. На MP-клиенте
+  можно читать локальное состояние мира и вычислять экранные координаты; изменения выполняйте на сервере.
+- Из фонового потока передавайте данные для поиска (например, имя игрока), а живые объекты получайте внутри
+  `Scheduler.get().runNextTick(owner, action)`. Используйте один объект-владелец для задач плагина и отменяйте
+  ожидающие задачи при остановке. Чтение своих файлов и сетевые запросы оставляйте в фоне. Для OpenGL есть
+  очередь рендера, для виджетов оверлея — [Avrix UI](wiki-ui.md). См. [примеры планировщика](wiki-scheduler.md).
+- Если команду вызвал игрок, берите инициатора (`actor`) из проверенного контекста команды, а не из её
+  аргументов. Где есть перегрузка с `actor`, используйте её: она проверяет право на действие через Avrix.
+  Перегрузки без `actor` подходят для доверенного кода после вашей проверки доступа.
+  См. [проверки прав в командах](wiki-commands.md#check-access).
 
-Методы только для чтения не требуют прав.
+### 👤 Найдите именно того игрока, который нужен
 
----
+Для команд, меняющих состояние, используйте `getPlayerByUsername`. Точное написание имеет приоритет;
+совпадение без учёта регистра принимается, только если оно единственное. Для подсказок подойдёт
+`getPlayersByUsernamePart`: предложите выбрать полное имя. Поиск одного игрока по фрагменту берёт первое
+совпадение, а это может быть другой человек. Числовой online ID (`short`) действует в текущем сеансе.
+SteamID64 идентифицирует аккаунт Steam; передавайте его беззнаковой десятичной строкой. Несколько локальных
+слотов могут иметь один SteamID. `getSteamId` при необходимости берёт ID из соединения; наличие соединения
+ещё не означает, что персонаж готов к изменениям.
 
-### 📦 Обзор классов
+Список игроков даёт `getOnlinePlayers`; его также можно отфильтровать по роли, capability или узлу прав.
+Коллекция неизменяема, но в ней живые игровые объекты. Вне серверного потока копия списка может быть
+неточной; перед действием найдите игрока заново на игровом потоке. `isOnline` может найти совпадение
+по имени, даже если исходный объект игрока уже заменён.
 
-| Класс | Сторона | Ответственность |
-|:------|:--------|:----------------|
-| `PlayerLookupUtils` | Сервер | Снимки списка игроков и поиск |
-| `WorldDistanceUtils` | Обе | Дистанции 2D/3D, радиусы, ближайшие объекты |
-| `ClientScreenUtils` | Клиент | Размеры окна/viewport и world/screen-преобразования |
-| `TeleportUtils` | Сервер | Телепортация игроков и объектов |
-| `SafehouseUtils` | Сервер | Поиск safehouse и управление участниками |
-| `FactionUtils` | Сервер | Поиск фракций и управление участниками |
-| `ItemUtils` | Сервер | Создание, выдача, изъятие и подсчёт предметов |
-| `ExperienceUtils` | Сервер | XP и уровни перков |
-| `WorldEnvironmentUtils` | Сервер | Время, календарь и погода |
-| `ZombiePopulationUtils` | Сервер | Количество зомби, лимиты, орды и ячейки популяции |
-| `VisibilityUtils` | Обе | Прямая видимость и raycast |
-| `ModerationActionUtils` | Сервер | Кик, бан, разбан и мут |
-| `TemporaryModerationUtils` | Сервер | Временные баны и муты с автоистечением |
-| `ChatMessageUtils` | Сервер | Сообщения в серверный и админский чат |
-| `ChatText` | Обе стороны | Декорация rich-text сообщений чата и парсинг цветов |
-| `ChatTextParser` | Обе стороны | Парсинг удобных тегов декорации из raw-строки |
+### 🎒 Выдайте предметы и сообщите, сколько добавилось
 
----
-
-### 👤 Поиск игроков
-
-`PlayerLookupUtils` возвращает неизменяемые снимки и не отдаёт изменяемый список игроков сервера.
+Вызовите метод из команды игрока на игровом потоке. Импортируйте `zombie.characters.IsoPlayer`.
+Используйте полный тип предмета, например `Base.Nails`, чтобы не перепутать одноимённые предметы из разных модов.
 
 ```java
-List<IsoPlayer> players = PlayerLookupUtils.getOnlinePlayers();
-
-Optional<IsoPlayer> exact = PlayerLookupUtils.getPlayerByUsername("Brov3r");
-List<IsoPlayer> partial = PlayerLookupUtils.getPlayersByUsernamePart("bro");
-Optional<IsoPlayer> byOnlineId = PlayerLookupUtils.getPlayerByOnlineId((short) 12);
-Optional<IsoPlayer> bySteamId = PlayerLookupUtils.getPlayerBySteamId("76561198000000001");
-
-List<IsoPlayer> admins = PlayerLookupUtils.getPlayersByRole("admin");
-List<IsoPlayer> banUsers = PlayerLookupUtils.getPlayersWithCapability(Capability.BanUnbanUser);
-List<IsoPlayer> nodeUsers = PlayerLookupUtils.getPlayersWithPermission("example.node");
+String giveNails(IsoPlayer actor, String username, int requested) {
+    if (requested < 1 || requested > 100) {
+        return "Choose between 1 and 100 nails.";
+    }
+    return PlayerLookupUtils.getPlayerByUsername(username).map(target -> {
+        int added = ItemUtils.addItem(actor, target, "Base.Nails", requested).size();
+        return "Added %d of %d nails to %s.".formatted(added, requested, target.getUsername());
+    }).orElse("No unique online player matched that username.");
+}
 ```
 
-`getSteamId(...)` использует SteamID сетевого соединения, если у сущности игрока его нет.
-`getConnection(...)` возвращает `UdpConnection`, если игрок подключён.
-
----
-
-### 📏 Дистанции и радиусы
-
-`WorldDistanceUtils` поддерживает координаты, `IsoObject`, `IsoPlayer` и `IsoGridSquare`.
+Если команду нужно выполнить после фоновой работы, сохраните проверенное имя инициатора до ухода с игрового
+потока. Импортируйте `com.avrix.api.scheduler.Scheduler`; при вызове `cancelAll` передавайте тот же `owner`:
 
 ```java
-float distance = WorldDistanceUtils.distance2D(player, target);
-float fullDistance = WorldDistanceUtils.distance3D(player, target);
-float squared = WorldDistanceUtils.distanceSquared2D(player, target);
-float manhattan = WorldDistanceUtils.distanceManhattan2D(x1, y1, x2, y2);
-
-boolean inRange = WorldDistanceUtils.isWithinRadius(player, target, 10.0f);
-
-List<IsoPlayer> nearby = WorldDistanceUtils.getPlayersWithinRadius(player, 25.0f);
-Optional<IsoPlayer> closest = WorldDistanceUtils.getClosestPlayer(player);
-Optional<IsoPlayer> closestInRange = WorldDistanceUtils.getClosestPlayer(player, 8.0f);
+void queueNailGrant(Object owner, String actorName, String username, int requested) {
+    Scheduler.get().runNextTick(owner, () ->
+            PlayerLookupUtils.getPlayerByUsername(actorName).ifPresent(actor -> {
+                String result = giveNails(actor, username, requested);
+                ChatMessageUtils.sendMessage(actor, result);
+            }));
+}
 ```
 
-Обобщённые методы работают с любыми наследниками `IsoObject`:
+Для выдачи и изъятия нужно `AddItem`. `create` только создаёт предмет; одиночный `addItem` вернёт `null`,
+если ничего не удалось добавить. За вызов можно добавить до 100 предметов, а в результате будут только
+фактически добавленные. `countItem` и `removeItem` работают на выбранном уровне контейнера. Чтобы изменить
+содержимое сумки, передайте её контейнер. Неположительное количество для `removeItem` означает
+**удалить все совпадения** на этом уровне. Если команда обещает удалить определённое количество,
+принимайте только положительное число и сообщайте фактический результат.
+
+На сервере инвентарь должен принадлежать живому игроку с готовым соединением. Менять можно только контейнеры,
+которые игра может однозначно определить и синхронизировать: например, поддерживаемые сумки в инвентаре,
+загруженные контейнеры мира или контейнеры машины, которые распознаёт игра. Псевдоконтейнер пола и сумка без
+владельца не заменяют выбрасывание предмета на землю. В одиночной игре инвентарь игрока должен принадлежать
+живому локальному персонажу. Утилиты используют игровые механизмы синхронизации и сохранения; успех не
+подтверждает, что клиент отобразил изменение или что сохранение уже завершилось.
+
+### ⭐ Начислите игровой XP или задайте точный уровень
+
+Для награды используйте `addXp`, для вычета по тем же игровым правилам — `removeXp`. На результат влияют
+множители, сон, питание и предел навыка. Для точной корректировки без множителей используйте `setXp` или
+`setLevel`: они работают и для спящего игрока, а `setLevel` сохраняет прогресс внутри уровня, если тот уже
+совпадает с нужным. Допустимы уровни `0–10`. Инициатору нужно `AddXP`; цель — живой игрок с готовым
+соединением на сервере либо живой локальный игрок в одиночной игре.
 
 ```java
-List<IsoZombie> zombiesInRange = WorldDistanceUtils.getWithinRadius(player, zombies, 12.0f);
-List<IsoZombie> sorted = WorldDistanceUtils.sortByDistance(player, zombies);
+String awardAimingXp(IsoPlayer actor, IsoPlayer target) {
+    var aiming = ExperienceUtils.getPerk("Aiming");
+    if (aiming == null) {
+        return "Aiming perk is unavailable.";
+    }
+    float before = ExperienceUtils.getXp(target, aiming);
+    if (!ExperienceUtils.addXp(actor, target, aiming, 100.0f)) {
+        return "Aiming XP did not change.";
+    }
+    return "Aiming XP gained: %.1f".formatted(ExperienceUtils.getXp(target, aiming) - before);
+}
 ```
 
-Методы `distanceSquared...` не вычисляют квадратный корень и лучше подходят для сравнений.
-
----
-
-### 🖥️ Экран клиента и координаты
-
-`ClientScreenUtils` работает только на клиенте. Он использует текущую камеру и viewport выбранного
-игрока split-screen.
-
-```java
-int width = ClientScreenUtils.getScreenWidth();
-int height = ClientScreenUtils.getScreenHeight();
-float aspect = ClientScreenUtils.getAspectRatio();
-
-int viewportWidth = ClientScreenUtils.getViewportWidth(0);
-float zoom = ClientScreenUtils.getZoom(0);
-
-ClientScreenUtils.ScreenPoint screen =
-        ClientScreenUtils.worldToScreen(player.getX(), player.getY(), player.getZ(), 0);
-
-ClientScreenUtils.WorldPoint world =
-        ClientScreenUtils.screenToWorld(screen.x(), screen.y(), 0, 0);
-
-boolean visible = ClientScreenUtils.isOnScreen(screen, 0);
-```
-
-Также доступны скалярные методы `worldToScreenX/Y` и `screenToWorldX/Y`.
-
----
-
-### 🚀 Телепортация
-
-```java
-TeleportUtils.teleportPlayer(player, x, y, z);
-TeleportUtils.teleportPlayer(player, square);
-TeleportUtils.teleportPlayerToPlayer(player, destination);
-
-TeleportUtils.teleportObject(object, x, y, z);
-TeleportUtils.teleportObject(object, square);
-```
-
-Перегрузки с actor проверяют `TeleportToPlayer`, `TeleportToCoordinates` или
-`TeleportPlayerToAnotherPlayer`:
-
-```java
-TeleportUtils.teleportPlayer(actor, target, x, y, z);
-TeleportUtils.teleportPlayerToPlayer(actor, target, destination);
-TeleportUtils.teleportObject(actor, object, x, y, z);
-```
-
-Движущиеся объекты перемещаются напрямую. Статические объекты удаляются со старого квадрата и
-добавляются на новый. Телепортация онлайн-игроков синхронизируется ванильным пакетом телепорта.
-
----
-
-### 🏠 Safehouse
-
-```java
-SafeHouse safehouse = SafehouseUtils.getByOwner("Brov3r");
-SafeHouse at = SafehouseUtils.getAt(x, y);
-SafeHouse own = SafehouseUtils.getForPlayer(player);
-
-SafeHouse created = SafehouseUtils.create(owner, x, y, w, h, "Base");
-SafehouseUtils.addMember(safehouse, "Survivor");
-SafehouseUtils.removeMember(safehouse, "Survivor");
-SafehouseUtils.kickMember(safehouse, "Intruder");
-SafehouseUtils.remove(safehouse);
-
-boolean allowed = SafehouseUtils.isAllowed(safehouse, player);
-boolean canClaim = SafehouseUtils.canClaim(player);
-String reason = SafehouseUtils.getClaimRejection(square, player);
-```
-
-Изменения синхронизируются ванильным пакетом safehouse и чатом safehouse. Перегрузки с actor
-требуют `CanSetupSafehouses`.
-
----
-
-### 🤝 Фракции
-
-```java
-Faction faction = FactionUtils.getByName("Survivors");
-Faction playerFaction = FactionUtils.getForPlayer(player);
-
-Faction created = FactionUtils.create("Survivors", "Brov3r");
-FactionUtils.addMember(faction, "Survivor");
-FactionUtils.removeMember(faction, "Survivor");
-FactionUtils.setTag(faction, "SURV");
-FactionUtils.sync(faction);
-```
-
-Имя фракции подчиняется ванильному ограничению 3–15 символов. Перегрузки с actor требуют
-`FactionCheat`.
-
----
-
-### 🎒 Предметы
-
-```java
-InventoryItem item = ItemUtils.create("Base.Axe");
-
-InventoryItem added = ItemUtils.addItem(player, "Base.Axe");
-List<InventoryItem> stack = ItemUtils.addItem(player, "Base.Nails", 20);
-
-int removed = ItemUtils.removeItem(player, "Base.Nails", 5);
-int count = ItemUtils.countItem(player, "Base.Nails");
-boolean has = ItemUtils.hasItem(player, "Base.Nails", 10);
-
-ItemUtils.addItem(container, "Base.WaterBottleFull", 2);
-ItemUtils.removeItem(container, "Base.WaterBottleFull", 1);
-```
-
-Неположительное количество при изъятии удаляет все подходящие предметы. Перегрузки с actor требуют
-`AddItem`.
-
----
-
-### ⭐ Опыт
-
-```java
-PerkFactory.Perk aiming = ExperienceUtils.getPerk("Aiming");
-
-float xp = ExperienceUtils.getXp(player, aiming);
-int level = ExperienceUtils.getLevel(player, aiming);
-
-ExperienceUtils.addXp(player, aiming, 100.0f);
-ExperienceUtils.removeXp(player, aiming, 50.0f);
-ExperienceUtils.setXp(player, aiming, 250.0f);
-ExperienceUtils.setLevel(player, aiming, 3);
-```
-
-Перегрузки с actor требуют `AddXP`. Изменения XP онлайн-игрока отправляются ванильным серверным
-путём.
-
----
-
-### 🌦️ Время и погода
-
-Календарные значения в `WorldEnvironmentUtils` считаются с единицы: месяцы `1-12`, дни `1-31`.
-
-```java
-int year = WorldEnvironmentUtils.getYear();
-int month = WorldEnvironmentUtils.getMonth();
-int day = WorldEnvironmentUtils.getDay();
-int hour = WorldEnvironmentUtils.getHour();
-int minute = WorldEnvironmentUtils.getMinute();
-
-WorldEnvironmentUtils.setTime(2026, 11, 8, 18, 30);
-
-boolean raining = WorldEnvironmentUtils.isRaining();
-float rain = WorldEnvironmentUtils.getRainIntensity();
-float temperature = WorldEnvironmentUtils.getTemperature();
-float windKph = WorldEnvironmentUtils.getWindSpeedKph();
-
-WorldEnvironmentUtils.startRain(0.75f);
-WorldEnvironmentUtils.stopRain();
-WorldEnvironmentUtils.stopWeather();
-```
-
-Перегрузки изменения времени с actor требуют `ClimateManager`. Управление дождём требует
-`StartStopRain`.
-
----
-
-### 🧟 Популяция зомби
-
-```java
-int loaded = ZombiePopulationUtils.getLoadedZombieCount();
-List<IsoZombie> zombies = ZombiePopulationUtils.getLoadedZombies();
-boolean enabled = ZombiePopulationUtils.isZombiesEnabled();
-
-ZombiePopulationUtils.setMinPerChunk(1.0f);
-ZombiePopulationUtils.setMaxPerChunk(50.0f);
-
-ZombiePopulationUtils.createHorde(spawnX, spawnY, targetX, targetY, 80);
-ZombiePopulationUtils.createHordeInArea(spawnX, spawnY, w, h, targetX, targetY, 80);
-ZombiePopulationUtils.clearCell(cellX, cellY);
-ZombiePopulationUtils.spawnNow(cellX, cellY);
-```
-
-Права для перегрузок с actor:
-
-- орды — `CreateHorde`;
-- лимиты на чанк — `PopmanManage`;
-- очистка и немедленный спавн ячеек — `ManipulateZombie`.
-
----
-
-### 👁️ Видимость и raycast
-
-```java
-boolean clear = VisibilityUtils.hasLineOfSight(player, target);
-boolean clearAtPoint = VisibilityUtils.hasLineOfSight(x1, y1, z1, x2, y2, z2);
-
-Optional<VisibilityUtils.RaycastHit> hit = VisibilityUtils.raycast(player, target);
-hit.ifPresent(result -> {
-    IsoGridSquare square = result.square();
-    float hitX = result.x();
-    float hitY = result.y();
-    float hitZ = result.z();
-});
-```
-
-Закрытые двери и твёрдые объекты блокируют обзор. Открытые двери и окна считаются прозрачными.
-
----
-
-### 🛡️ Модерация
-
-```java
-ModerationActionUtils.kickPlayer(player, "AFK");
-ModerationActionUtils.kickPlayer("Brov3r", "AFK");
-
-ModerationResult ban = ModerationActionUtils.banPlayer("Brov3r", "Cheating");
-ModerationResult unban = ModerationActionUtils.unbanPlayer("Brov3r");
-
-ModerationActionUtils.banSteamId("76561198000000001", "Cheating");
-ModerationActionUtils.banIp("203.0.113.10", "Abuse");
-ModerationActionUtils.banPlayerIp("Brov3r", "Abuse");
-
-ModerationActionUtils.mutePlayer(player);
-ModerationActionUtils.unmutePlayer(player);
-boolean muted = ModerationActionUtils.isMuted(player);
-```
-
-`ModerationResult` содержит `success` и человекочитаемое `message`.
-
-Права для перегрузок с actor: `KickUser`, `BanUnbanUser` и
-`CanModifyPlayerStatsInThePlayerStatsUI` для мута чата.
-
-Ванильные защиты `CantBeKickedByUser` и `CantBeBannedByUser` соблюдаются всегда.
-
----
+На сервере изменённый XP синхронизируется через игровой механизм. `false` может означать отказ
+или отсутствие изменений, если прогресс уже совпадал с запрошенным.
+
+### 🛡️ Выберите санкцию и к кому она применяется
+
+| Что должна сделать команда | Что использовать |
+|:----------------------------|:-----------------|
+| Завершить текущий сеанс | `ModerationActionUtils.kickPlayer` (`KickUser`). Проверяйте возвращаемое логическое значение. Запрос отключает всё соединение и может затронуть других локальных игроков. |
+| Заблокировать зарегистрированный аккаунт | `banPlayer` / `unbanPlayer` (`BanUnbanUser`). Они меняют роль аккаунта, разбан возвращает стандартную роль игрока. Если аккаунт сейчас в общей сессии, бан по имени отклоняется, чтобы не отключить остальные слоты. |
+| Заблокировать SteamID | `banSteamId` / `unbanSteamId` в режиме Steam. Передавайте SteamID64 как беззнаковую десятичную строку. Это отдельная запись, она не меняет бан аккаунта. |
+| Заблокировать адрес | `banIp` в режиме без Steam. Для подключённого клиента берите адрес, записанный в соединении; для офлайн-адреса игра сравнивает строки. `banPlayerIp` связывает IP подключённого игрока с аккаунтом. Снимайте нужную запись: `unbanIp` удаляет бан только по адресу, `unbanPlayerIp` — записи аккаунта. Постоянный IP-бан влияет на вход; если нужно завершить текущий сеанс, кикните отдельно. |
+| Заблокировать `/all` | `mutePlayer` / `unmutePlayer` (`CanModifyPlayerStatsInThePlayerStatsUI`). `isMuted` показывает действующее ограничение: мут одного split-screen слота может блокировать `/all` для всего соединения. |
+
+Бан и разбан возвращают `ModerationResult`: проверяйте `success()` и выводите оператору `message()`. Баны
+по имени, SteamID и IP независимы. `CantBeKickedByUser` и `CantBeBannedByUser` защищают затронутые аккаунты
+или слоты, которые можно определить; офлайн-IP сам по себе не указывает на аккаунт. Как отличить запрос
+на кик от завершения сеанса, см. в разделе о [событиях подключения](wiki-events.md).
 
 ### ⏳ Временные баны и муты
 
-`TemporaryModerationUtils` сохраняет сроки в
-`plugins/avrix-api/temporary-moderation.properties`, проверяет их на серверном тике и повторно
-применяет временный мут при входе игрока.
+Используйте `TemporaryModerationUtils`, если санкция должна истечь сама, не меняя роль аккаунта или постоянный
+бан. Тип цели и проверку доступа выбирайте так же, как для постоянного бана. Например, верните вызывающему
+команду результат временного бана от имени `actor` (импортируйте `java.time.Duration`):
 
 ```java
-TemporaryModerationUtils.banPlayer("Brov3r", "Cool down", Duration.ofHours(12));
-TemporaryModerationUtils.banSteamId("76561198000000001", "Cool down", Duration.ofDays(3));
-TemporaryModerationUtils.banIp("203.0.113.10", "Abuse", Duration.ofHours(6));
-
-TemporaryModerationUtils.mutePlayer(player, Duration.ofMinutes(30));
-TemporaryModerationUtils.unmutePlayer(player);
-
-Optional<Instant> expires = TemporaryModerationUtils.getMuteExpiration("Brov3r");
-boolean timedOut = TemporaryModerationUtils.isTemporarilyMuted("Brov3r");
+String coolOff(IsoPlayer actor, String username) {
+    var result = TemporaryModerationUtils.banPlayer(actor, username, "Repeated harassment", Duration.ofHours(2));
+    return result.success() ? result.message() : "Ban refused: " + result.message();
+}
 ```
 
-Ручное снятие удаляет отслеживаемый срок:
+До `OnServerStarted` сервер загружает отдельный файл `plugins/avrix-api/temporary-moderation-*.properties`
+для сервера и мира. Новая санкция и ручное снятие требуют атомарной записи. Если файл не читается, он остаётся
+нетронутым, изменения отклоняются, а обычные санкции игры продолжают действовать. Санкции действуют до
+заданного срока; просроченные записи удаляются пакетами даже при паузе. Активный срок можно узнать через
+`getBanExpiration` или `getMuteExpiration`.
+
+Временный мут `/all` восстанавливается при входе и не перезаписывает сохранённый мут персонажа. В этой утилите
+`unbanPlayer`, `unbanSteamId`, `unbanIp` и `unmutePlayer` снимают только соответствующую временную санкцию.
+У этих методов нет перегрузок с `actor`: проверяйте права в команде. Для журнала автоматических истечений
+используйте [`Avrix_TemporarySanctionExpired`](wiki-events.md).
+
+### 💬 Отправьте объявление нужным получателям
+
+`broadcast` пишет в серверный чат, `broadcastAlert` выделяет объявление и позволяет указать видимую подпись.
+`sendAdminMessage` пишет в админский чат. `sendMessage` адресован одному соединению, даже если передать имя или
+объект игрока. Его локальные слоты не считаются отдельными получателями. Соединение должно быть активным,
+полностью подключённым и уже состоять в серверном чате. Успех означает отправку в чат, подтверждения от
+клиента нет. Для серверных сообщений от имени игрока нужно `DisplayServerMessage`, для админского чата —
+`AdminChat`.
+
+Соберите шаблон через `com.avrix.api.chat.ChatText`. Передавайте обычные значения, например имя игрока,
+в `append`, а в `raw` — только текст, который панель должна разобрать как разметку.
 
 ```java
-TemporaryModerationUtils.unbanPlayer("Brov3r");
-TemporaryModerationUtils.unbanSteamId("76561198000000001");
-TemporaryModerationUtils.unbanIp("203.0.113.10");
+boolean announceRestart(IsoPlayer actor, int minutes) {
+    if (minutes < 1) {
+        return false;
+    }
+    String message = ChatText.builder()
+            .pushColor("#FFAA00").append("Scheduled restart").popColor()
+            .line().append("In %d minutes. Please find a safe place.".formatted(minutes))
+            .build();
+    return ChatMessageUtils.broadcastAlert(actor, message);
+}
 ```
 
-Обработка истечения выполняется в серверном потоке через `OnTick`. Вызывайте
-`TemporaryModerationUtils.shutdown()` только при остановке runtime плагина.
+Для редактируемых шаблонов `com.avrix.api.chat.ChatTextParser.parse("<color:#FFAA00>Restart</color><br>See you soon.")`
+понимает читаемые и игровые теги, сохраняет пробелы рядом с тегами внутри строки и по умолчанию использует белый
+цвет. Можно задать другой базовый цвет или вызвать `parse(raw, false)`, чтобы убрать цвета. Предпочтительнее
+hex или имена цветов: в RGB через запятую `ChatText` трактует целые каналы как байты, а парсер шаблонов
+считает значения до единицы нормализованными. Вложенные цвета рассчитаны на панель чата, а не на подсказки.
+Для игрового синтаксиса `*color*` и `*icon*` вызывайте `ChatText.parseChatMarkup` или `parseChatBubbleMarkup`
+на игровом потоке: парсеры используют общее состояние игры. Как наблюдать за сообщениями без сбора текста,
+см. в разделе [о командах и чате](wiki-commands.md#watch-chat).
 
----
+<a name="manage-groups"></a>
 
-### 💬 Чат
+### 🏘️ Управляйте убежищем или составом фракции
+
+**Убежище.** Используйте `getAt` для клетки или координат, `getByOwner` для поиска по владельцу,
+`getForPlayer` для участия с учётом владельца. Если совпадений нет, методы вернут `null`. Для заявки
+игрока в мультиплеере проверяйте его право через `canClaim(player)`, а выбранное здание — через
+`getClaimRejection(square, player)` (пустая строка означает, что отказа для клетки нет). `create` создаёт
+административный прямоугольник: проверяет границы и пересечения, но не применяет правила обычной заявки.
+
+**Фракция.** Используйте `getByName` для управления конкретной фракцией, `getForPlayer` — для поиска по
+участнику или владельцу. Создание возвращает `null` при отказе: имя должно содержать 3–15 символов и быть
+свободным, а владелец не должен уже состоять во фракции. `addMember` отклоняет имя игрока, уже состоящего
+во фракции. `setTag(faction, null)` снимает тег и синхронизирует изменение. Перегрузки с `actor` для него нет,
+поэтому проверяйте доступ сами.
+
+Например, добавьте гостя в убежище или снимите тег с фракции из админской команды. Для проверки права на
+снятие тега импортируйте `com.avrix.api.permissions.PermissionsManager` и `zombie.characters.Capability`:
 
 ```java
-ChatMessageUtils.broadcast("Server restart in 5 minutes");
-ChatMessageUtils.broadcastAlert("Restart", "Server restart in 5 minutes");
-ChatMessageUtils.sendAdminMessage("Player Brov3r was kicked");
+String addSafehouseGuest(IsoPlayer actor, String ownerName, String guestName) {
+    var house = SafehouseUtils.getByOwner(ownerName);
+    if (house == null) {
+        return "No safehouse found for that owner.";
+    }
+    if (SafehouseUtils.isMember(house, guestName)) {
+        return "That player already belongs to the safehouse.";
+    }
+    return SafehouseUtils.addMember(actor, house, guestName) ? "Guest added." : "Guest was not added.";
+}
 
-ChatMessageUtils.sendMessage(player, "Welcome!");
-ChatMessageUtils.sendMessage(connection, "Welcome!");
-ChatMessageUtils.sendMessage("Brov3r", "Welcome!");
+boolean clearFactionTag(IsoPlayer actor, String factionName) {
+    if (!PermissionsManager.hasCapability(actor, Capability.FactionCheat)) {
+        return false;
+    }
+    return FactionUtils.setTag(FactionUtils.getByName(factionName), null);
+}
 ```
 
-Перегрузки с actor требуют `DisplayServerMessage` для серверных сообщений и `AdminChat` для
-админского чата.
+Перегрузки с инициатором проверяют `CanSetupSafehouses` или `FactionCheat`. В обеих утилитах `isMember`
+учитывает владельца, но удалить владельца как обычного участника нельзя. У убежищ `isAllowed` также
+учитывает игровое право `CanGoInsideSafehouses`; это проверка доступа, а не состава. `removeMember`
+оставляет игрока на месте. `kickMember` дополнительно использует серверный механизм выдворения, если он
+доступен: игра может переместить подключённого игрока наружу, когда вход посторонним запрещён. Результат
+метода показывает, изменился ли состав.
 
----
+Утилиты синхронизируют изменения с игрой и серверным чатом, где он есть. Реестры записываются при сохранении
+мира. Работайте с живыми результатами поиска на игровом потоке; для карты или журнала выделенного сервера
+используйте [снимки из событий изменений](wiki-events.md#group-changes).
 
-### 🎨 Декорация текста чата
+### 📏 Отберите ближайших и проверьте видимость
 
-`ChatText` собирает rich-text разметку, которую понимает клиентская панель чата. Поддерживаются
-переносы строк и абзацев, заголовки, выравнивание, размеры шрифта, прямые и вложенные цвета,
-цвета подсветки, отступы, изображения, видеозаглушки, иконки геймпада, привязки клавиш и пробелы.
+Для поиска по области используйте радиус по горизонтали. `getPlayersWithinRadius` берёт серверный список
+и выдаёт ближайших первыми; в него могут попасть сам исходный игрок и игроки на других этажах. Для
+своей коллекции подойдут `getWithinRadius` или `getClosest`. Используйте `distance3D`, если нужно учитывать
+высоту, манхэттенскую дистанцию для расчёта по осям сетки или квадрат расстояния для сравнения без извлечения
+корня.
+
+Импортируйте `java.util.Optional`. Этот пример выбирает ближайшего другого игрока
+на том же этаже, до которого есть подтверждённая прямая видимость:
 
 ```java
-String message = new ChatText()
-        .red()
-        .append("Danger")
-        .line()
-        .green()
-        .append("Safe")
-        .build();
+Optional<IsoPlayer> findVisibleNeighbor(IsoPlayer origin) {
+    return WorldDistanceUtils.getPlayersWithinRadius(origin, 12.0f).stream()
+            .filter(other -> other != origin && Math.floor(other.getZ()) == Math.floor(origin.getZ()))
+            .filter(other -> VisibilityUtils.hasLineOfSight(origin, other))
+            .findFirst();
+}
 ```
 
-Цвета принимают имена Project Zomboid, байтовые значения `r,g,b`, hex-значения и готовые RGB-теги.
-Каналы через запятую без десятичной точки трактуются как значения 0..255, как в нативном парсере
-чата.
+Проверяйте видимость на игровом потоке по загруженным клеткам. Это работает на сервере и клиенте, но у
+каждой стороны свой набор загруженных клеток. `hasLineOfSight` вернёт `false` и при преграде, и когда
+луч не удалось проверить (например, клетка не загружена или луч слишком длинный). Если нужна первая
+подтверждённая преграда, используйте `raycast`: результат содержит клетку, середину перехода и результат
+игровой проверки. Пустой результат не доказывает, что обзор свободен. Закрытая дверь перекрывает обзор;
+открытая дверь или окно могут быть прозрачными, не будучи безопасным путём для движения.
+
+### 🖥️ Поместите маркер в нужную часть разделённого экрана
+
+Вызывайте `ClientScreenUtils` при активной локальной камере и передавайте индекс нужного игрока (`0–3`).
+`worldToScreen` возвращает пиксели окна с учётом смещения области игрока и масштаба. Импортируйте
+`zombie.iso.IsoObject` и `java.util.Optional`, чтобы возвращать маркер, только если он попал в область игрока:
 
 ```java
-String red = ChatText.colorize("Danger", "red");        // <RGB:1,0,0> Danger
-String custom = ChatText.colorize("Custom", "#FF8000"); // <RGB:1,0.502,0> Custom
+Optional<ClientScreenUtils.ScreenPoint> markerInView(IsoObject target, int playerIndex) {
+    var marker = ClientScreenUtils.worldToScreen(target, playerIndex);
+    return ClientScreenUtils.isOnScreen(marker, playerIndex) ? Optional.of(marker) : Optional.empty();
+}
 ```
 
-Вложенные цвета используют нативную пару `PUSHRGB` / `POPRGB`, которую поддерживает
-`ISRichTextPanel`:
+Для клика передавайте в `screenToWorld(mouseX, mouseY, floor, playerIndex)` координаты в той же системе
+окна и нужный этаж: по пикселям его определить нельзя. Размеры области можно узнать даже для незанятого
+слота. Преобразования и `getZoom` требуют занятого и активного слота: до готовности они бросают
+`IllegalStateException`, неверный индекс даёт `IllegalArgumentException`. `isOnScreen` проверяет границы,
+а не то, виден ли объект за стеной.
+
+### 🚀 Переместите игрока в загруженную клетку
+
+Ищите точного адресата на игровом потоке. Эта команда перемещает инициатора к другому игроку с правом
+`TeleportToPlayer`. Для перемещения другого игрока нужно `TeleportPlayerToAnotherPlayer`, для переноса
+себя по координатам или перемещения поддерживаемого объекта — `TeleportToCoordinates` в перегрузке с `actor`.
 
 ```java
-String warning = new ChatText()
-        .pushColor("gold")
-        .append("Warning")
-        .popColor()
-        .build();
+boolean visitPlayer(IsoPlayer actor, String destinationName) {
+    return PlayerLookupUtils.getPlayerByUsername(destinationName)
+            .filter(destination -> destination != actor)
+            .map(destination -> TeleportUtils.teleportPlayerToPlayer(actor, actor, destination))
+            .orElse(false);
+}
 ```
 
-Статические помощники: `colorTag`, `pushColorTag`, `popColorTag`, `isColor` и `colorize`.
-Устаревший символ нулевой ширины нормализуется в нативный тег `<SPACE>` через
-`parseSpaceSymbols`.
+Телепорт работает на сервере и в одиночной игре. Обе клетки должны быть загружены, а место назначения —
+пригодно для размещения. Мёртвого, спящего, сидящего в машине или занятого действием игрока, как и игрока
+с неготовым серверным соединением, переместить не удастся. При передаче клетки игрок перемещается в её
+центр; сервер отправляет обычный пакет телепорта. Цель может быть вне прямой видимости: проверяется место
+назначения, а не путь до него.
+
+У `teleportObject` ограниченный набор целей. Базовые подвижные объекты должны быть уже зарегистрированы
+в мире; их можно переносить только в одиночной игре. Обычные объекты клетки и одноклеточные двери без
+баррикад можно перемещать между доступными для записи клетками; для двери также нужны свободные грани.
+Машины, животные, зомби, тела, полы, лестницы, объекты на столах и многоклеточные объекты не поддерживаются.
+Сервер обновляет исходную клетку контейнеров, синхронизирует перенос и помечает изменения для сохранения.
+
+### 🌦️ Меняйте часы при обслуживании, погоду — во время игры
+
+`setTime` меняет календарь и часы загруженного мира на игровом потоке сервера или одиночной игры. На сервере
+он возвращает `false`, пока активно **любое UDP-соединение**, даже если список персонажей пуст. Запускайте
+команду из консоли после отключения клиентов. Клиенты узнают абсолютную дату при входе и определяют полночь
+по часам; скачок времени во время сеанса мог бы рассинхронизировать даты. День и месяц начинаются с единицы,
+несуществующие даты отклоняются. Счётчики выживания не меняются, хотя изменение часов может повлиять на
+симуляцию, которая зависит от возраста мира. Перегрузка с `actor` проверяет `ClimateManager`.
 
 ```java
-String legacy = ChatText.parseSpaceSymbols("left\u200Bright"); // left<SPACE>right
-String nativeMarkup = ChatText.parseChatMarkup("*red*Danger");
+String setMaintenanceClock() {
+    return WorldEnvironmentUtils.setTime(1993, 7, 9, 18, 30)
+            ? "World clock set to July 9, 1993, 18:30."
+            : "Clock unchanged: check world readiness and active connections.";
+}
 ```
 
-`parseChatMarkup` и `parseChatBubbleMarkup` вызывают нативный парсер чата и поддерживают цвета и
-иконки. Они используют общее нативное состояние, поэтому вызывайте их в игровом потоке.
+Чтобы провести событие под дождём, вызовите `startRain(0.75f)` на серверном игровом потоке. Интенсивность
+должна быть конечным числом и ограничивается диапазоном `0–1`; ноль прекращает дождь. Принудительный дождь
+идёт, пока его не остановят или не сменят погоду. `stopRain` прекращает его и может подавлять оставшиеся
+жидкие осадки, пока естественный дождь не закончится или не пройдёт игровой час. Снег, ветер и гроза остаются.
 
-### 📝 Парсер raw-строки
+Используйте `stopWeather()`, чтобы завершить текущий погодный период и остановить грозу. Метод прекращает
+дождь, запущенный через `startRain()`, и восстанавливает временно заменённые этим вызовом настройки осадков.
+Сторонние настройки администратора и модов сохраняются. Если осадки заданы отдельно, они могут вернуться
+на следующем климатическом тике.
 
-`ChatTextParser` превращает удобную raw-строку в нативный rich text чата. Он не зависит от формата
-конфигурации и подходит для команд, конфигов, сетевых сообщений и любых других строк. Каналы цвета
-через запятую сначала парсятся как float; значения больше единицы трактуются как байты 0..255.
+Для погодных перегрузок с `actor` нужно `StartStopRain`. Температура измеряется в °C, ветер — в км/ч;
+читайте их в загруженном мире, чтобы не принять нулевой ответ неготового менеджера климата за измерение.
+
+### 🧟 Отправьте запрос нативному менеджеру популяции
+
+`getLoadedZombies` и `getLoadedZombieCount` описывают загруженных зомби, а не всю популяцию симуляции.
+Изменения идут через JNI на игровом потоке после нативной инициализации (сервер или одиночная игра).
+Вызов с другого потока, на MP-клиенте или до готовности вернёт `false`. `true` означает, что запрос передан;
+из результата нельзя узнать, сколько зомби появилось или исчезло.
 
 ```java
-String text = ChatTextParser.parse(
-        "<color:#FFAA00><PLAYER></color> joined. <size:large>Welcome!</size>");
+boolean requestEventHorde(IsoPlayer actor, int spawnX, int spawnY, int targetX, int targetY) {
+    return ZombiePopulationUtils.createHorde(actor, spawnX, spawnY, targetX, targetY, 20);
+}
 ```
 
-По умолчанию парсер добавляет белый базовый цвет. Можно передать свой базовый цвет, а
-`parse(raw, false)` убирает цветовые декорации, сохраняя структуру.
-
-```java
-String white = ChatTextParser.parse("text");                    // <RGB:1,1,1> text
-String custom = ChatTextParser.parse("text", "#55FF55");        // свой базовый цвет
-String noColors = ChatTextParser.parse("<color:red>text</color>", false);
-```
-
-Удобные алиасы:
-
-- `<color:value>...</color>`; значения такие же, как у `ChatText.colorTag`;
-- `<red>`, `<orange>`, `<green>`, `<good>`, `<bad>`;
-- `<line>`, `<br>` для новой строки, `<paragraph>` / `<p>` для разрыва абзаца;
-- `<space>` и устаревший символ `\u200B`;
-- `<size:...>` / `<font:...>`, `<center>`, `<left>`, `<right>`, `<align:...>`;
-- `<h1>`, `<h2>`, `<text>`;
-- `<indent:n>`, `<x:n>` / `<setx:n>`;
-- `<image:...>` / `<img:...>`, `<image-center:...>`, `<video-center:...>`;
-- `<joypad:...>` / `<pad:...>`, `<key:...>` / `<keybind:...>`.
-
-Нативные теги `<RGB:...>`, `<PUSHRGB:...>`, `<POPRGB>`, `<LINE>`, `<BR>`, `<SIZE:...>` и
-остальные теги клиента также принимаются и нормализуются. Итоговые теги обрабатывает клиентская
-панель чата `ISRichTextPanel`.
-
-`ISRichTextPanel` обрезает токены вокруг inline-тегов и может «съесть» видимый пробел рядом с
-цветным тегом. `ChatTextParser` заменяет такие пробелы на `<SPACE>`, чтобы отступ сохранялся при
-отрисовке. Структурные теги (`<LINE>`, `<BR>`, `<SPACE>`) это не затрагивает.
-
----
-
-### 🔐 Сводка прав
-
-| Capability | Область утилит |
-|:-----------|:---------------|
-| `KickUser` | `ModerationActionUtils.kickPlayer(actor, ...)` |
-| `BanUnbanUser` | Баны по игроку/SteamID/IP и временные баны |
-| `CanModifyPlayerStatsInThePlayerStatsUI` | Мут чата |
-| `TeleportToPlayer` | Телепорт к игроку |
-| `TeleportToCoordinates` | Телепорт по координатам |
-| `TeleportPlayerToAnotherPlayer` | Перемещение другого игрока |
-| `CanSetupSafehouses` | Управление safehouse |
-| `FactionCheat` | Управление фракциями |
-| `AddItem` | Выдача и изъятие предметов |
-| `AddXP` | Изменение XP и уровней |
-| `ClimateManager` | Изменение времени |
-| `StartStopRain` | Управление дождём и погодой |
-| `CreateHorde` | Создание орд |
-| `PopmanManage` | Лимиты зомби на чанк |
-| `ManipulateZombie` | Очистка и спавн ячеек зомби |
-| `DisplayServerMessage` | Серверные сообщения и алерты |
-| `AdminChat` | Сообщения в админский чат |
-
----
-
-### ⚠️ Примечания
-
-- `PlayerLookupUtils`, `TeleportUtils`, `SafehouseUtils`, `FactionUtils`, `ItemUtils`,
-  `ExperienceUtils`, `WorldEnvironmentUtils`, `ZombiePopulationUtils`,
-  `ModerationActionUtils`, `TemporaryModerationUtils` и `ChatMessageUtils` предназначены для сервера.
-- `ChatText` работает на обеих сторонах; вложенные цвета `PUSHRGB`/`POPRGB` поддерживает панель
-  чата, но не рендерер тултипов.
-- `ChatTextParser` формирует теги панели чата. Базовый цвет по умолчанию — белый; передайте свой
-  базовый цвет, если окружающий поток чата уже задаёт другой цвет по умолчанию.
-- `ClientScreenUtils` требует инициализированного клиентского дисплея и камеры.
-- Перегрузки с actor не заменяют авторизацию ваших команд: они проверяют только конкретную
-  capability для запрошенного действия.
+Для орд нужны `CreateHorde`, допустимые координаты мира и положительное количество; `createHordeInArea`
+также проверяет весь прямоугольник появления. Для лимитов на чанк (`PopmanManage`) используйте конечные
+неотрицательные значения и меняйте границы в таком порядке, чтобы после каждого вызова минимум не
+превышал максимум. `clearCell` и `spawnNow` требуют `ManipulateZombie` и принимают **индексы ячеек
+популяции**, а не координаты клеток мира.

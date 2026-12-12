@@ -2,6 +2,9 @@
 
 ## 🌍 Plugin localization
 
+[Updating catalogs](#-updating-catalogs) · [Caching labels](#-caching-labels) ·
+[Lua lookups](#-looking-up-messages-in-lua) · [Events](wiki-events.md)
+
 Place one UTF-8 JSON file per language in `src/main/resources/lang/`. Name each file after its Project Zomboid language code. For example:
 
 | File | Contents |
@@ -28,9 +31,16 @@ public String welcome(String playerName) {
 }
 ```
 
-Use `%1`–`%9` for arguments and `%%` for a literal percent sign. Missing messages fall back through the game's base languages and then its default language. If no translation exists, `get` returns the full game key (possibly prefixed in debug mode). Native translation reloads do not require another `load` call.
+Use `%1`–`%9` for arguments and `%%` for a literal percent sign. Missing messages fall back through the
+game's base languages and then its default language. If no translation exists, `get` returns the full game
+key (possibly prefixed in debug mode). Use `messages.get(...)` in render code: during a reload it reads the
+previous complete snapshot until the new one is ready. You do not need to call `load` again when the game reloads.
 
-If the JAR is unavailable, no catalogs are found, or a catalog is invalid, `load` throws `UncheckedIOException` without registering a partial set. For a catalog at a custom location, use `PluginTranslations.register(pluginId, language, resourceUrl)`.
+### 📂 Updating catalogs
+
+If the JAR is unavailable, no catalogs are found, or a catalog is invalid, `load` throws `UncheckedIOException`
+and keeps the working set. Save each file as UTF-8 with one JSON object. Use double quotes for keys and values;
+duplicate keys, comments and trailing commas are invalid.
 
 To load every language from a directory, use `load(data, directory)`. The directory is not scanned recursively; files must be named `<LANGUAGE>.json`:
 
@@ -39,9 +49,51 @@ Path langDirectory = data.getDataDirectory().orElseThrow().resolve("lang");
 messages = PluginTranslations.load(data, langDirectory);
 ```
 
-`load(data)` and `load(data, directory)` replace previously registered catalogs for the plugin, so removed keys do not survive a reload. To overlay external catalogs on packaged ones, call `PluginTranslations.load(data)` first and then `PluginTranslations.registerDirectory(data.id(), directory)`. To replace a complete language catalog or the whole plugin catalog explicitly, use `replace(pluginId, language, resourceUrl)` or `replaceDirectory(pluginId, directory)`. For a single key, use `replaceKey(pluginId, language, key, value)`. Directory loading validates every file before publishing anything, so an invalid file does not register a partial set.
+`load(data)` and `load(data, directory)` replace previously registered catalogs for the plugin. To overlay
+external catalogs on bundled ones, call `PluginTranslations.load(data)` and then
+`PluginTranslations.registerDirectory(data.id(), directory)`. Use `replace(pluginId, language, resourceUrl)`
+to replace one language or `replaceDirectory(pluginId, directory)` to replace the entire set. Use
+`register(pluginId, language, resourceUrl)` to overlay one file, or `replaceKey(pluginId, language, key, value)`
+to change one message. Make these updates on the game thread.
 
-### Looking up messages in Lua
+### 🔄 Caching labels
+
+If your plugin caches rendered labels, refresh them on `Avrix_TranslationsUpdated`. Import `AvrixEvents`,
+`EventManager`, and `SubscribeEvent` from `com.avrix.api.events`. In the plugin class with the `messages`
+field from the first example:
+
+```java
+private volatile String actionLabel;
+
+@Override
+public void onInitialize(PluginData data) {
+    messages = PluginTranslations.load(data);
+    refreshLabels();
+    EventManager.register(this);
+}
+
+@SubscribeEvent(AvrixEvents.TRANSLATIONS_UPDATED)
+private void onTranslationsUpdated(String languageCode) {
+    refreshLabels();
+}
+
+private void refreshLabels() {
+    actionLabel = messages.get("action.label");
+}
+
+@Override
+public void onShutdown() {
+    EventManager.unregister(this);
+}
+```
+
+Add `"action.label": "Open storage"` to the English catalog. The event runs after the game reloads translations
+and Avrix restores the plugin catalogs, or once after a catalog operation actually changes the messages in use.
+A directory update that changes several active catalogs emits one event. An inactive-language edit, an edit with
+no visible effect, or a failed read emits none. `languageCode` is the current language of this client or server,
+such as `EN`. Read labels in the listener; an update made inside it does not emit a nested notification.
+
+### 🌙 Looking up messages in Lua
 
 After Java registers the catalogs, use the game's global functions. Here `my-plugin` is the ID from `metadata.yml`, and `welcome` is the key from the JSON example above:
 

@@ -6,6 +6,9 @@
 
 Подсистема гарантирует изоляцию дефолтных ресурсов каждого мода, поддерживает неизменяемые модели данных (Java 25 Records), динамический доступ без объявления классов, потокобезопасную модификацию в рантайме и атомарную запись на диск. Загруженные конфигурации кэшируются по нормализованному пути, и каждый файл может быть связан только с одним типом модели одновременно.
 
+[Редактирование и сохранение](#-4-модификация-сохранение-и-перезагрузка) ·
+[Обновление кэша плагина](#-обновление-кэша-плагина) · [События](wiki-events.md)
+
 ---
 
 ### 📁 Архитектура и изоляция ресурсов
@@ -142,8 +145,8 @@ public class DynamicExamplePlugin implements Plugin {
         boolean debug = config.node().node("settings", "debug").getBoolean(false);
 
         // Изменение значений узлов
-        config.node().node("database", "host").set("192.168.1.100");
-        config.node().node("custom", "newKey").set("Значение");
+        config.node().node("database", "host").raw("192.168.1.100");
+        config.node().node("custom", "newKey").raw("Значение");
 
         // Сохранение изменений на диск
         config.save();
@@ -197,7 +200,62 @@ mutableConfig.update(current -> current.setMaxZombies(current.getMaxZombies() + 
 configHolder.reload();
 ```
 
-Методы `Config` потокобезопасны. `update` и `updateAndGet` удерживают блокировку записи на время применения изменения и сохранения, поэтому конкурентные обновления одного файла выполняются последовательно.
+Можно поправить YAML напрямую, даже если файл загружен как `ModConfig`. Например, измените название через узел,
+а лимит — через модель. `updateAndGet` сохранит обе правки:
+
+```java
+configHolder.node().node("serverName").raw("Weekend Survival");
+configHolder.updateAndGet(current -> new ModConfig(
+        current.serverName(), 250, current.pvpEnabled(), current.modules()));
+configHolder.reload(); // теперь get().serverName() вернёт "Weekend Survival"
+```
+
+`save()` тоже сохраняет правки узла. Неизвестные YAML-поля и комментарии в сохранённых секциях остаются.
+Если модель и узел изменили одно значение по-разному, запись остановится с указанием YAML-пути. Согласуйте
+значения и повторите запись, либо перечитайте файл, чтобы отбросить несохранённые правки. Изменение состава
+списка отклоняется, если нельзя перенести правки или комментарии его элементов без потерь.
+
+В `updateAndGet` возвращайте новый объект: если запись не удалась, предыдущая модель и дерево останутся
+на месте. Если обработчик сам изменил выданный ему объект, эти изменения не откатятся. Редактируйте узел
+в том же потоке, где сохраняете его, либо согласуйте доступ сами. После перезагрузки возьмите узел заново.
+
+### 📣 Обновление кэша плагина
+
+Если обработчик игрового тика использует кэшированный лимит зомби, перечитывайте его при изменении `config.yml`.
+Добавьте в класс плагина импорты `AvrixEvents`, `EventManager` и `SubscribeEvent` из `com.avrix.api.events`
+и замените прежнюю инициализацию на следующую:
+
+```java
+private Config<ModConfig> configHolder;
+private String pluginId;
+private volatile int zombieLimit;
+
+@Override
+public void onInitialize(PluginData data) {
+    pluginId = data.id();
+    configHolder = ConfigManager.loadDefaultConfig(data, ModConfig.class);
+    zombieLimit = configHolder.get().maxZombies();
+    EventManager.register(this);
+}
+
+@SubscribeEvent(AvrixEvents.PLUGIN_CONFIG_RELOADED)
+private void onConfigReloaded(String owner, String relativePath) {
+    if (pluginId.equals(owner) && "config.yml".equals(relativePath)) {
+        zombieLimit = configHolder.get().maxZombies();
+    }
+}
+
+@Override
+public void onShutdown() {
+    EventManager.unregister(this);
+}
+```
+
+`Avrix_PluginConfigReloaded` приходит только для конфигов из `ConfigManager`, после успешного повторного чтения
+и освобождения блокировки файла. При `reloadAll()` приходит по одному уведомлению на каждый успешно перечитанный
+файл, включая файлы с теми же значениями. Первичная загрузка, получение из кэша, запись и ошибка чтения уведомления
+не дают. Обработчик работает в потоке, вызвавшем перезагрузку. Для вложенных файлов путь будет, например,
+`languages/ru.yml` на любой ОС.
 
 ---
 

@@ -1,7 +1,7 @@
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 
-version = '1.5.0'
+version = '1.6.0'
 
 def pluginVersion = version.toString()
 
@@ -85,4 +85,10 @@ tasks.named('sourcesJar', Jar) {
 
 tasks.named('jar') {
     enabled = false
+}
+
+configurations.named('runtimeElements') {
+    // Project dependencies must use the JAR produced by shadowJar.
+    outgoing.artifacts.clear()
+    outgoing.artifact(tasks.named('shadowJar'))
 }

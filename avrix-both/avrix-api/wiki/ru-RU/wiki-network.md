@@ -2,319 +2,153 @@
 
 # 🌐 Сетевое API
 
-Сетевое API Avrix позволяет плагинам обмениваться собственными сообщениями между клиентом и сервером,
-отправлять нативные пакеты Project Zomboid и инспектировать полученные нативные пакеты.
+Avrix API 1.6.0 позволяет плагинам обмениваться именованными сообщениями через транспорт команд Project
+Zomboid. Установите Avrix API и плагин, обрабатывающий сообщения, на обеих сторонах. Для сообщений плагина
+используйте канал, для доступа к протоколу игры — [нативные пакеты](#-посмотреть-нативные-пакеты).
 
-API построено поверх существующего транспорта `ClientCommand` / `ServerCommand`. Новые константы
-`PacketTypes.PacketType` не регистрируются, поэтому API остаётся совместимым с игрой и другими модами.
+### 💬 Запросить состояние сервера с клиента
 
----
-
-### 📦 Что предоставляет API
-
-| Класс / член | Назначение |
-|:-------------|:-----------|
-| `NetworkManager` | Точка входа, реестр каналов и статические методы отправки |
-| `NetworkChannel` | Именованный канал, принадлежащий модулю плагина |
-| `NetworkContext` | Сторона получения, игрок и соединение |
-| `NetworkHandler` | Обработчик map-сообщений |
-| `BinaryPacketHandler` | Обработчик бинарных сообщений |
-| `BinaryPacketWriter` | Big-endian-писатель бинарных payload'ов |
-| `NetworkPayload` | Конвертация между `Map<String, Object>` и Kahlua-таблицами |
-| `NetworkPackets` | Обёртки для существующих нативных `INetworkPacket` |
-| `NetworkEvents.PACKET_RECEIVED` | Событие получения нативного пакета |
-| `PacketReceivedEvent` | Тип пакета, сторона, соединение и дубликат payload'а |
-
----
-
-### 🚀 Создание канала
-
-Канал идентифицируется именем модуля. Используйте идентификатор плагина, чтобы избежать конфликтов.
+Используйте идентификатор плагина как имя канала. При инициализации плагина на выделенном сервере вызовите
+`registerServer()`, а на клиенте — `registerClient(...)`. Вызывайте `requestStatus()` из действия клиента
+после входа локального персонажа в мир. Сервер отправит ответ на соединение, с которого пришёл запрос.
 
 ```java
-package com.example.plugin;
-
 import com.avrix.api.network.NetworkChannel;
 import com.avrix.api.network.NetworkManager;
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
 
-public final class ExamplePlugin implements Plugin {
+import java.util.Map;
+import java.util.function.Consumer;
 
-    private static final String MODULE = "example-network";
+public final class BoardStatus {
+    private static final String MODULE = "notice-board";
+    private static final NetworkChannel CHANNEL = NetworkManager.channel(MODULE);
 
-    private NetworkChannel channel;
-
-    @Override
-    public void onInitialize(PluginData data) {
-        channel = NetworkManager.channel(MODULE);
-
-        channel.on("hello", (context, payload) -> {
-            System.out.println(payload.get("message"));
+    public static void registerServer() {
+        CHANNEL.on("status-request", (context, payload) -> {
+            if (context.isServer() && context.player() != null && context.connection() != null) {
+                CHANNEL.sendToClient(context.connection(), "status-reply", Map.of("status", "online"));
+            }
         });
     }
 
-    @Override
-    public void onShutdown() {
+    public static void registerClient(Consumer<String> showStatus) {
+        CHANNEL.on("status-reply", (context, payload) -> {
+            if (context.isClient() && payload.get("status") instanceof String status) {
+                showStatus.accept(status);
+            }
+        });
+    }
+
+    public static boolean requestStatus() {
+        return CHANNEL.sendToServer("status-request", Map.of());
+    }
+
+    public static void unregister() {
         NetworkManager.unregister(MODULE);
     }
 }
 ```
 
-`NetworkManager.channel(MODULE)` возвращает один и тот же экземпляр для одного модуля. Имя модуля —
-до 64 символов, имя команды — до 128 символов. Пустые значения отклоняются.
+Вызовите `unregister()` при остановке плагина. Имена канала и команд чувствительны к регистру. Пробелы
+по краям обрезаются, пустые имена отклоняются; максимальная длина — 64 и 128 единиц строки Java
+соответственно. Получатель видит числа как `Double`. Вложенные карты, списки и массивы превращаются
+в таблицы; значения `null` опускаются. Для проверки прав используйте `context.player()` и состояние сервера.
 
-Регистрируйте обработчики на обеих сторонах, если сообщение может идти в обоих направлениях.
+### 📣 Выбрать получателей на сервере
 
----
+| Кому отправить | Вызов у `NetworkChannel` |
+|:---------------|:-------------------------|
+| Одному активному соединению | `sendToClient(connection, command, payload)` |
+| Соединению игрока | `sendToPlayer(player, command, payload)` |
+| Всем полностью подключённым клиентам | `broadcast(command, payload)` |
+| Всем полностью подключённым, кроме отправителя | `broadcast(context.connection(), command, payload)` |
+| Полностью подключённым клиентам в области выбранной точки | `broadcastRelative(command, x, y, payload)` |
 
-### 💬 Map-сообщения
+В этих вызовах можно передать карту или массив байтов. Исключение из рассылки действует и для самого
+соединения, и для всех соединений с таким же GUID. Передача `null` никого не исключает. Получателей
+рассылки по координатам игра определяет по своим правилам сетевой видимости.
 
-Map-сообщения удобны для простых данных. Значения payload'а конвертируются в Kahlua-значения:
+### 🔢 Отправить бинарный номер ревизии
 
-- `String` и `Boolean` сохраняются как есть;
-- все `Number` становятся `Double`;
-- enum'ы становятся именами констант;
-- вложенные map, iterable и массивы становятся вложенными таблицами;
-- `null`-значения опускаются;
-- существующие `KahluaTable` передаются без изменений.
-
-Ключи должны быть непустыми строками. Неподдерживаемые типы значений отклоняются.
-
-```java
-// Клиент -> сервер
-channel.sendToServer("hello", "message", "hi", "amount", 2);
-
-// Сервер -> одно соединение
-channel.sendToClient(connection, "hello", Map.of("message", "hi"));
-
-// Сервер -> одному игроку
-channel.sendToPlayer(player, "hello", "message", "hi");
-
-// Сервер -> все клиенты
-channel.broadcast("hello", "message", "hi");
-
-// Сервер -> ближайшие клиенты
-channel.broadcastRelative("hello", x, y, Map.of("message", "hi"));
-```
-
-Обработчик получения:
+Используйте отдельную команду для каждого формата. Добавьте отправку в серверный код доски объявлений,
+а обработчик зарегистрируйте на клиенте. Клиент проверяет длину перед чтением `long` в порядке big-endian.
 
 ```java
-channel.on("hello", (context, payload) -> {
-    String message = (String) payload.get("message");
-    double amount = (Double) payload.get("amount");
-});
-```
+import com.avrix.api.network.BinaryPacketWriter;
+import com.avrix.api.network.NetworkChannel;
+import com.avrix.api.network.NetworkManager;
+import zombie.characters.IsoPlayer;
 
-`NetworkContext` даёт сторону получения и, когда доступно, игрока и соединение:
+import java.util.function.LongConsumer;
 
-```java
-channel.on("hello", (context, payload) -> {
-    if (context.isServer() && context.connection() != null) {
-        // Сервер может ответить отправителю.
-        channel.sendToClient(context.connection(), "hello-reply", Map.of("ok", true));
+public final class BoardRevision {
+    private static final NetworkChannel CHANNEL = NetworkManager.channel("notice-board");
+
+    public static boolean send(IsoPlayer player, long revision) {
+        byte[] payload = new BinaryPacketWriter().putLong(revision).toByteArray();
+        return CHANNEL.sendToPlayer(player, "revision", payload);
     }
-});
-```
 
----
-
-### 🔢 Бинарные сообщения
-
-Бинарные сообщения используют тот же транспорт, но передают сырые байты. Это рекомендуемый формат для
-компактных данных, координат, идентификаторов и сериализованных структур.
-
-#### Запись payload'а
-
-`BinaryPacketWriter` пишет big-endian-примитивы, совместимые с игровым `ByteBufferReader`.
-
-| Метод | Формат в потоке |
-|:------|:----------------|
-| `putByte(int)` | 1 байт |
-| `putBoolean(boolean)` | 1 байт (`1` / `0`) |
-| `putShort(int)` | 2 байта, big-endian |
-| `putInt(int)` | 4 байта, big-endian |
-| `putLong(long)` | 8 байт, big-endian |
-| `putFloat(float)` | 4 байта, big-endian IEEE 754 |
-| `putDouble(double)` | 8 байт, big-endian IEEE 754 |
-| `putChar(char)` | 2 байта, big-endian |
-| `putUTF(String)` | знаковая 2-байтовая длина + UTF-8 байты |
-| `putEnum(Enum<?>)` | 1 байт порядкового номера |
-| `putBytes(byte[])` | сырые байты |
-| `put(ByteBuffer)` | оставшиеся байты дубликата |
-| `size()` | текущий размер payload'а |
-| `toByteArray()` | независимая копия payload'а |
-
-```java
-BinaryPacketWriter writer = new BinaryPacketWriter()
-        .putInt(entityId)
-        .putFloat(x)
-        .putFloat(y)
-        .putUTF(displayName)
-        .putBoolean(visible);
-
-byte[] payload = writer.toByteArray();
-```
-
-`putUTF(null)` пишет пустую строку. Одна UTF-строка не может превышать **32767 закодированных байт**:
-игра хранит её длину как знаковый short. `put(ByteBuffer)` читает из дубликата и не двигает исходный
-буфер.
-
-#### Отправка бинарного payload'а
-
-```java
-// Клиент -> сервер
-boolean sent = channel.sendToServer("move", payload);
-
-// Сервер -> одно соединение
-channel.sendToClient(connection, "move", payload);
-
-// Сервер -> одному игроку
-channel.sendToPlayer(player, "move", payload);
-
-// Сервер -> все клиенты
-channel.broadcast("move", payload);
-
-// Сервер -> все клиенты, кроме одного соединения
-channel.broadcast(excludedConnection, "move", payload);
-
-// Сервер -> ближайшие клиенты
-channel.broadcastRelative("move", x, y, payload);
-```
-
-Статические методы `NetworkManager` принимают те же аргументы, где первым параметром идёт модуль.
-
-#### Получение бинарного payload'а
-
-Зарегистрируйте бинарный обработчик через `onBinary`. Обработчик получает `ByteBufferReader`,
-позиция которого указывает на начало payload'а.
-
-```java
-channel.onBinary("move", (context, payload) -> {
-    int entityId = payload.getInt();
-    float x = payload.getFloat();
-    float y = payload.getFloat();
-    String name = payload.getUTF();
-    boolean visible = payload.getBoolean();
-
-    if (context.isServer()) {
-        // Проверьте отправителя перед применением данных.
-        BinaryPacketWriter ack = new BinaryPacketWriter().putInt(entityId);
-        channel.sendToClient(context.connection(), "move-ack", ack.toByteArray());
-    }
-});
-```
-
-Читайте значения строго в том же порядке, в котором они были записаны. Используйте `payload.bb`,
-только если нужен прямой доступ к `ByteBuffer`; предпочтительны методы reader'а.
-
-#### Ограничение размера
-
-Один бинарный payload ограничен **24573 сырыми байтами**. Base64-кодирование такого размера даёт 32764
-символа — максимальное значение, которое помещается в знаковую 2-байтовую длину строки транспорта.
-
-```java
-int limit = NetworkManager.MAX_BINARY_PAYLOAD_BYTES; // 24573
-```
-
-Методы отправки возвращают `false` для `null` или слишком большого payload'а, а не выбрасывают
-исключение. Входящие payload'ы с ошибкой формата, некорректным Base64 или превышением лимита
-логируются и игнорируются.
-
-Автоматической фрагментации нет. Для больших данных делите их на части, добавляйте в свой payload номер
-части и общее количество частей, а затем собирайте на принимающей стороне.
-
-#### Взаимоисключение обработчиков
-
-Команда использует либо map-обработчик, либо бинарный обработчик, но не оба. Регистрация `on(...)`
-удаляет бинарный обработчик для этой команды, а регистрация `onBinary(...)` удаляет map-обработчик.
-
-```java
-channel.on("data", mapHandler);
-channel.onBinary("data", binaryHandler); // Заменяет map-обработчик.
-```
-
-Если нужны оба формата, используйте разные имена команд.
-
----
-
-### 📡 Нативные игровые пакеты
-
-#### Получение нативных пакетов
-
-Подпишитесь на `NetworkEvents.PACKET_RECEIVED`, чтобы инспектировать любой нативный пакет до его
-обработки игрой:
-
-```java
-import com.avrix.api.events.SubscribeEvent;
-import com.avrix.api.network.NetworkEvents;
-import com.avrix.api.network.PacketReceivedEvent;
-
-@SubscribeEvent(custom = NetworkEvents.PACKET_RECEIVED)
-public void onPacket(PacketReceivedEvent event) {
-    if (event.type() == PacketTypes.PacketType.WorldMessage) {
-        ByteBufferReader payload = event.payload();
-        // Читайте пакет, не сдвигая буфер игры.
+    public static void registerClient(LongConsumer showRevision) {
+        CHANNEL.onBinary("revision", (context, payload) -> {
+            if (context.isClient() && payload.remaining() == Long.BYTES) {
+                showRevision.accept(payload.getLong());
+            }
+        });
     }
 }
 ```
 
-Событие вызывается до авторизации и нативного парсинга. `event.payload()` — **дубликат** reader'а,
-поэтому чтение не сдвигает буфер, который использует игра. Не считайте пакет проверенным или
-авторизованным.
+Читайте поля в порядке записи и с тем же размером. Бинарная нагрузка ограничена **24 573 байтами**
+(`NetworkManager.MAX_BINARY_PAYLOAD_BYTES`), потому что передаётся строкой Base64. У команды один
+обработчик: если после `on` вызвать для неё `onBinary`, первый обработчик будет заменён.
 
-#### Отправка нативных пакетов
+### 📡 Посмотреть нативные пакеты
 
-`NetworkPackets` оборачивает нативные методы отправки `INetworkPacket`:
+Зарегистрируйте такой [Java-обработчик событий](wiki-events.md) на клиенте, чтобы видеть в журнале размер
+пакетов отключения `Kicked`, в том числе обработанных во время загрузки.
 
 ```java
-NetworkPackets.sendToServer(PacketTypes.PacketType.SomeClientPacket, values);
-NetworkPackets.sendToConnection(connection, PacketTypes.PacketType.WorldMessage, "Module", "hello");
-NetworkPackets.sendToPlayer(player, PacketTypes.PacketType.WorldMessage, "Module", "hello");
-NetworkPackets.sendToAll(PacketTypes.PacketType.WorldMessage, "Module", "hello");
-NetworkPackets.sendToRelative(PacketTypes.PacketType.WorldMessage, x, y, "Module", "hello");
+import com.avrix.api.events.AvrixEvents;
+import com.avrix.api.events.SubscribeEvent;
+import com.avrix.api.network.NetworkSide;
+import com.avrix.api.network.PacketReceivedEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import zombie.network.PacketTypes;
+
+public final class KickPacketLog {
+    private static final Logger LOGGER = LoggerFactory.getLogger(KickPacketLog.class);
+
+    @SubscribeEvent(AvrixEvents.PACKET_RECEIVED)
+    private void onPacket(PacketReceivedEvent event) {
+        if (event.side() == NetworkSide.CLIENT && event.type() == PacketTypes.PacketType.Kicked) {
+            LOGGER.debug("Received Kicked packet ({} payload bytes)", event.payload().remaining());
+        }
+    }
+}
 ```
 
-Отправлять можно только типы пакетов с непустым `handler`. Значения должны соответствовать контракту
-`setData` пакета. API не может зарегистрировать новый тип в enum'е, поэтому для собственных сообщений
-используйте `NetworkChannel`.
+`Avrix_PacketReceived` срабатывает на входе в обычные обработчики клиента и сервера, до проверок игры.
+При загрузке клиента оно срабатывает только после успешной обработки. Запись, которую игра отложила
+до обычной обработки, попадёт в событие при обычной обработке. Событие охватывает эти обработчики игры;
+отдельные пути приёма в обход них и произвольные датаграммы оно не показывает.
 
----
+У каждой подписки свой курсор в доступном только для чтения снимке. Повторный вызов `event.payload()`
+в том же обработчике продолжает чтение с текущей позиции. Курсоры игры и других подписчиков не меняются.
+`event.connection()` доступен на сервере; на клиенте он равен `null`.
 
-### 🧹 Жизненный цикл и очистка
+Для отправки существующего пакета нужны правильная сторона и аргументы, которые принимает его `setData`.
+Например, на работающем сервере `NetworkPackets.sendToConnection(connection, PacketTypes.PacketType.SyncClock)`
+отправляет текущее серверное время. Этот пакет читает время из состояния игры и не принимает значений.
 
-Вызывайте `NetworkManager.unregister(MODULE)` при завершении работы плагина. Метод удаляет канал и все
-зарегистрированные в нём обработчики.
+### 🩺 Разобраться, почему сообщение не ушло
 
-`channel.off(command)` удаляет команду (и map-, и бинарный обработчик), `channel.clear()` очищает весь
-канал, не удаляя его из `NetworkManager`.
-
----
-
-### 🔐 Валидация
-
-Плагины выполняют произвольный Java-код; сетевой слой не является sandbox'ом. Считайте любой входящий
-payload недоверенным:
-
-- проверяйте длины и диапазоны чисел перед использованием;
-- проверяйте `context.side()` и `context.player()` / `context.connection()` перед действиями;
-- никогда не считайте присланное клиентом значение авторизованным;
-- держите обработчики быстрыми и не блокируйте игровой поток;
-- логируйте и отбрасывайте некорректные сообщения, не повторяя их бесконечно.
-
----
-
-### 📚 Краткая справка
-
-| Операция | Клиент | Сервер |
-|:---------|:-------|:-------|
-| Отправить на другую сторону | `channel.sendToServer(cmd, payload)` | `channel.sendToClient(connection, cmd, payload)` |
-| Отправить одному игроку | — | `channel.sendToPlayer(player, cmd, payload)` |
-| Broadcast | — | `channel.broadcast(cmd, payload)` |
-| Broadcast кроме одного | — | `channel.broadcast(excluded, cmd, payload)` |
-| Broadcast рядом | — | `channel.broadcastRelative(cmd, x, y, payload)` |
-| Map-обработчик | `channel.on(cmd, handler)` | `channel.on(cmd, handler)` |
-| Бинарный обработчик | `channel.onBinary(cmd, handler)` | `channel.onBinary(cmd, handler)` |
-
-Map- и бинарные методы отправки возвращают `false`, если транспорт недоступен или payload некорректен.
+- **Отправка вернула `false`:** проверьте сторону, локального игрока или получателя и запись журнала
+  с именами модуля и команды. Рассылка без подходящих получателей также возвращает `false`.
+- **Карта отклонена:** строковый ключ или значение, в том числе во вложенной таблице, вмещает
+  **32 767 байт UTF‑8**. В 42.22.2 вся команда, включая оба имени, служебные поля таблиц и байт
+  слота игрока при отправке с клиента, должна поместиться в **1 000 000 байт**. API не разбивает сообщения.
+- **Отправка вернула `true`, но обработчик не вызван:** `true` — результат на стороне отправителя.
+  Проверьте точные имена модуля и команды, формат зарегистрированного обработчика и загрузку
+  плагинов с обеих сторон. Игра продолжает применять свои ограничения транспорта.

@@ -2,386 +2,173 @@
 
 ## 📜 Lua Scripts
 
-Avrix API lets plugins:
+### Load a script from your plugin
 
-- load custom Lua files from directories or JAR files;
-- use `require` between custom, game and mod modules;
-- override game and mod Lua tables;
-- run scripts in the shared or an isolated Lua environment;
-- control visibility of game, mod and Java exposure;
-- call Java code from Lua and exchange events between Java and Lua.
-
-The loader runs after game and mod Lua files. Scripts are not isolated from the JVM: this is a loader and
-configurable visibility layer, not a security sandbox.
-
----
-
-### Script Sources
-
-Two source types are supported:
-
-```java
-LuaScriptSource directory = LuaScriptSource.directory(Path.of("C:/MyPlugin/lua"));
-LuaScriptSource jar = LuaScriptSource.jar(Path.of("plugins/MyPlugin.jar"), "lua");
-```
-
-- `directory(root)` — a regular directory.
-- `jar(jar, prefix)` — JAR entries under the prefix.
-- The JAR is opened lazily and kept open; files are never extracted to a temporary directory.
-- Module paths always use `/`; `..` traversal and absolute paths are rejected.
-
-Register the source:
-
-```java
-LuaScriptSource source = LuaScriptLoader.addSource(
-        LuaScriptSource.directory(Path.of("C:/MyPlugin/lua"))
-);
-```
-
-Adding a source with an already registered id returns the existing instance.
-
----
-
-### Loading Files
-
-One module from registered sources:
-
-```java
-LuaScriptLoader.load("feature/main");
-```
-
-Several selected modules:
-
-```java
-LuaScriptLoader.loadAll("feature/main", "feature/config", "feature/ui");
-```
-
-A recursive group:
-
-```java
-LuaScriptLoader.loadGroup(source, "feature");
-```
-
-A directory group with automatic source registration:
-
-```java
-LuaScriptLoader.loadGroup(Path.of("C:/MyPlugin/lua/feature"));
-```
-
-A single file with automatic parent-directory registration:
-
-```java
-LuaScriptLoader.load(Path.of("C:/MyPlugin/lua/feature/main.lua"));
-```
-
-A single JAR entry:
-
-```java
-LuaScriptLoader.loadFromJar(pluginJar, "lua/feature/main.lua");
-```
-
-A whole JAR directory:
-
-```java
-LuaScriptLoader.loadGroupFromJar(pluginJar, "lua/feature");
-```
-
-`load(Path)` and `loadFromJar(...)` make the file's parent directory the `require` root.
-Register a broader source explicitly when modules use paths above that directory.
-
----
-
-### `require`
-
-Custom `require` works as follows:
-
-1. Normalize the module name: replace `\` with `/`, append `.lua` if needed.
-2. Search custom sources in registration order.
-3. Load and cache the module if found.
-4. Fall back to the Project Zomboid `require` when not found.
-
-Example:
+Suppose your plugin JAR contains two Lua files:
 
 ```text
 lua/
-  feature/
-    init.lua
-    helper.lua
+  example/
+    main.lua
+    format.lua
 ```
+
+In `onInitialize`, register `lua` as a source root and queue the entry script. Here `pluginJar` is
+the path to your plugin JAR:
 
 ```java
-LuaScriptSource source = LuaScriptLoader.addSource(
-        LuaScriptSource.directory(Path.of("C:/MyPlugin/lua"))
-);
-LuaScriptLoader.loadGroup(source, "feature");
+LuaScriptSource source = LuaScriptLoader.addSource(LuaScriptSource.jar(pluginJar, "lua"));
+LuaScriptLoader.load(source, "example/main");
 ```
 
-`init.lua`:
+For development, use `LuaScriptSource.directory(Path.of("plugins", "example", "lua"))` in the
+same place. Keep the instance returned by `addSource`: if the source was already registered by ID,
+this is the instance the loader uses. JAR entries are read directly, without extraction.
 
-```lua
-local helper = require("feature/helper")
+In `main.lua`, use `local format = require("example/format")`. Names are relative to the source root,
+not the current file. Use `/` for subdirectories; the `.lua` suffix is optional. Dots do not stand for
+slashes, and absolute paths and `..` are not module names. Give your modules a plugin-specific
+prefix: `require` checks custom sources in registration order before falling back to the game's search.
+This also lets game and mod scripts import your custom modules.
+
+Choose the loading method based on which files should execute:
+
+| What you want to run | Call |
+|---|---|
+| An entry script that imports its own dependencies | `LuaScriptLoader.load(source, "example/main")` |
+| Several named scripts, in the order you provide | `LuaScriptLoader.loadAll("example/config", "example/main")` |
+| Every `.lua` file under a source subdirectory, recursively | `LuaScriptLoader.loadGroup(source, "example")` |
+| A standalone file from disk or a JAR | `LuaScriptLoader.load(file)` or `LuaScriptLoader.loadFromJar(pluginJar, entry)` |
+
+Group loads sort paths without regard to case. If execution order matters, use an entry script
+with explicit `require` calls. The standalone forms use the file's parent as the source root;
+register a broader source yourself when several scripts share a common module tree. The shortcuts
+`loadGroup(directory)` and `loadGroupFromJar(pluginJar, prefix)` use the given directory as the root.
+
+### Call Java from Lua
+
+If a script only needs one Java operation, expose that method as a global during plugin initialization.
+For example, given a public class `Greeting` with a public static `message(String)` method:
+
+```java
+LuaRegistration greeting = LuaExposer.exposeGlobal(
+        "exampleGreeting", Greeting.class, "message", String.class);
 ```
 
-`helper.lua`:
+Then call it from Lua:
 
 ```lua
-return "helper-ok"
+local message = exampleGreeting("Avery")
+print(message)
 ```
 
-Notes:
+Pass an object instead of `Greeting.class` to bind an instance method. To give Lua a Java object
+with several operations, use `exposeClass` and call its constructor and methods as
+`MyApi.new(...)` and `api:doWork()`. Use `exposeMethod` if the object is already available in Lua
+and only one method needs exposing. `exposeGlobalObject` registers the public methods marked
+`@LuaMethod(global = true)` on your object.
 
-- custom sources take precedence over vanilla sources;
-- a repeated `require` returns the cached result;
-- recursive `require` of the same module is logged and returns `nil`;
-- custom modules may require game/mod modules;
-- game/mod Lua files may require custom modules;
-- dots are not converted to slashes: use `feature/helper` naming like Project Zomboid.
+Choose distinct Lua names. A name already in use is kept and the conflict is logged. `@HiddenFromLua`
+excludes members; classes returned by a Java method need their own exposure if Lua will call their methods.
+Registrations are reapplied when the Lua VM is rebuilt. Changes made from a background thread are
+applied to the live Lua table when the game thread owns the VM.
 
----
+### Run Java code when queued loads finish
 
-### Load Timing
+Requests made at initialization wait for `OnGameBoot`. The game and mod files have loaded by then, and
+your scripts can still add Lua callbacks for that boot event. After boot, requests from the Lua thread
+can run immediately. Requests from worker threads run when the game can service the Lua queue, including
+on an empty dedicated server. Register the listener before calling `load(...)`:
 
-Order:
-
-1. `LuaManager.init()` — the Lua environment is created and Avrix exposures are applied.
-2. `LuaManager.LoadDirBase()` — game and mod Lua files are loaded.
-3. `OnGameBoot` — Avrix loads custom scripts.
-4. Lua `OnGameBoot` callbacks, including callbacks registered by custom scripts.
-
-The load starts in the `HEAD` of `OnGameBoot` because:
-
-- dedicated servers call `OnGameBoot`, but do not use `OnTick` and
-  `LuaEventManager.RunQueuedEvents()` the same way the client does;
-- `OnGameBoot` may have no Lua callbacks and would otherwise return before a `RETURN` hook.
-
-Requests made in `onInitialize` wait for `OnGameBoot`. If `load(...)` is called after `OnGameBoot` on the
-main thread, the script loads immediately.
-
-Late loads from background threads are drained:
-
-- on the client — in `LuaEventManager.RunQueuedEvents()`;
-- on the server — in `GameServer.mainLoopDealWithNetData(...)`.
-
----
-
-### Overriding Game and Mod Tables
-
-Custom scripts load after game and mod `.lua` files, so they see the final global tables.
-
-Prefer changing the table **in place**:
-
-```lua
-function ISBaseObject:someMethod(...)
-    -- new implementation
-end
-
-ISBaseObject.SOME_FIELD = 42
-```
-
-Why in place:
-
-- every reference to the same table sees the change;
-- derived tables/classes whose `__index` points to the table see the change;
-- inheritance keeps working.
-
-Full replacement:
-
-```lua
-SomeTable = {
-    -- ...
+```java
+// In onInitialize: EventManager.register(pluginData, this);
+@SubscribeEvent(AvrixEvents.LUA_SCRIPT_LOADS_FINISHED)
+public void onScriptLoadsFinished(long vmGeneration, String environmentName, int succeeded, int failed) {
+    if ("example".equals(environmentName) && failed == 0) {
+        // Continue work that depends on the scripts queued for this environment.
+    }
 }
 ```
 
-only affects future global lookups. Local aliases and already created derived tables keep the old object.
+`Avrix_LuaScriptLoadsFinished` is a Java event. The loader sends one notification per environment
+with completed requests in the current batch, on the VM's owning thread after it releases the loader lock.
+The default environment is `shared`; it can contain requests from other plugins. Use a uniquely named
+environment to identify your own batch. A load queued by a listener runs in a later batch.
 
-If you need to win over mod changes made in their own `OnGameBoot` handlers, register
-`Events.OnGameBoot.Add(...)` from a custom script: it is appended after already loaded mod handlers and runs
-last.
+The counts are **requests**, not files. A `loadAll` or `loadGroup` request counts as one failure if any
+file fails; a group whose files could not be listed also counts as one failure. A successful cached result
+satisfies a request. Empty groups, duplicate submissions and cancelled requests do not count.
+`vmGeneration` changes when Lua state is rebuilt; remaining notifications from the previous generation
+are discarded. The event also reports replayed requests after a reset.
 
----
+If you need the exact result for one module and are already on the Lua thread with an initialized
+environment, use `environment.loadModule("example/format")` and inspect `LuaScriptResult.isSuccess()`,
+`value()` and `error()`. That call, `require` and the game's own Lua file loading do not emit the batch event.
 
-### Java Exposure in Lua
+### Diagnose a script that did not start
 
-Use `LuaExposer`:
+- **The module was not found.** Check the source root, the prefix inside the JAR, and the spelling of
+  the name. An empty group is not an error and does not send a notification. If you have added a file
+  after a lookup missed it, `LuaScriptLoader.invalidate()` clears the resolution cache.
+- **The batch reported a failure.** Look for the source ID, file name and environment in the Avrix log.
+  A successful file in the same group may already have run. Catch a `require` failure in Lua with
+  `local ok, result = pcall(require, "example/format")`; `ok` distinguishes an error from a successful `nil`.
+  Execution results, including errors, remain cached for that VM. Clearing resolution lookups does not
+  rerun an already executed module. Recursive `require` logs a warning and returns `nil`.
+- **A Java function is missing.** Check the exposure name and collisions, whether the VM has applied the
+  registration, and the environment's visibility policy. A Java value may be available while methods on
+  its returned type still need a separate exposure.
+
+### Choose what your script can see
+
+Use the shared environment when the script must extend game or mod tables. Modify a table in place when
+other code already holds references to it: replacing the global leaves existing aliases and derived tables
+pointing at the old one. If a mod makes its change in a Lua `OnGameBoot` callback, add your own callback from
+your entry script so it runs after the handlers already registered. Avrix does not prevent the original
+game or mod file from running, or give access to its local variables.
+
+Use a named isolated environment for plugin code that should keep its globals separate. In this example,
+the script receives the standard library and an explicit Java function:
 
 ```java
-LuaExposer.exposeClass(MyApi.class);
-LuaExposer.exposeMethod(MyApi.class, "doWork", "work");
-LuaExposer.exposeGlobal("globalFunction", myObject, "handle");
-LuaExposer.exposeGlobalObject(new MyLuaFunctions());
+LuaEnvironmentPolicy policy = LuaEnvironmentPolicy.isolated()
+        .toBuilder()
+        .allowGlobal("exampleGreeting")
+        .build();
+LuaScriptEnvironment environment = LuaScriptLoader.createEnvironment("example", policy);
+LuaScriptLoader.load(environment, source, "example/main");
 ```
 
-From Lua:
+Enable the relevant category if the script needs more: standard Lua libraries, Project Zomboid Java
+exposures, Avrix exposures, globals from game files, mod files or custom shared scripts, or unclassified
+names. `allowGlobal` grants a specific name even when its category is off; `denyGlobal` takes precedence.
+`require` loads custom modules into the current isolated environment. The isolated policy disables the
+game fallback by default. With `allowVanillaRequire(true)`, a vanilla module still executes in the shared
+environment and its globals are visible only through the configured rules.
+
+This separation is for visibility. Allowed tables and functions are shared by reference, and the policy
+is not a security sandbox.
+
+### Send a notification between Java and Lua
+
+Use the event name when [subscribing in Java](wiki-events.md), for example `@SubscribeEvent("OnGameBoot")`.
+To send your own event to Lua, first register its name with `LuaEventManager.AddEvent("example:ready")`
+after Lua is initialized. Then Lua can subscribe:
 
 ```lua
-local api = MyApi.new()
-api:doWork()
-api:work()
-
-MyApi.staticMethod()
-globalFunction()
-myAnnotatedGlobal()
-```
-
-`exposeClass` adds:
-
-- constructors as `ClassName.new(...)`;
-- public static methods and fields;
-- public instance methods;
-- the simple class name and the full package path.
-
-`@HiddenFromLua` excludes a member. Name collisions are never overwritten: Avrix logs a warning and keeps the
-existing value.
-
-Registrations return a `LuaRegistration`:
-
-```java
-LuaRegistration registration = LuaExposer.exposeClass(MyApi.class);
-LuaExposer.unregister(registration);
-```
-
-Exposures are reapplied after every `LuaManager.init()` and are visible to shared and isolated Lua environments
-according to their visibility policy.
-
----
-
-### Events Java ↔ Lua
-
-#### Game/custom event → Java
-
-```java
-@SubscribeEvent(custom = "OnGameBoot")
-public void onGameBoot() {
-    // ...
-}
-```
-
-```java
-EventManager.register(listener);
-```
-
-#### Java → Lua
-
-First register the event in Lua:
-
-```java
-LuaEventManager.AddEvent("my:event");
-```
-
-Then publish it:
-
-```java
-EventManager.publishBoth("my:event", "payload"); // Java + Lua
-EventManager.publishToLua("my:event", "payload"); // Lua only
-```
-
-Lua:
-
-```lua
-Events["my:event"].Add(function(payload)
-    print(tostring(payload))
+Events["example:ready"].Add(function(message)
+    print(tostring(message))
 end)
 ```
 
-`publishBoth` calls Java listeners first, then forwards the event to Lua. Forwarding does not invoke Java
-listeners again. Up to eight arguments are supported.
+From Java, `EventManager.publishToLua("example:ready", "ready")` calls the Lua listeners.
+`publishBoth` calls Java listeners first and then Lua, without calling Java twice. Both Lua forwarding
+methods support up to eight arguments. Re-register custom Lua event names after the VM is rebuilt.
 
----
+### Clean up on shutdown
 
-### Isolated Lua Environments
-
-By default, scripts load into the shared environment:
-
-```java
-LuaScriptLoader.load("feature/main");
-```
-
-For a separate environment:
-
-```java
-LuaEnvironmentPolicy policy = LuaEnvironmentPolicy.isolated()
-        .toBuilder()
-        .includeAvrixExposure(true)
-        .includeProjectZomboidExposure(false)
-        .includeGameLua(false)
-        .includeModLua(false)
-        .includeCustomLua(false)
-        .allowGlobal("print")
-        .build();
-
-LuaScriptEnvironment environment = LuaScriptLoader.createEnvironment("sandbox", policy);
-
-LuaScriptLoader.load(environment, "feature/main");
-LuaScriptLoader.loadGroup(environment, source, "feature");
-```
-
-Policy flags:
-
-| Flag                            | Visibility category                                  |
-|:--------------------------------|:-----------------------------------------------------|
-| `includeStandardLibrary`        | standard `print`, `table`, `string`, `math`, etc.    |
-| `includeProjectZomboidExposure` | Java classes/functions exposed by Project Zomboid    |
-| `includeAvrixExposure`          | Avrix exposures registered via `LuaExposer`          |
-| `includeGameLua`                | globals created by game Lua files                    |
-| `includeModLua`                 | globals created by mod Lua files                     |
-| `includeCustomLua`              | globals created by other custom scripts in the shared environment |
-| `includeUnknownGlobals`         | globals with an unknown category                     |
-| `allowVanillaRequire`           | fallback to the vanilla `require`                    |
-
-Per-name overrides:
-
-```java
-LuaEnvironmentPolicy policy = LuaEnvironmentPolicy.isolated()
-        .toBuilder()
-        .allowGlobal("SomeGameTable")
-        .denyGlobal("os")
-        .build();
-```
-
-`allowGlobal` allows one name even when its category is disabled. `denyGlobal` always wins.
-
-Sandbox `require` loads custom modules into that environment. If `allowVanillaRequire=true` and the module is
-not found in custom sources, the vanilla `require` is called; its globals go to the shared environment and are
-visible to the sandbox only through the configured categories.
-
-Important: this is **visibility isolation**, not a security sandbox. Allowed tables and functions are shared by
-reference and can be modified by the script.
-
----
-
-### Lifecycle and Cleanup
-
-```java
-LuaScriptLoader.removeSource(source);
-LuaScriptLoader.removeEnvironment("sandbox");
-LuaScriptLoader.invalidate();
-LuaScriptLoader.unregisterAll();
-```
-
-- `removeSource` closes JAR sources.
-- `removeEnvironment` removes the environment and its requests.
-- `invalidate` clears the resolved-module cache, useful when files are added to an existing directory.
-- `unregisterAll` removes sources, environments and requests.
-
-After every `LuaManager.init()`, the loader reapplies registered requests and clears load caches.
-
----
-
-### Optimization
-
-- JARs are not extracted; one open `JarFile` is used.
-- `require` caches resolved modules and negative lookups.
-- Module results are cached; repeated `require` does not compile the file again.
-- Group loading scans files once and sorts them deterministically.
-- With no custom sources, the `require` hook exits immediately.
-- The hot `require` path is lock-free because Lua is single-threaded.
-
----
-
-### Limitations
-
-- File-level override that prevents the original file from running is not supported; override tables and
-  functions in place.
-- Types in Java method signatures are not exposed recursively; register them separately with `LuaExposer`.
-- Local tables inside a Lua module cannot be overridden from outside unless the module returns or publishes them.
-- `require` does not resolve paths relative to the current file; names are resolved from the source root, as in PZ.
+Unregister your Java listener and Lua exposure, remove any isolated environment you created, and call
+`LuaScriptLoader.removeSource(source)` for sources your plugin owns. Removing a source closes it and
+cancels queued and future replay requests explicitly bound to it; removing an environment cancels its
+requests. Neither operation undoes Lua code that already ran. Requests you keep registered are replayed
+for the new VM after a reset.

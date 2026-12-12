@@ -10,6 +10,9 @@ The subsystem guarantees absolute default resource isolation for every mod, supp
 25 Records), schemaless dynamic access without class declarations, thread-safe runtime mutations, and atomic persistence.
 Loaded configurations are cached by normalized path, and each file can be bound to only one model type at a time.
 
+[Editing and saving](#-4-mutation-persistence-and-reloading) ·
+[Refreshing a plugin cache](#-refreshing-a-plugin-cache) · [Events](wiki-events.md)
+
 ---
 
 ### 📁 Architecture and Resource Isolation
@@ -156,8 +159,8 @@ public class DynamicExamplePlugin implements Plugin {
         boolean debug = config.node().node("settings", "debug").getBoolean(false);
 
         // Mutate node values
-        config.node().node("database", "host").set("192.168.1.100");
-        config.node().node("custom", "newKey").set("Value");
+        config.node().node("database", "host").raw("192.168.1.100");
+        config.node().node("custom", "newKey").raw("Value");
 
         // Save modifications to disk
         config.save();
@@ -211,8 +214,60 @@ mutableConfig.update(current -> current.setMaxZombies(current.getMaxZombies() + 
 configHolder.reload();
 ```
 
-`Config` methods are thread-safe. `update` and `updateAndGet` hold the write lock while applying the change and
-persisting it, so concurrent updates to the same file are serialized.
+You can edit YAML directly even when you loaded it as `ModConfig`. For example, change the name through the
+node and the limit through the model. `updateAndGet` saves both edits:
+
+```java
+configHolder.node().node("serverName").raw("Weekend Survival");
+configHolder.updateAndGet(current -> new ModConfig(
+        current.serverName(), 250, current.pvpEnabled(), current.modules()));
+configHolder.reload(); // get().serverName() now returns "Weekend Survival"
+```
+
+`save()` also persists node edits. Unknown YAML fields and comments on retained entries stay in the file.
+If the model and the node both change the same value to different values, saving fails with the YAML path.
+Make the values agree and try again, or reload the file to discard unsaved changes. A list change is rejected
+if it would discard node edits, unknown fields, or comments that cannot be carried forward.
+
+Return a new object from `updateAndGet` to keep the previous model and tree if writing fails. Changes the
+callback makes directly to the live object cannot be rolled back. Edit the node on the same thread that
+saves it, or coordinate access yourself. Get the node again after a reload.
+
+### 📣 Refreshing a plugin cache
+
+If a game tick uses a cached zombie limit, refresh that value when `config.yml` is reloaded. Import `AvrixEvents`,
+`EventManager`, and `SubscribeEvent` from `com.avrix.api.events` and use the following in your plugin class:
+
+```java
+private Config<ModConfig> configHolder;
+private String pluginId;
+private volatile int zombieLimit;
+
+@Override
+public void onInitialize(PluginData data) {
+    pluginId = data.id();
+    configHolder = ConfigManager.loadDefaultConfig(data, ModConfig.class);
+    zombieLimit = configHolder.get().maxZombies();
+    EventManager.register(this);
+}
+
+@SubscribeEvent(AvrixEvents.PLUGIN_CONFIG_RELOADED)
+private void onConfigReloaded(String owner, String relativePath) {
+    if (pluginId.equals(owner) && "config.yml".equals(relativePath)) {
+        zombieLimit = configHolder.get().maxZombies();
+    }
+}
+
+@Override
+public void onShutdown() {
+    EventManager.unregister(this);
+}
+```
+
+`Avrix_PluginConfigReloaded` runs after a successful reread and after the file's write lock is released, on the
+thread that requested the reload. `reloadAll()` reports each successfully reread file, including unchanged files.
+The first load, a cache hit, a save, and a failed reload do not emit it. It applies to files loaded through
+`ConfigManager`. Nested paths use forward slashes on every OS, for example `languages/en.yml`.
 
 ---
 

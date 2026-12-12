@@ -1,328 +1,125 @@
-[Главная](../wiki-language.md) > [Документация](wiki-main.md) > Права и роли (Permissions)
+# 🔑 Права и роли
 
-## 🛡️ Права и роли (PermissionsManager)
+[← Главная](wiki-main.md) · [Команды](wiki-commands.md) · [События](wiki-events.md) · [English](../en-US/wiki-permissions.md)
 
-Подсистема управления правами и ролями **Avrix** расширяет нативную систему авторизации Project Zomboid.
-Управление осуществляется через центральный сервис `PermissionsManager`.
+- [Настроить группу для игроков](#player-groups)
+- [Выдать и отозвать доступ из плагина](#grant-and-revoke)
+- [Проверить право в обработчике](#check-access)
+- [Записать изменения в журнал](#change-log)
 
----
+<a name="player-groups"></a>
 
-### Архитектурный обзор и декларативный `permissions.yml`
+## 👥 Настроить группу для игроков
 
-Главным источником истины (Authoritative Source) выступает конфигурационный файл `permissions.yml`, автоматически
-генерируемый по пути `plugins/avrix-api/permissions.yml`.
-
-#### Жизненный цикл инициализации:
-
-1. **Схема базы данных**: В момент создания подключения к SQLite (`ServerWorldDatabase.create()`) создаются
-   вспомогательные таблицы `role_permissions`, `role_parents`, `role_metadata` и добавляются колонки `prefix`, `suffix`
-   в таблицу `role`.
-2. **Загрузка конфигурации**: По завершении метода `Roles.init()` срабатывает хук `RolesMixin`, загружающий
-   `permissions.yml`. Это гарантирует, что стандартные роли (`admin`, `moderator`, `user` и др.) уже получили постоянные
-   первичные ключи SQLite и не дублируются.
-3. **Безопасная привязка игроков (Zero-Trust)**: Роли пользователей кэшируются в памяти и безопасно назначаются в момент
-   авторизации игрока (`syncPlayerLoginRole`), не создавая в базе аккаунтов-пустышек без пароля.
-
----
-
-### Структура файла `permissions.yml`
+Откройте `plugins/avrix-api/permissions.yml`. Добавьте группу в `groups`, а игрока — в `users`. Например, группе
+строителей можно дать право на команды строительства, не выдавая ей остальные возможности администратора:
 
 ```yaml
-# =========================================================================
-# Avrix Permissions & Roles Configuration File
-# =========================================================================
-
 groups:
-  admin:
-    description: "Server Administrator with full root access"
-    color: "255,50,50,255"
-    prefix: "[Admin] "
-    suffix: ""
+  builders:
+    parents: [user]
     permissions:
-      - "*"
-    capabilities:
-      - "*"
-    parents: [ ]
-
-  moderator:
-    description: "Server Moderator - all capabilities except core server control"
-    color: "50,255,50,255"
-    prefix: "[Mod] "
-    suffix: ""
-    permissions:
-      - "avrix.commands.kick"
-      - "avrix.commands.teleport.*"
-      - "-avrix.commands.teleport.secretzone" # Явный запрет
-    capabilities:
-      - "LoginOnServer"
-      - "PriorityLogin"
-      - "CanSeePlayersStats"
-      - "KickUser"
-      - "BanUnbanUser"
-    parents:
-      - "user"
-
-  vip:
-    description: "VIP Supporter role"
-    color: "255,215,0,255"
-    prefix: "[VIP] "
-    suffix: " ★"
-    permissions:
-      - "avrix.chat.color"
-      - "avrix.kits.vip"
-    capabilities:
-      - "LoginOnServer"
-      - "PriorityLogin"
-    parents:
-      - "user"
-    metadata:
-      maxHomes: "5"
-      chatColor: "gold"
-
-  user:
-    description: "Default Survivor"
-    color: "255,255,255,255"
-    prefix: ""
-    suffix: ""
-    permissions:
-      - "avrix.commands.help"
-    capabilities:
-      - "LoginOnServer"
-    parents: [ ]
-
-  banned:
-    description: "Banned role - forbidden from logging in"
-    color: "128,128,128,255"
-    prefix: "[Banned] "
-    suffix: ""
-    permissions: [ ]
-    capabilities: [ ]
-    parents: [ ]
+      - "example.build.*"
+      - "-example.build.reset"
 
 users:
-  # Назначение роли и прямых прав по Username
-  "Brov3r":
-    group: "admin"
-    permissions:
-      - "avrix.developer.debug"
-
-  # Назначение роли и временных прав по 64-битному SteamID
-  76561198012345678:
-    group: "vip"
-    temporaryPermissions:
-      "avrix.boost.experience": "2026-12-31T23:59:59Z"
+  "Survivor":
+    group: builders
+    permissions: ["example.backpack.use"]
 ```
 
-> Блок `users` выше — пример. Автоматически созданный файл содержит пустой `users: {}`, поэтому свежая
-> установка не выдаёт повышенные права реальным игрокам.
+Для игрока можно указать имя или SteamID64. `parents` наследует кастомные права и метаданные; нативные возможности
+PZ задаются отдельно в `capabilities`. Явный запрет `-example.build.reset` перекрывает `example.build.*`.
 
----
+Чтобы применить изменения на работающем сервере, вызовите `PermissionsManager.loadPermissionsConfig()` на
+серверном тике и проверьте результат `boolean`. Привязка `users.<id>.group` применяется при входе и reload,
+сохраняя постоянное назначение в SQLite. Явная временная роль из API имеет приоритет при входе.
 
-### Программное создание и модификация ролей (`ExtendedRole`)
+<a name="grant-and-revoke"></a>
 
-Класс `ExtendedRole` расширяет нативный `zombie.characters.Role`, снимая ванильные ограничения `readOnly` при вызове
-методов добавления прав и capabilities.
+## 🧰 Выдать и отозвать доступ из плагина
+
+Для разового события выдайте право на выходные или назначьте игроку роль с известной ролью возврата:
 
 ```java
-package com.example.plugin;
-
-import com.avrix.api.events.DefaultEvents;
-import com.avrix.api.events.SubscribeEvent;
-import com.avrix.api.permissions.ExtendedRole;
 import com.avrix.api.permissions.PermissionsManager;
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
-import zombie.characters.Capability;
-import zombie.characters.Roles;
-import zombie.core.Color;
-
-import java.util.List;
-
-public class ExamplePlugin implements Plugin {
-
-    @Override
-    public void onInitialize(PluginData pluginData) {
-        // Регистрация слушателя событий плагина
-    }
-
-    @SubscribeEvent(DefaultEvents.ON_SERVER_STARTED)
-    private void onServerStarted() {
-        // Проверяем наличие роли в реестре
-        if (Roles.getRole("Elite") == null) {
-            ExtendedRole elite = PermissionsManager.createRole(
-                    "Elite",
-                    "Элитный статус с расширенными правами",
-                    new Color(0.2f, 0.8f, 1.0f, 1.0f),
-                    List.of(Capability.LoginOnServer, Capability.PriorityLogin),
-                    "avrix.chat.color",
-                    "avrix.commands.fly"
-            );
-
-            // Настройка префиксов, наследования и метаданных
-            elite.setPrefix("[Elite] ");
-            elite.setSuffix(" ✦");
-            elite.addParent("user");
-            elite.setMeta("maxHomes", "10");
-
-            // Сохранение изменений в SQLite и синхронизация по сети
-            PermissionsManager.saveRoleToDatabase(elite);
-        }
-    }
-}
-```
-
----
-
-### Назначение ролей игрокам и сокетам
-
-```java
-// 1. Живому объекту игрока (использует ванильный pipeline смены роли, когда он доступен)
-PermissionsManager.assignRole(player, "admin");
-
-// 2. Сетевому соединению UdpConnection
-PermissionsManager.assignRole(connection, "moderator");
-
-// 3. По имени пользователя или SteamID64 (для онлайн-игроков и обновления БД)
-PermissionsManager.assignRole("Brov3r", "admin");
-PermissionsManager.assignRole("76561198012345678", "vip");
-```
-
----
-
-### Оценка прав доступа (`hasPermission`)
-
-Алгоритм вычисления прав гарантирует строгий приоритет отрицаний (**Negations First**):
-
-```mermaid
-flowchart TD
-    Start[PermissionsManager.hasPermission] --> Debug{Role.isUsingDebugMode?}
-    Debug -- Да --> Allow[Разрешено: true]
-    Debug -- Нет --> NegCheck{Есть явное отрицание '-node' у игрока?}
-    
-    NegCheck -- Да --> Deny[Запрещено: false]
-    NegCheck -- Нет --> DirectCheck{Есть прямое право у Username или SteamID?}
-    
-    DirectCheck -- Да --> Allow
-    DirectCheck -- Нет --> RoleNeg{Есть отрицание '-node' в роли или родителях?}
-    
-    RoleNeg -- Да --> Deny
-    RoleNeg -- Нет --> RoleCheck{Совпадает узел или wildcard в роли/родителях?}
-    
-    RoleCheck -- Да --> Allow
-    RoleCheck -- Нет --> CapCheck{Совпадает с Capability Enum?}
-    
-    CapCheck -- Да и роль имеет Capability --> Allow
-    CapCheck -- Нет --> Deny
-```
-
-#### Примеры проверок:
-
-```java
-// Проверка у IsoPlayer
-if (PermissionsManager.hasPermission(player, "avrix.commands.heal")) {
-    player.getBodyDamage().RestoreToFullHealth();
-}
-
-// Проверка у UdpConnection
-if (PermissionsManager.hasPermission(connection, "avrix.admin.panel")) {
-    // Отправка пакета интерфейса
-}
-
-// Проверка у Role
-if (PermissionsManager.hasPermission(role, "avrix.chat.color")) {
-    // Разрешить форматирование чата
-}
-```
-
----
-
-### Таблица сопоставления масок и отрицаний
-
-| Выданное право (`Granted`) | Запрошенное право (`Checked`) | Результат | Описание                                          |
-|:---------------------------|:------------------------------|:---------:|:--------------------------------------------------|
-| `*`                        | `любой.узел`                  |  `true`   | Глобальный root-доступ ко всем правам             |
-| `avrix.commands.*`         | `avrix.commands.teleport`     |  `true`   | Покрывает все дочерние узлы первого уровня        |
-| `avrix.commands.*`         | `avrix.commands.zone.create`  |  `true`   | Покрывает вложенные поддеревья                    |
-| `avrix.commands.*`         | `avrix.chat.color`            |  `false`  | Другая ветка прав                                 |
-| `-avrix.commands.stop`     | `avrix.commands.stop`         |  `false`  | Явный запрет перекрывает групповые wildcard-права |
-| `avrix.kit.vip`            | `avrix.kit.vip`               |  `true`   | Прямое точное совпадение                          |
-
----
-
-### Персональные постоянные и временные права
-
-Сервис поддерживает выдачу прав на определенный срок с автоматической очисткой после истечения.
-
-```java
-import java.time.Instant;
-import java.util.Collection;
 import java.util.concurrent.TimeUnit;
 
-// Постоянное персональное право (по Username или SteamID64)
-PermissionsManager.grantPermissionToPlayer("Brov3r", "avrix.special.access");
+PermissionsManager.grantPermissionToPlayer("Survivor", "example.event.enter", 2, TimeUnit.DAYS);
+PermissionsManager.assignTemporaryRole("Survivor", "builders", 2, TimeUnit.DAYS, "user");
+```
 
-// Временное право на 7 дней
-PermissionsManager.grantPermissionToPlayer("Brov3r", "avrix.vip.boost", 7, TimeUnit.DAYS);
+- `assignRole("Survivor", "user")` задаёт постоянную роль и отменяет временное назначение.
+- `revokePermissionFromPlayer("Survivor", "example.event.enter")` снимает выдачу API.
+- `clearPlayerPermissions("Survivor")` снимает все выдачи API для этого идентификатора. Для снятия права из YAML
+  удалите его в файле и примените конфигурацию.
+- `getPlayerPermissionEntries("Survivor")` показывает активные прямые записи и их сроки, в том числе явные запреты.
 
-// Временное право до точной даты ISO-8601
-PermissionsManager.grantPermissionToPlayer(
-        "76561198012345678", "avrix.event.2026", Instant.parse("2026-12-31T23:59:59Z"));
+Проверяйте результат непосредственно у операции выдачи: например, неизвестная роль или ошибка записи могут дать
+`false`. Истёкшие записи очищаются на серверном тике, в том числе на пустом сервере.
 
-// Отзыв права
-PermissionsManager.revokePermissionFromPlayer("Brov3r", "avrix.special.access");
+<a name="check-access"></a>
 
-// Очистка всех прямых прав игрока (включая постоянные записи в БД)
-PermissionsManager.clearPlayerPermissions("Brov3r");
+## 🛂 Проверить право в обработчике
 
-// Получение списка активных записей с проверкой экспирации
-Collection<PlayerPermission> entries = PermissionsManager.getPlayerPermissionEntries("Brov3r");
-for (PlayerPermission entry : entries) {
-    System.out.printf("Node: %s, Expired: %s, Expiration: %s%n",
-            entry.node(), entry.isExpired(), entry.expiration());
+В обработчике строительства проверяйте право у того игрока, который запросил действие:
+
+```java
+import com.avrix.api.permissions.PermissionsManager;
+
+if (!PermissionsManager.hasPermission(player, "example.build.place")) {
+    return "Building is unavailable for your role.";
 }
 ```
 
----
+Для действия, относящегося к механике самой игры, используйте нативную проверку, например
+`PermissionsManager.hasCapability(player, Capability.AdminChat)`. Группа, персональная выдача и нативная
+возможность — разные способы настройки доступа.
 
-### Проверка нативных `Capability`
+<a name="change-log"></a>
+
+## 📝 Записать изменения в журнал
+
+Зарегистрируйте обработчик через `EventManager.register(listener)` при инициализации плагина и вызовите
+`EventManager.unregister(listener)` при завершении. Следующий обработчик пишет в журнал смену роли игрока и сводку
+изменений в списке ролей:
 
 ```java
-// Проверка у живого игрока
-boolean canFly = PermissionsManager.hasCapability(player, Capability.ToggleNoclipHimself);
+import com.avrix.api.events.AvrixEvents;
+import com.avrix.api.events.SubscribeEvent;
+import com.avrix.api.permissions.PermissionEvents.PlayerRoleChange;
+import com.avrix.api.permissions.PermissionEvents.RoleDefinitionsChange;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import zombie.characters.IsoPlayer;
+import zombie.characters.Role;
 
-// Проверка у сетевого сокета
-boolean canSeeStats = PermissionsManager.hasCapability(connection, Capability.CanSeePlayersStats);
+final class PermissionsLog {
+    private static final Logger LOGGER = LoggerFactory.getLogger(PermissionsLog.class);
 
-// Проверка по имени пользователя
-boolean canJoin = PermissionsManager.hasCapability("Brov3r", Capability.LoginOnServer);
+    @SubscribeEvent(AvrixEvents.PLAYER_ROLE_ASSIGNED)
+    void onAssignment(IsoPlayer player, Role previous, Role current, PlayerRoleChange change) {
+        LOGGER.info("{}: {} → {} ({}, {}, {})", change.identifier(), change.previousRole(),
+                change.newRole(), change.source(), change.reason(), change.persistence());
+    }
+
+    @SubscribeEvent(AvrixEvents.ROLE_DEFINITIONS_CHANGED)
+    void onRegistryChange(RoleDefinitionsChange change) {
+        LOGGER.info("Roles: added {}, updated {}, removed {}", change.added(), change.updated(), change.removed());
+    }
+}
 ```
 
----
+| Событие | Аргументы по порядку | Когда использовать |
+|---|---|---|
+| `AvrixEvents.PLAYER_ROLE_ASSIGNED` (`Avrix_PlayerRoleAssigned`) | `IsoPlayer` (не `null`), прежняя `Role` (может быть `null`), новая `Role`, `PlayerRoleChange` | Роль онлайн-игрока фактически изменилась: например, после штатной команды, YAML или истечения. |
+| `AvrixEvents.PERMISSION_GRANTED` (`Avrix_PermissionGranted`) | Идентификатор `String`, узел `String`, `Instant` истечения (или `null` для бессрочной выдачи), `PermissionChange` | Появилась или изменилась прямая выдача. |
+| `AvrixEvents.PERMISSION_REVOKED` (`Avrix_PermissionRevoked`) | Идентификатор `String`, узел `String`, `PermissionChange` | Прямая выдача отозвана, очищена, истекла или удалена из YAML. |
+| `AvrixEvents.ROLE_DEFINITIONS_CHANGED` | `RoleDefinitionsChange` | Загрузился или изменился реестр: например, администратор отредактировал роль или reload изменил несколько ролей сразу. |
 
-### События системы прав (`ServerEvents`)
-
-Подсистема публикует следующие события через `EventManager`:
-
-| Имя события                         | Аргументы                                         | Описание                                               |
-|:------------------------------------|:--------------------------------------------------|:-------------------------------------------------------|
-| `ServerEvents.PLAYER_ROLE_ASSIGNED` | `IsoPlayer player, Role oldRole, Role newRole`    | Вызывается при смене роли игрока                       |
-| `ServerEvents.PERMISSION_GRANTED`   | `String identifier, String node, Instant expires` | Вызывается при выдаче постоянного или временного права |
-| `ServerEvents.PERMISSION_REVOKED`   | `String identifier, String node`                  | Вызывается при отзыве права                            |
-
----
-
-### Примечания к реализации
-
-- Ролевые отрицания (`-node`, `-branch.*`) работают по принципу deny-overrides для роли и всех родителей.
-- Идентификаторы сравниваются без учёта регистра и хранятся в нижнем регистре; SteamID64 остаются числовыми строками.
-- `duration <= 0` или `null` time unit отклоняются и никогда не превращаются в постоянную выдачу.
-- Сгенерированный `permissions.yml` не содержит активных пользователей и выдач.
-- Временные роли сохраняются и восстанавливаются после рестарта; истёкшие записи откатываются через таблицу `whitelist`.
-- `clearPlayerPermissions` удаляет постоянные записи и публикует `PERMISSION_REVOKED` для каждого узла.
-- Перезагрузка YAML удаляет роли, права, metadata и персональные стили, которых больше нет в конфиге.
-- Родительские роли наследуют кастомные права и metadata, но не нативные capabilities.
-- Персональные `prefix`/`suffix` доступны через `getChatPrefix` и `getChatSuffix`.
-- `loadPermissionsConfig` возвращает `boolean`; неудачная перезагрузка сохраняет предыдущее состояние.
-- Таблицы прав используют отдельное SQLite-соединение с busy timeout; обработка истечения выполняется в главном
-  цикле dedicated-сервера.
-- События истечения публикуются в server thread, когда main-loop hook активен.
+Обработчик может принимать только прежние аргументы. Для аудита стабильных значений используйте контекст: в нём
+имена ролей — строки, а не изменяемые игровые объекты. `PERSISTED` означает подтверждённую запись SQLite,
+`RUNTIME_ONLY` — изменение только в памяти, `UNKNOWN` — сохранение не подтверждено. Штатное сохранение реестра без
+изменений не даёт уведомления; прямое редактирование объекта роли учитывается при сохранении через API.
+Загрузка сохранённых персональных выдач из SQLite не считается новой выдачей. Офлайн-назначение и продление
+срока без смены самой роли не вызывают событие назначения роли онлайн-игроку.
