@@ -1,5 +1,7 @@
 package com.avrix.api.config;
 
+import com.avrix.api.events.AvrixEvents;
+import com.avrix.api.events.EventManager;
 import com.avrix.plugins.PluginData;
 import com.avrix.utils.Constants;
 import org.slf4j.Logger;
@@ -15,9 +17,11 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -36,6 +40,7 @@ public final class ConfigManager {
     // Test seam: lets unit tests keep plugin files inside their @TempDir instead of the working directory.
     private static final String PLUGINS_ROOT_PROPERTY = "avrix.plugins.root";
     private static final Map<Path, Config<?>> CACHE = new ConcurrentHashMap<>();
+    private static final ThreadLocal<Set<Path>> PUBLISHING_RELOADS = ThreadLocal.withInitial(HashSet::new);
 
     private ConfigManager() {
         throw new UnsupportedOperationException("Static utility class cannot be instantiated");
@@ -82,7 +87,7 @@ public final class ConfigManager {
         Objects.requireNonNull(fileName, "FileName cannot be null");
         Objects.requireNonNull(type, "Config type class cannot be null");
 
-        final String pluginId = data.id();
+        final String pluginId = validatePluginId(data.id());
         final Path targetPath = resolvePath(pluginId, fileName);
 
         return (Config<T>) CACHE.compute(targetPath, (path, existing) -> {
@@ -94,7 +99,8 @@ public final class ConfigManager {
                 return existing;
             }
             ensureFileExtracted(data, fileName, targetPath);
-            return new Config<>(targetPath, type).load();
+            String relativePath = pluginRoot(pluginId).relativize(path).toString().replace(File.separatorChar, '/');
+            return new Config<>(targetPath, type, pluginId, relativePath).load();
         });
     }
 
@@ -201,6 +207,25 @@ public final class ConfigManager {
                 LOGGER.error("Failed to reload config '{}' ({})", path, config.type().getName(), ex);
             }
         });
+    }
+
+    static void publishReload(Config<?> config, String pluginId, String relativePath) {
+        Path file = config.getFile();
+        if (CACHE.get(file) != config) {
+            return;
+        }
+        Set<Path> publishing = PUBLISHING_RELOADS.get();
+        if (!publishing.add(file)) {
+            return;
+        }
+        try {
+            EventManager.publish(AvrixEvents.PLUGIN_CONFIG_RELOADED, pluginId, relativePath);
+        } finally {
+            publishing.remove(file);
+            if (publishing.isEmpty()) {
+                PUBLISHING_RELOADS.remove();
+            }
+        }
     }
 
     /**

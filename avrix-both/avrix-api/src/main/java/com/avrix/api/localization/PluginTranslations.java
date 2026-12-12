@@ -1,23 +1,36 @@
 package com.avrix.api.localization;
 
+import com.avrix.api.events.AvrixEvents;
+import com.avrix.api.events.EventManager;
 import com.avrix.plugins.PluginData;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONParserConfiguration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.Marker;
+import zombie.core.Core;
 import zombie.core.Translator;
+import zombie.debug.DebugOptions;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URL;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IllegalFormatException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.MissingFormatArgumentException;
+import java.util.Objects;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
@@ -29,10 +42,17 @@ import java.util.regex.Pattern;
  * using Project Zomboid placeholders ({@code %1} through {@code %9}, and {@code %%}).
  */
 public final class PluginTranslations {
-    private static final Map<String, Map<String, String>> CATALOGS = new HashMap<>();
+    private static final Logger LOGGER = LoggerFactory.getLogger(PluginTranslations.class);
+    private static final Map<String, Map<String, Map<String, String>>> CATALOGS = new HashMap<>();
+    private static final ThreadLocal<Boolean> PUBLISHING_UPDATE = new ThreadLocal<>();
     private static final Pattern FORMAT_TOKEN = Pattern.compile("%%|%([1-9])");
     private static final Pattern LANGUAGE_FILE = Pattern.compile("lang/([^/]+)\\.json");
+    // The game's strict JSON parser still accepts raw control characters and non-JSON escapes.
+    private static final Pattern CATALOG_TOKEN = Pattern.compile(
+            "[ \\t\\r\\n]*+(?:\"(?:[^\"\\\\\\x00-\\x1f]++|\\\\(?:[\"\\\\/bfnrt]|u[0-9a-fA-F]{4}))*+\"|[{}:,]|\\z)");
+    private static final JSONParserConfiguration STRICT_JSON = new JSONParserConfiguration().withStrictMode(true);
     private static List<String> activeLanguages = List.of();
+    private static volatile Map<String, Map<String, String>> activeMessages = Map.of();
     private final String pluginId;
 
     private PluginTranslations(String pluginId) {
@@ -77,7 +97,7 @@ public final class PluginTranslations {
         } catch (IOException ex) {
             throw new UncheckedIOException("Cannot load translations for " + pluginId + ": " + ex.getMessage(), ex);
         }
-        replaceCatalogs(pluginId, catalogs, true);
+        updateCatalogs(pluginId, catalogs, CatalogUpdate.REPLACE_ALL, null);
         return new PluginTranslations(pluginId);
     }
 
@@ -118,7 +138,7 @@ public final class PluginTranslations {
      * @throws IllegalArgumentException if the plugin identifier is invalid
      */
     public static void registerDirectory(String pluginId, Path directory) throws IOException {
-        registerCatalogs(readDirectory(pluginId, directory));
+        updateCatalogs(pluginId, readDirectory(pluginId, directory), CatalogUpdate.OVERLAY, null);
     }
 
     /**
@@ -144,7 +164,7 @@ public final class PluginTranslations {
         try (InputStream stream = resource.openStream()) {
             entries = readCatalog(prefix, stream, resource.toString());
         }
-        replaceCatalogs(pluginId, Map.of(normalizedLanguage, entries), false);
+        updateCatalogs(pluginId, Map.of(normalizedLanguage, entries), CatalogUpdate.REPLACE_LANGUAGE, null);
     }
 
     /**
@@ -160,7 +180,7 @@ public final class PluginTranslations {
      * @throws IllegalArgumentException if the plugin identifier is invalid
      */
     public static void replaceDirectory(String pluginId, Path directory) throws IOException {
-        replaceCatalogs(pluginId, readDirectory(pluginId, directory), true);
+        updateCatalogs(pluginId, readDirectory(pluginId, directory), CatalogUpdate.REPLACE_ALL, null);
     }
 
     /**
@@ -182,13 +202,13 @@ public final class PluginTranslations {
             throw new IllegalArgumentException("Expected a translation value");
         }
 
-        CATALOGS.computeIfAbsent(normalizedLanguage, ignored -> new HashMap<>())
-                .put(fullKey, formatValue(value));
-        refreshUI(pluginId);
+        updateCatalogs(pluginId, Map.of(normalizedLanguage, Map.of(fullKey, formatValue(value))),
+                CatalogUpdate.OVERLAY, fullKey);
     }
 
     /**
-     * Resolves a local message with the current game language and native placeholder formatting.
+     * Resolves a local message against the last complete translation snapshot. This
+     * method can be called while the game thread is rebuilding its translation tables.
      *
      * @param localKey key inside the plugin catalog
      * @param args values for numbered placeholders in the message
@@ -196,7 +216,16 @@ public final class PluginTranslations {
      * @throws IllegalArgumentException if the local key is blank
      */
     public String get(String localKey, Object... args) {
-        return Translator.getText(key(pluginId, localKey), args);
+        String fullKey = key(pluginId, localKey);
+        String value = activeMessages.getOrDefault(pluginId, Map.of()).get(fullKey);
+        if (value == null) {
+            return hasDebugPrefix() ? "!" + fullKey : fullKey;
+        }
+        if (value.contains("<br>") || value.contains("<BR>")) {
+            return formatMessage(fullKey, value.replace("<br>", "\n").replace("<BR>", "\n"), args);
+        }
+        String text = hasDebugPrefix() ? Marker.ANY_MARKER + value : value;
+        return formatMessage(fullKey, text, args);
     }
 
     /**
@@ -219,7 +248,7 @@ public final class PluginTranslations {
         try (InputStream stream = resource.openStream()) {
             entries = readCatalog(prefix, stream, resource.toString());
         }
-        registerCatalogs(Map.of(normalizedLanguage, entries));
+        updateCatalogs(pluginId, Map.of(normalizedLanguage, entries), CatalogUpdate.OVERLAY, null);
     }
 
     private static Map<String, Map<String, String>> readDirectory(String pluginId, Path directory)
@@ -265,7 +294,15 @@ public final class PluginTranslations {
             throws IOException {
         Map<String, String> entries = new HashMap<>();
         try {
-            JSONObject json = new JSONObject(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+            String content = StandardCharsets.UTF_8.newDecoder()
+                    .decode(ByteBuffer.wrap(stream.readAllBytes())).toString();
+            Matcher token = CATALOG_TOKEN.matcher(content);
+            for (int position = 0; position < content.length(); position = token.end()) {
+                if (!token.region(position, content.length()).lookingAt()) {
+                    throw new JSONException("Invalid JSON token at offset " + position);
+                }
+            }
+            JSONObject json = new JSONObject(content, STRICT_JSON);
             for (String localKey : json.keySet()) {
                 if (localKey.isBlank()) {
                     throw new IOException("Blank translation key in " + resource);
@@ -273,7 +310,7 @@ public final class PluginTranslations {
                 String value = json.getString(localKey);
                 entries.put(prefix + localKey, formatValue(value));
             }
-        } catch (JSONException ex) {
+        } catch (JSONException | IOException ex) {
             throw new IOException("Invalid translation catalog: " + resource, ex);
         }
         return entries;
@@ -284,6 +321,38 @@ public final class PluginTranslations {
                 token -> token.group(1) == null ? "%%" : "%" + token.group(1) + "\\$s");
     }
 
+    private static boolean hasDebugPrefix() {
+        return Core.debug && DebugOptions.instance.translationPrefix.getValue();
+    }
+
+    private static String formatMessage(String key, String text, Object[] args) {
+        Object[] values = args == null ? new Object[0] : args.clone();
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] == null) {
+                values[i] = "";
+            } else if (values[i] instanceof Double number && number == (double) number.longValue()) {
+                values[i] = Long.toString(number.longValue());
+            }
+        }
+        try {
+            return text.formatted(values);
+        } catch (MissingFormatArgumentException ex) {
+            LOGGER.warn("Missing arguments for translation '{}'", key, ex);
+            return text;
+        } catch (IllegalFormatException ex) {
+            LOGGER.warn("Invalid format for translation '{}'", key, ex);
+            if (Core.IS_DEV) {
+                throw ex;
+            }
+            try {
+                return text.replaceAll("%(?=[^ds.]|$)", "%%").replaceAll("%%(\\d+)", "%$1\\$s").formatted(values);
+            } catch (IllegalFormatException fallback) {
+                LOGGER.debug("Could not format translation '{}' with legacy placeholders", key, fallback);
+                return text;
+            }
+        }
+    }
+
     private static String normalizeLanguage(String language) {
         if (language == null || language.isBlank()) {
             throw new IllegalArgumentException("Expected a game language name");
@@ -291,39 +360,78 @@ public final class PluginTranslations {
         return language.toUpperCase(Locale.ROOT);
     }
 
-    private static void replaceCatalogs(
-            String pluginId,
-            Map<String, Map<String, String>> catalogs,
-            boolean allLanguages
+    private static void updateCatalogs(
+            String pluginId, Map<String, Map<String, String>> updates, CatalogUpdate update, String singleKey
     ) {
-        String prefix = prefix(pluginId);
-        if (allLanguages) {
-            CATALOGS.values().forEach(entries -> entries.keySet().removeIf(key -> key.startsWith(prefix)));
-        } else {
-            for (String language : catalogs.keySet()) {
-                Map<String, String> entries = CATALOGS.get(language);
-                if (entries != null) {
-                    entries.keySet().removeIf(key -> key.startsWith(prefix));
+        String language;
+        synchronized (CATALOGS) {
+            Map<String, Map<String, String>> catalogs = CATALOGS.computeIfAbsent(pluginId, ignored -> new HashMap<>());
+            if (update == CatalogUpdate.REPLACE_ALL) {
+                catalogs.clear();
+            }
+            updates.forEach((code, entries) -> {
+                if (update == CatalogUpdate.OVERLAY) {
+                    catalogs.computeIfAbsent(code, ignored -> new HashMap<>()).putAll(entries);
+                } else {
+                    catalogs.put(code, new HashMap<>(entries));
                 }
+            });
+            if (activeLanguages.isEmpty() || (update != CatalogUpdate.REPLACE_ALL
+                    && activeLanguages.stream().noneMatch(updates::containsKey))) {
+                return;
+            }
+
+            Map<String, String> previous = activeMessages.getOrDefault(pluginId, Map.of());
+            Map<String, String> next;
+            Map<String, String> ui = Translator.getUI();
+            if (singleKey == null) {
+                next = resolve(catalogs, activeLanguages);
+                if (previous.equals(next)) {
+                    return;
+                }
+                previous.keySet().stream().filter(key -> !next.containsKey(key)).forEach(ui::remove);
+                next.forEach((key, value) -> {
+                    if (!Objects.equals(previous.get(key), value)) {
+                        ui.put(key, value);
+                    }
+                });
+            } else {
+                String value = resolveKey(catalogs, singleKey);
+                if (Objects.equals(previous.get(singleKey), value)) {
+                    return;
+                }
+                next = new HashMap<>(previous);
+                next.put(singleKey, value);
+                ui.put(singleKey, value);
+            }
+            Map<String, Map<String, String>> snapshot = new HashMap<>(activeMessages);
+            snapshot.put(pluginId, Collections.unmodifiableMap(next));
+            activeMessages = Collections.unmodifiableMap(snapshot);
+            language = activeLanguages.getLast();
+        }
+        publishUpdate(language);
+    }
+
+    private static String resolveKey(Map<String, Map<String, String>> catalogs, String key) {
+        String resolved = null;
+        for (String language : activeLanguages) {
+            String value = catalogs.getOrDefault(language, Map.of()).get(key);
+            if (value != null && (!value.isEmpty() || resolved == null)) {
+                resolved = value;
             }
         }
-        refreshUI(pluginId);
-        registerCatalogs(catalogs);
+        return resolved;
     }
 
-    private static void refreshUI(String pluginId) {
-        String prefix = prefix(pluginId);
-        Translator.getUI().keySet().removeIf(key -> key.startsWith(prefix));
-        if (!activeLanguages.isEmpty()) {
-            apply(Translator.getUI(), activeLanguages);
+    private static void publishUpdate(String language) {
+        if (PUBLISHING_UPDATE.get() != null) {
+            return;
         }
-    }
-
-    private static void registerCatalogs(Map<String, Map<String, String>> catalogs) {
-        catalogs.forEach((language, entries) ->
-                CATALOGS.computeIfAbsent(language, ignored -> new HashMap<>()).putAll(entries));
-        if (!activeLanguages.isEmpty()) {
-            apply(Translator.getUI(), activeLanguages);
+        PUBLISHING_UPDATE.set(true);
+        try {
+            EventManager.publish(AvrixEvents.TRANSLATIONS_UPDATED, language);
+        } finally {
+            PUBLISHING_UPDATE.remove();
         }
     }
 
@@ -355,20 +463,44 @@ public final class PluginTranslations {
      */
     public static void onTranslationsLoaded() {
         List<String> languages = new ArrayList<>();
-        Translator.forLanguageStack(language -> languages.add(language.name().toUpperCase(Locale.ROOT)));
-        activeLanguages = List.copyOf(languages);
-        apply(Translator.getUI(), activeLanguages);
+        Translator.forLanguageStack(language -> languages.add(normalizeLanguage(language.name())));
+        synchronized (CATALOGS) {
+            apply(Translator.getUI(), languages);
+            activeLanguages = List.copyOf(languages);
+        }
+        publishUpdate(languages.getLast());
     }
 
     static void apply(Map<String, String> ui, List<String> languages) {
+        synchronized (CATALOGS) {
+            Map<String, Map<String, String>> snapshot = new HashMap<>();
+            CATALOGS.forEach((pluginId, catalogs) -> {
+                Map<String, String> resolved = resolve(catalogs, languages);
+                ui.putAll(resolved);
+                snapshot.put(pluginId, Collections.unmodifiableMap(resolved));
+            });
+            activeMessages = Collections.unmodifiableMap(snapshot);
+        }
+    }
+
+    private static Map<String, String> resolve(Map<String, Map<String, String>> catalogs, List<String> languages) {
         Map<String, String> resolved = new HashMap<>();
         for (String language : languages) {
-            CATALOGS.getOrDefault(language, Map.of()).forEach((key, value) -> {
+            catalogs.getOrDefault(language, Map.of()).forEach((key, value) -> {
                 if (!value.isEmpty() || !resolved.containsKey(key)) {
                     resolved.put(key, value);
                 }
             });
         }
-        ui.putAll(resolved);
+        return resolved;
+    }
+
+    private enum CatalogUpdate {
+        /** Update only the supplied keys in each language catalog. */
+        OVERLAY,
+        /** Replace the full catalog for each supplied language. */
+        REPLACE_LANGUAGE,
+        /** Replace all language catalogs for the plugin. */
+        REPLACE_ALL
     }
 }

@@ -8,7 +8,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import zombie.core.Translator;
 
 /**
- * Restores plugin UI messages after the game rebuilds its translation tables.
+ * Restores plugin UI messages and publishes the completed translation snapshot
+ * after {@link Translator#loadFiles()} rebuilds the native tables.
  */
 @Mixin(Translator.class)
 abstract class TranslatorMixin {

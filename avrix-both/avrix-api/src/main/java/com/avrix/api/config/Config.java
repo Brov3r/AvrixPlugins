@@ -1,12 +1,9 @@
 package com.avrix.api.config;
 
 import org.spongepowered.configurate.CommentedConfigurationNode;
-import org.spongepowered.configurate.ConfigurationNode;
 import org.spongepowered.configurate.ConfigurateException;
-import org.spongepowered.configurate.loader.HeaderMode;
 import org.spongepowered.configurate.objectmapping.ObjectMapper;
 import org.spongepowered.configurate.util.NamingSchemes;
-import org.spongepowered.configurate.yaml.NodeStyle;
 import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
 
 import java.io.IOException;
@@ -14,7 +11,6 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
@@ -29,11 +25,14 @@ public final class Config<T> {
 
     private final Path file;
     private final Class<T> type;
+    private final String pluginId;
+    private final String relativePath;
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
 
     private CommentedConfigurationNode rootNode;
+    private CommentedConfigurationNode modelBaseline;
+    private CommentedConfigurationNode treeBaseline;
     private T data;
-    private String rawHeader;
 
     /**
      * Creates a configuration container for the given file and model type.
@@ -43,8 +42,14 @@ public final class Config<T> {
      * @throws NullPointerException if {@code file} or {@code type} is {@code null}
      */
     public Config(final Path file, final Class<T> type) {
+        this(file, type, null, null);
+    }
+
+    Config(Path file, Class<T> type, String pluginId, String relativePath) {
         this.file = Objects.requireNonNull(file, "File path cannot be null");
         this.type = Objects.requireNonNull(type, "Target type cannot be null");
+        this.pluginId = pluginId;
+        this.relativePath = relativePath;
     }
 
     /**
@@ -54,13 +59,22 @@ public final class Config<T> {
      * have been parsed successfully.
      *
      * @return this configuration instance
+     * @throws IllegalStateException if called from inside an update of this configuration
      * @throws RuntimeException if parsing or mapping fails
      */
     public Config<T> load() {
+        if (lock.isWriteLockedByCurrentThread()) {
+            throw new IllegalStateException("Cannot reload a configuration from inside its own update");
+        }
+        boolean reloaded;
         lock.writeLock().lock();
         try {
-            CommentedConfigurationNode loadedNode = createLoader(file).load();
+            reloaded = rootNode != null;
+            CommentedConfigurationNode loadedNode = ConfigYaml.read(file, loaderBuilder().build().createNode(),
+                    !reloaded);
             T loadedData;
+            CommentedConfigurationNode loadedModel = null;
+            CommentedConfigurationNode loadedTree = null;
             if (isRawNodeType()) {
                 loadedData = type.cast(loadedNode);
             } else {
@@ -68,21 +82,22 @@ public final class Config<T> {
                 if (loadedData == null) {
                     throw new IllegalStateException("Mapped data resulted in null for " + type.getSimpleName());
                 }
+                loadedModel = serializeModel(loadedNode, loadedData);
+                loadedTree = loadedNode.copy();
             }
             this.rootNode = loadedNode;
             this.data = loadedData;
-            // Configurate only treats a comment block as a header when it is followed
-            // by a blank line. Capture other leading comment blocks ourselves.
-            String configurateHeader = loadedNode.options().header();
-            this.rawHeader = configurateHeader == null || configurateHeader.isBlank()
-                    ? readLeadingHeader(file)
-                    : null;
-            return this;
-        } catch (final ConfigurateException ex) {
+            this.modelBaseline = loadedModel;
+            this.treeBaseline = loadedTree;
+        } catch (IOException ex) {
             throw new RuntimeException("Failed to load configuration file: " + file, ex);
         } finally {
             lock.writeLock().unlock();
         }
+        if (reloaded && pluginId != null) {
+            ConfigManager.publishReload(this, pluginId, relativePath);
+        }
+        return this;
     }
 
     /**
@@ -109,8 +124,7 @@ public final class Config<T> {
         lock.writeLock().lock();
         try {
             T replacement = Objects.requireNonNull(data, "Data cannot be null");
-            applyDataToNode(replacement);
-            this.data = replacement;
+            apply(replacement, false);
         } finally {
             lock.writeLock().unlock();
         }
@@ -119,9 +133,10 @@ public final class Config<T> {
     /**
      * Direct access to the underlying configuration node tree.
      * <p>
-     * The returned node is live and mutable. Mutations made directly through it are
-     * persisted by {@link #save()}, but are not reflected in {@link #get()} until
-     * the configuration is reloaded.
+     * Direct edits are persisted by {@link #save()}. A typed model sees them after
+     * a reload. Independent model and node edits are merged; competing value edits
+     * are rejected. Coordinate direct node edits with calls that write or reload the
+     * configuration, and reacquire the node after a reload.
      *
      * @return active root node
      */
@@ -149,7 +164,7 @@ public final class Config<T> {
     public void save() {
         lock.writeLock().lock();
         try {
-            saveLocked();
+            apply(requireData(), true);
         } finally {
             lock.writeLock().unlock();
         }
@@ -159,7 +174,8 @@ public final class Config<T> {
      * Mutates a mutable configuration model and immediately writes it to disk.
      * <p>
      * This method is intended for mutable POJOs and raw node trees. Immutable
-     * record models should use {@link #updateAndGet(Function)}.
+     * record models should use {@link #updateAndGet(Function)}. Mutations the
+     * action makes directly to the live instance cannot be rolled back.
      *
      * @param action modifier consumer
      */
@@ -168,7 +184,7 @@ public final class Config<T> {
         lock.writeLock().lock();
         try {
             action.accept(requireData());
-            saveLocked();
+            apply(requireData(), true);
         } finally {
             lock.writeLock().unlock();
         }
@@ -177,7 +193,8 @@ public final class Config<T> {
     /**
      * Replaces the configuration model with a value returned by the function and saves it.
      * <p>
-     * Unlike {@link #update(Consumer)}, this method supports immutable record models.
+     * Return a new model to leave the previous model intact if the write fails.
+     * Changes the action makes to the supplied live instance cannot be rolled back.
      *
      * @param action transformation function
      * @return the new active model
@@ -187,9 +204,7 @@ public final class Config<T> {
         lock.writeLock().lock();
         try {
             T replacement = Objects.requireNonNull(action.apply(requireData()), "Updated data cannot be null");
-            applyDataToNode(replacement);
-            this.data = replacement;
-            saveLocked();
+            apply(replacement, true);
             return replacement;
         } finally {
             lock.writeLock().unlock();
@@ -214,49 +229,47 @@ public final class Config<T> {
         return type;
     }
 
-    private void saveLocked() {
+    private void apply(T replacement, boolean save) {
         try {
-            if (!isRawNodeType()) {
-                applyDataToNode(requireData());
+            if (isRawNodeType()) {
+                CommentedConfigurationNode candidate = (CommentedConfigurationNode) replacement;
+                if (save) {
+                    writeAtomically(candidate, file);
+                }
+                rootNode = candidate;
+            } else {
+                applyTyped(replacement, save);
             }
-            writeAtomically(requireNode(), file, rawHeader);
-        } catch (final ConfigurateException ex) {
-            throw new RuntimeException("Failed to save configuration to " + file, ex);
-        } catch (final IOException ex) {
-            throw new RuntimeException("Failed to write configuration to " + file, ex);
+            data = replacement;
+        } catch (IOException ex) {
+            throw new RuntimeException("Failed to " + (save ? "save" : "update") + " configuration: " + file, ex);
         }
     }
 
-    private void applyDataToNode(T replacement) {
-        if (isRawNodeType()) {
-            this.rootNode = (CommentedConfigurationNode) replacement;
-            return;
-        }
-
+    private void applyTyped(T replacement, boolean save) throws IOException {
         CommentedConfigurationNode current = requireNode();
-        CommentedConfigurationNode comments = current.copy();
-        try {
-            current.set(type, replacement);
-            copyComments(comments, current);
-        } catch (final ConfigurateException ex) {
-            throw new RuntimeException("Failed to apply configuration data to " + file, ex);
+        CommentedConfigurationNode model = serializeModel(current, replacement);
+        boolean modelChanged = !Objects.equals(model.raw(), modelBaseline.raw());
+        CommentedConfigurationNode candidate = current;
+        CommentedConfigurationNode nextBaseline = treeBaseline;
+        if (modelChanged) {
+            candidate = current.copy();
+            nextBaseline = treeBaseline.copy();
+            ConfigMerge.merge(modelBaseline, model, nextBaseline, candidate);
+        }
+        if (save) {
+            writeAtomically(candidate, file);
+        }
+        if (modelChanged) {
+            ConfigMerge.install(current, candidate);
+            modelBaseline = model;
+            treeBaseline = nextBaseline;
         }
     }
 
-    private static void copyComments(CommentedConfigurationNode source, CommentedConfigurationNode target) {
-        String comment = source.comment();
-        if (comment != null && !comment.isBlank()) {
-            target.comment(comment);
-        }
-
-        for (Map.Entry<Object, ? extends ConfigurationNode> entry : source.childrenMap().entrySet()) {
-            ConfigurationNode sourceChild = entry.getValue();
-            ConfigurationNode targetChild = target.node(entry.getKey());
-            if (sourceChild instanceof CommentedConfigurationNode commentedSource
-                    && targetChild instanceof CommentedConfigurationNode commentedTarget) {
-                copyComments(commentedSource, commentedTarget);
-            }
-        }
+    private CommentedConfigurationNode serializeModel(CommentedConfigurationNode node, T model)
+            throws ConfigurateException {
+        return CommentedConfigurationNode.root(node.options()).set(type, model);
     }
 
     private boolean isRawNodeType() {
@@ -273,52 +286,21 @@ public final class Config<T> {
 
     private static void writeAtomically(
             CommentedConfigurationNode node,
-            Path target,
-            String rawHeader
-    ) throws IOException, ConfigurateException {
-        Path parent = target.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-
+            Path target
+    ) throws IOException {
+        Path parent = target.toAbsolutePath().getParent();
+        Files.createDirectories(parent);
         Path temporary = Files.createTempFile(parent, "avrix-config-", ".tmp");
         try {
-            createLoader(temporary).save(node);
-            if (rawHeader != null && !rawHeader.isBlank()) {
-                Files.writeString(temporary, rawHeader + System.lineSeparator() + Files.readString(temporary));
-            }
+            ConfigYaml.write(temporary, node);
             moveReplacing(temporary, target);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static String readLeadingHeader(Path file) {
-        if (!Files.isRegularFile(file)) {
-            return null;
-        }
-
-        try {
-            StringBuilder header = new StringBuilder();
-            for (String line : Files.readAllLines(file)) {
-                String trimmed = line.strip();
-                if (trimmed.isEmpty()) {
-                    if (header.isEmpty()) {
-                        continue;
-                    }
-                    break;
-                }
-                if (!trimmed.startsWith("#")) {
-                    break;
-                }
-                if (!header.isEmpty()) {
-                    header.append(System.lineSeparator());
-                }
-                header.append(line.stripTrailing());
+        } catch (IOException | RuntimeException ex) {
+            try {
+                Files.deleteIfExists(temporary);
+            } catch (IOException cleanup) {
+                ex.addSuppressed(cleanup);
             }
-            return header.isEmpty() ? null : header.toString();
-        } catch (IOException ex) {
-            throw new RuntimeException("Failed to read configuration header from " + file, ex);
+            throw ex;
         }
     }
 
@@ -330,11 +312,8 @@ public final class Config<T> {
         }
     }
 
-    private static YamlConfigurationLoader createLoader(Path path) {
+    private static YamlConfigurationLoader.Builder loaderBuilder() {
         return YamlConfigurationLoader.builder()
-                .path(path)
-                .nodeStyle(NodeStyle.BLOCK)
-                .headerMode(HeaderMode.PRESERVE)
                 .defaultOptions(opts -> opts
                         .shouldCopyDefaults(true)
                         .serializers(builder -> builder.registerAnnotatedObjects(
@@ -342,7 +321,6 @@ public final class Config<T> {
                                         .defaultNamingScheme(NamingSchemes.PASSTHROUGH)
                                         .build()
                         ))
-                )
-                .build();
+                );
     }
 }
