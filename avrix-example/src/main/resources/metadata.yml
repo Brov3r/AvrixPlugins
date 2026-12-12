@@ -10,7 +10,7 @@ authors:
 contacts:
   - "https://github.com/Brov3r"
 dependencies:
-  avrix-loader: "*"
+  avrix-loader: ">=2.6.0"
   project-zomboid: "*"
 entrypoints:
   main:

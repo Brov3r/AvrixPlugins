@@ -16,22 +16,25 @@ java {
     withSourcesJar()
 }
 
-repositories {
-    mavenCentral()
-}
+if (project == rootProject) {
+    repositories {
+        mavenCentral()
+        maven { url = uri('https://jitpack.io') }
+    }
 
-dependencies {
-    // Provided by the game and loader at runtime, so they are not shaded.
-    compileOnly fileTree(dir: 'libs', include: '*.jar')
-    // Mixin and MixinExtras are bundled with Avrix Loader, so they need no separate dependency.
+    dependencies {
+        // Avrix provides Mixin and MixinExtras at runtime.
+        compileOnly 'com.github.Brov3r:Avrix:v2.7.0'
+        compileOnly fileTree(dir: 'libs', include: ['projectzomboid.jar', 'projectzomboid-*.jar'])
 
-    testImplementation platform('org.junit:junit-bom:6.2.0-M1')
-    testImplementation 'org.junit.jupiter:junit-jupiter'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
+        testImplementation platform('org.junit:junit-bom:6.2.0-M1')
+        testImplementation 'org.junit.jupiter:junit-jupiter'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
 
-test {
-    useJUnitPlatform()
+    test {
+        useJUnitPlatform()
+    }
 }
 
 processResources {

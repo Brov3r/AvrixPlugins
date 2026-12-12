@@ -27,8 +27,9 @@ Use it as a starting point for new plugins, not as production code. The example 
 ## 📋 Requirements
 
 - JDK 25.
-- `libs/projectzomboid.jar` with the Project Zomboid game classes.
-- `libs/Avrix-Loader-<version>.jar` from the [Avrix releases](https://github.com/Brov3r/Avrix/releases).
+- The standalone build resolves `com.github.Brov3r:Avrix:v2.7.0` from JitPack as a `compileOnly` dependency.
+- [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6.0` or newer to run the plugin.
+- If you add direct references to game classes, put `projectzomboid.jar` or `projectzomboid-<version>.jar` into `libs/`.
 
 Mixin and MixinExtras are bundled with Avrix Loader. They need no separate dependency and must not be shaded into the
 plugin.
@@ -47,19 +48,23 @@ avrix-example/
 │   └── gradle-wrapper.properties
 ├── libs/
 │   ├── README.md
-│   ├── projectzomboid.jar
-│   └── Avrix-Loader-<version>.jar
+│   └── projectzomboid.jar (optional)
 └── src/
     ├── main/
     │   ├── java/io/github/brov3r/avrixexample/
     │   │   ├── AvrixExamplePlugin.java
     │   │   └── mixin/LuaEventManagerMixin.java
-    │   └── resources/metadata.yml
+    │   └── resources/
+    │       ├── icon.png
+    │       └── metadata.yml
     └── test/java/io/github/brov3r/avrixexample/
         └── AvrixExamplePluginTest.java
 ```
 
-`libs/*.jar` is ignored by git. Keep the game and loader JARs local.
+`libs/*.jar` is ignored by git. Keep game JARs local.
+
+For an optional plugin icon, place `icon.png` in `src/main/resources/` next to `metadata.yml`. Avrix automatically
+detects `icon.png` at the root of the plugin JAR; no `icon:` field is needed in `metadata.yml`.
 
 ## 🚀 Build
 
@@ -76,8 +81,9 @@ The shaded plugin is written to `build/libs/avrix-example-<version>.jar`, and th
 .\gradlew.bat shadowJar
 ```
 
-The project includes its own Gradle wrapper, `settings.gradle` and a standalone `build.gradle`. Compile-only
-dependencies from `libs/` are used for compilation and are not shaded into the JAR.
+The project includes its own Gradle wrapper, `settings.gradle` and a standalone `build.gradle`. When built as a
+subproject of AvrixPlugins, it uses the dependencies declared by the root build. Avrix Loader and the game JARs
+are compile-only and are not shaded into the plugin JAR.
 
 ## 🧪 Tests
 
@@ -90,14 +96,15 @@ and mixin class names.
 
 ## ⚙️ Metadata Reference
 
-`src/main/resources/metadata.yml` uses schema 2, supported by Avrix 2.6+:
+`src/main/resources/metadata.yml` uses schema 2, introduced in Avrix Loader 2.6.0:
 
 - `environment` filters the whole plugin: `both` (alias `*`), `client` or `server`.
 - `entrypoints.main` runs on both sides; `client` and `server` run only in the matching runtime.
 - `mixins.common` applies on both sides; `client` and `server` only in the matching runtime. Entries are fully
   qualified class names, not resource paths.
 - `dependencies` maps plugin IDs to version constraints; `avrix-loader` and `project-zomboid` are reserved for the
-  loader and the game.
+  loader and the game. The example uses `">=2.6.0"` for `avrix-loader` because of schema 2. `"*"` requires the named
+  dependency to be present without setting a minimum version.
 - `loadBefore` / `loadAfter` order initialization relative to other plugin IDs, and `conflicts` lists incompatible IDs.
 
 Quote versions and constraints (`">=2.6.0"`, `"*"`) so YAML does not coerce them into numbers.
@@ -106,7 +113,7 @@ Quote versions and constraints (`">=2.6.0"`, `"*"`) so YAML does not coerce them
 
 1. Copy the whole directory and rename it to your plugin. Keep `.gitignore`, `settings.gradle`, the Gradle wrapper
    and the `src` layout.
-2. Put `projectzomboid.jar` and `Avrix-Loader-<version>.jar` into `libs/`.
+2. Put a game JAR into `libs/` if your plugin references game classes directly. Gradle resolves Avrix Loader from JitPack.
 3. Rename the Java package `io.github.brov3r.avrixexample` and the classes to match the new plugin.
 4. Change the plugin `id`, `name`, `description`, `environment`, `contacts`, `dependencies`, `authors` and `license`
    in `metadata.yml`. Keep `schema: 2` and update `entrypoints` and `mixins`; remove side lists the plugin does not use.
