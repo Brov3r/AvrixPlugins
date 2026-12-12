@@ -193,8 +193,6 @@
         @apply relative flex flex-col gap-4 rounded-3xl border border-line bg-surface/75 p-5 hover:border-line-strong hover:bg-surface-2/80;
         animation: rise-in 0.35s ease both;
         animation-delay: calc(var(--order, 0) * 30ms);
-        content-visibility: auto;
-        contain-intrinsic-size: 300px;
         transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
     }
 

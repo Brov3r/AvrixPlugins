@@ -48,6 +48,23 @@ function isPhoneViewport(): boolean {
     return window.matchMedia('(max-width: 767px)').matches;
 }
 
+function isCompactViewport(): boolean {
+    return window.matchMedia('(max-width: 639px)').matches;
+}
+
+/**
+ * Describes the layout breakpoints the catalog adapts to.
+ *
+ * Only these breakpoints change the rendered markup, so a resize that keeps
+ * the same signature (for example when a mobile browser hides its address bar)
+ * does not need to re-render the grid.
+ *
+ * @returns stable signature of the active layout breakpoints
+ */
+function layoutSignature(): string {
+    return `${isPhoneViewport()}:${isCompactViewport()}`;
+}
+
 function toEntry(item: CatalogItem, order: number, t: Translator): Entry {
     const metadata = item.plugin.metadata ?? {};
     const authors = Array.isArray(metadata.authors) ? metadata.authors : [];
@@ -84,7 +101,7 @@ function advancedCount(filters: CatalogFilters): number {
 }
 
 function pageItems(pages: number, current: number): Array<number | '…'> {
-    const compact = window.matchMedia('(max-width: 639px)').matches;
+    const compact = isCompactViewport();
 
     if (pages <= (compact ? 5 : 7)) {
         return Array.from({ length: pages }, (_, index) => index + 1);
@@ -422,10 +439,20 @@ export function initCatalogFilters(): void {
         apply();
     });
 
+    // Mobile browsers fire resize when the address bar hides, which changes
+    // only the viewport height. Re-rendering the grid then recreates every
+    // card and replays the entrance animation, so the catalog flickers while
+    // scrolling. Ignore resizes that keep the layout breakpoints unchanged.
+    let currentLayout = layoutSignature();
     let resizeTimer = 0;
     window.addEventListener('resize', () => {
+        if (layoutSignature() === currentLayout) return;
+
         window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(() => {
+            const nextLayout = layoutSignature();
+            if (nextLayout === currentLayout) return;
+            currentLayout = nextLayout;
             applyView();
             apply(false);
         }, 150);
