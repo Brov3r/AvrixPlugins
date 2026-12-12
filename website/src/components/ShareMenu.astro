@@ -46,8 +46,6 @@ const itemClass = 'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-le
 </details>
 
 <script>
-    const menus = document.querySelectorAll<HTMLDetailsElement>('[data-share-menu]');
-
     const copy = async (value: string): Promise<boolean> => {
         try {
             await navigator.clipboard.writeText(value);
@@ -58,50 +56,50 @@ const itemClass = 'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-le
         }
     };
 
-    for (const menu of menus) {
-        const close = () => {
+    const flashLabel = (button: HTMLButtonElement, selector: string) => {
+        const label = button.querySelector<HTMLElement>(selector);
+        const original = label?.textContent ?? '';
+        if (label) label.textContent = button.dataset.copiedLabel ?? '';
+
+        window.setTimeout(() => {
+            if (label) label.textContent = original;
+        }, 1500);
+    };
+
+    document.addEventListener('click', async (event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+
+        const copyButton = target.closest<HTMLButtonElement>('[data-share-copy]');
+        if (copyButton) {
+            if (!await copy(copyButton.dataset.url ?? '')) return;
+            flashLabel(copyButton, '[data-share-copy-label]');
+            return;
+        }
+
+        const discordButton = target.closest<HTMLButtonElement>('[data-share-discord]');
+        if (discordButton) {
+            const url = discordButton.dataset.url ?? '';
+            const text = discordButton.dataset.text ?? '';
+            const menu = discordButton.closest<HTMLDetailsElement>('[data-share-menu]');
+            if (menu) menu.open = false;
+
+            window.open('https://discord.com/app', '_blank', 'noopener,noreferrer');
+            await copy(`${text}\n${url}`);
+            flashLabel(discordButton, '[data-share-discord-label]');
+            return;
+        }
+
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-share-menu]')) {
+            if (!menu.contains(target)) menu.open = false;
+        }
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-share-menu]')) {
             menu.open = false;
-        };
-
-        document.addEventListener('click', (event) => {
-            if (!menu.contains(event.target as Node)) close();
-        });
-
-        document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape') close();
-        });
-
-        menu.addEventListener('click', async (event) => {
-            const target = event.target as HTMLElement;
-            const copyButton = target.closest<HTMLButtonElement>('[data-share-copy]');
-            const discordButton = target.closest<HTMLButtonElement>('[data-share-discord]');
-
-            if (copyButton) {
-                if (!await copy(copyButton.dataset.url ?? '')) return;
-
-                const label = copyButton.querySelector<HTMLElement>('[data-share-copy-label]');
-                const original = label?.textContent ?? '';
-                if (label) label.textContent = copyButton.dataset.copiedLabel ?? '';
-                window.setTimeout(() => {
-                    if (label) label.textContent = original;
-                }, 1500);
-                return;
-            }
-
-            if (discordButton) {
-                const url = discordButton.dataset.url ?? '';
-                const text = discordButton.dataset.text ?? '';
-                window.open('https://discord.com/app', '_blank', 'noopener,noreferrer');
-                await copy(`${text}\n${url}`);
-
-                const label = discordButton.querySelector<HTMLElement>('[data-share-discord-label]');
-                const original = label?.textContent ?? '';
-                if (label) label.textContent = discordButton.dataset.copiedLabel ?? '';
-                window.setTimeout(() => {
-                    if (label) label.textContent = original;
-                }, 1500);
-                close();
-            }
-        });
-    }
+        }
+    });
 </script>

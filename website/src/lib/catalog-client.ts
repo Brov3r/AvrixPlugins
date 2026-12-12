@@ -128,16 +128,29 @@ function pageItems(pages: number, current: number): Array<number | '…'> {
     return items;
 }
 
+let activeController: AbortController | null = null;
+
 /**
  * Wires the catalog toolbar to the compact catalog index.
  *
  * Only the current page is rendered into the DOM. The first page is also
  * server-rendered for SEO and no-JS visitors.
+ *
+ * The function is called after every client-side navigation, so it aborts the
+ * listeners of the previous catalog instance and leaves pages without a
+ * catalog untouched.
  */
 export function initCatalogFilters(): void {
+    activeController?.abort();
+    activeController = null;
+
     const root = document.querySelector<HTMLElement>('[data-catalog]');
     const grid = root?.querySelector<HTMLElement>('[data-catalog-grid]');
     if (!root || !grid) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    activeController = controller;
 
     const search = root.querySelector<HTMLInputElement>('[data-search]');
     const reset = root.querySelector<HTMLElement>('[data-reset]');
@@ -164,7 +177,7 @@ export function initCatalogFilters(): void {
     const setDropdown = (name: string, value: string) => {
         const element = dropdowns.get(name);
         if (element) {
-            element.dispatchEvent(new CustomEvent('dropdown:set', { detail: { value } }));
+            element.dispatchEvent(new CustomEvent('dropdown:set', { bubbles: true, detail: { value } }));
         }
     };
 
@@ -237,6 +250,8 @@ export function initCatalogFilters(): void {
     };
 
     const syncUrl = () => {
+        if (signal.aborted) return;
+
         const query = toSearchParams(filters);
         if (view === 'list' && !isPhoneViewport()) query.set('view', 'list');
         if (pageSize !== DEFAULT_PAGE_SIZE) query.set('per', String(pageSize));
@@ -246,7 +261,8 @@ export function initCatalogFilters(): void {
             ? `${window.location.pathname}?${value}${window.location.hash}`
             : `${window.location.pathname}${window.location.hash}`;
 
-        window.history.replaceState(null, '', url);
+        // Preserve the ClientRouter history state (index and scroll position).
+        window.history.replaceState(window.history.state, '', url);
     };
 
     const renderPagination = (total: number) => {
@@ -286,7 +302,7 @@ export function initCatalogFilters(): void {
     };
 
     const apply = (updateUrl = true) => {
-        if (!entries.length) return;
+        if (signal.aborted || !entries.length) return;
 
         for (const entry of entries) {
             entry.data.order = entry.order;
@@ -352,7 +368,7 @@ export function initCatalogFilters(): void {
         filters.query = search.value;
         resetPage();
         schedule();
-    });
+    }, { signal });
 
     root.addEventListener('dropdown:change', (event) => {
         const detail = (event as CustomEvent<{ name?: string; value?: string }>).detail;
@@ -394,7 +410,7 @@ export function initCatalogFilters(): void {
 
         resetPage();
         apply();
-    });
+    }, { signal });
 
     for (const button of sideButtons) {
         button.addEventListener('click', () => {
@@ -402,7 +418,7 @@ export function initCatalogFilters(): void {
             resetPage();
             reflect();
             apply();
-        });
+        }, { signal });
     }
 
     reset?.addEventListener('click', () => {
@@ -410,26 +426,26 @@ export function initCatalogFilters(): void {
         resetPage();
         reflect();
         apply();
-    });
+    }, { signal });
 
     for (const button of viewButtons) {
         button.addEventListener('click', () => {
             view = button.dataset.viewBtn === 'list' ? 'list' : 'grid';
             applyView();
             syncUrl();
-        });
+        }, { signal });
     }
 
     pagePrevious?.addEventListener('click', () => {
         if (page <= 1) return;
         page -= 1;
         apply();
-    });
+    }, { signal });
 
     pageNext?.addEventListener('click', () => {
         page += 1;
         apply();
-    });
+    }, { signal });
 
     pageList?.addEventListener('click', (event) => {
         const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-page]');
@@ -437,7 +453,7 @@ export function initCatalogFilters(): void {
 
         page = Number(button.dataset.page) || 1;
         apply();
-    });
+    }, { signal });
 
     // Mobile browsers fire resize when the address bar hides, which changes
     // only the viewport height. Re-rendering the grid then recreates every
@@ -450,13 +466,15 @@ export function initCatalogFilters(): void {
 
         window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(() => {
+            if (signal.aborted) return;
+
             const nextLayout = layoutSignature();
             if (nextLayout === currentLayout) return;
             currentLayout = nextLayout;
             applyView();
             apply(false);
         }, 150);
-    });
+    }, { signal });
 
     window.addEventListener('popstate', () => {
         const nextParams = new URLSearchParams(window.location.search);
@@ -471,7 +489,7 @@ export function initCatalogFilters(): void {
         normalizeFilters();
         reflect();
         apply(false);
-    });
+    }, { signal });
 
     applyView();
     normalizeFilters();
@@ -496,7 +514,10 @@ export function initCatalogFilters(): void {
             return response.json() as Promise<{ items?: CatalogItem[] }>;
         })
         .then(async (payload) => {
-            t = createDictionaryTranslator(await dictionaryPromise);
+            const dictionary = await dictionaryPromise;
+            if (signal.aborted) return;
+
+            t = createDictionaryTranslator(dictionary);
             entries = (payload.items ?? []).map((item, index) => toEntry(item, index, t));
             entryFor = new Map(entries.map((entry) => [entry.data, entry]));
             normalizeFilters();
@@ -504,6 +525,8 @@ export function initCatalogFilters(): void {
             apply(false);
         })
         .catch((error) => {
+            if (signal.aborted) return;
+
             console.warn('Could not load the catalog index', error);
             if (status) {
                 status.textContent = root.dataset.errorTemplate ?? '';
@@ -511,8 +534,12 @@ export function initCatalogFilters(): void {
             }
         })
         .finally(() => {
+            if (signal.aborted) return;
+
             grid.setAttribute('aria-busy', 'false');
             window.requestAnimationFrame(() => {
+                if (signal.aborted) return;
+
                 applyView();
                 reflect();
             });

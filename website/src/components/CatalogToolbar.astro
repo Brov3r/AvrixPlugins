@@ -187,6 +187,7 @@ const sortOptions = [
 
 <script>
     import { initCatalogFilters } from '../lib/catalog-client';
+    import { onPageLoad } from '../lib/page-load';
 
-    initCatalogFilters();
+    onPageLoad('catalog-filters', () => initCatalogFilters());
 </script>

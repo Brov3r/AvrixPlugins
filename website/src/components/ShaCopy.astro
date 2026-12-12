@@ -31,27 +31,34 @@ const t = createTranslator(lang);
 </button>
 
 <script>
-    const buttons = document.querySelectorAll<HTMLButtonElement>('[data-sha-copy]');
+    const resetTimers = new WeakMap<HTMLButtonElement, number>();
 
-    for (const button of buttons) {
+    document.addEventListener('click', async (event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+
+        const button = target.closest<HTMLButtonElement>('[data-sha-copy]');
+        const value = button?.dataset.sha;
+        if (!button || !value) return;
+
+        try {
+            await navigator.clipboard.writeText(value);
+        } catch (error) {
+            console.warn('Could not copy the SHA-256 checksum', error);
+            return;
+        }
+
         const label = button.querySelector<HTMLElement>('[data-sha-label]');
+        button.dataset.copied = 'true';
+        if (label) label.textContent = button.dataset.copiedLabel ?? 'Copied';
 
-        button.addEventListener('click', async () => {
-            const value = button.dataset.sha;
-            if (!value) return;
+        window.clearTimeout(resetTimers.get(button));
+        const timer = window.setTimeout(() => {
+            delete button.dataset.copied;
+            if (label) label.textContent = button.dataset.copyLabel ?? '';
+            resetTimers.delete(button);
+        }, 1600);
 
-            try {
-                await navigator.clipboard.writeText(value);
-                button.dataset.copied = 'true';
-                if (label) label.textContent = button.dataset.copiedLabel ?? 'Copied';
-
-                window.setTimeout(() => {
-                    delete button.dataset.copied;
-                    if (label) label.textContent = button.dataset.copyLabel ?? '';
-                }, 1600);
-            } catch (error) {
-                console.warn('Could not copy the SHA-256 checksum', error);
-            }
-        });
-    }
+        resetTimers.set(button, timer);
+    });
 </script>

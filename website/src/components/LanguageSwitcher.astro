@@ -52,11 +52,10 @@ const t = createTranslator(lang);
 </details>
 
 <script>
-    const menus = document.querySelectorAll<HTMLDetailsElement>('[data-lang-menu]');
+    document.addEventListener('click', (event) => {
+        const target = event.target;
 
-    for (const menu of menus) {
-        menu.addEventListener('click', (event) => {
-            const target = event.target as HTMLElement;
+        if (target instanceof Element) {
             const link = target.closest<HTMLAnchorElement>('[data-lang-link]');
 
             if (link) {
@@ -66,14 +65,18 @@ const t = createTranslator(lang);
                     // The link still works when storage is unavailable.
                 }
             }
-        });
+        }
 
-        document.addEventListener('click', (event) => {
-            if (!menu.contains(event.target as Node)) menu.open = false;
-        });
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-lang-menu]')) {
+            if (target instanceof Node && !menu.contains(target)) menu.open = false;
+        }
+    });
 
-        document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape') menu.open = false;
-        });
-    }
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+
+        for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-lang-menu]')) {
+            menu.open = false;
+        }
+    });
 </script>

@@ -582,6 +582,7 @@ const jsonLd = [
 
 <script>
     import { localizeRelativeDates } from '../lib/relative-date';
+    import { onPageLoad } from '../lib/page-load';
 
-    localizeRelativeDates(document);
+    onPageLoad('relative-dates', () => localizeRelativeDates(document));
 </script>

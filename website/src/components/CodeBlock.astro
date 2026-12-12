@@ -52,42 +52,47 @@ const highlighted = await codeToHtml(value, {
 </style>
 
 <script>
-    const buttons = document.querySelectorAll<HTMLButtonElement>('[data-code-copy]');
+    const resetTimers = new WeakMap<HTMLButtonElement, number>();
 
-    for (const button of buttons) {
-        let resetTimer = 0;
+    document.addEventListener('click', async (event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
 
-        button.addEventListener('click', async () => {
-            const code = button.dataset.code ?? '';
+        const button = target.closest<HTMLButtonElement>('[data-code-copy]');
+        if (!button) return;
 
-            try {
-                await navigator.clipboard.writeText(code);
-            } catch (error) {
-                console.warn('Could not copy the code block', error);
-                return;
-            }
+        const code = button.dataset.code ?? '';
 
-            const label = button.querySelector<HTMLElement>('[data-code-label]');
-            const copyIcon = button.querySelector<HTMLElement>('[data-code-icon="copy"]');
-            const checkIcon = button.querySelector<HTMLElement>('[data-code-icon="check"]');
-            const copiedText = button.querySelector<HTMLElement>('[data-code-text]');
+        try {
+            await navigator.clipboard.writeText(code);
+        } catch (error) {
+            console.warn('Could not copy the code block', error);
+            return;
+        }
 
-            if (label) label.textContent = button.dataset.copiedLabel ?? '';
-            copyIcon?.classList.add('hidden');
-            checkIcon?.classList.remove('hidden');
-            copiedText?.classList.remove('hidden');
-            button.setAttribute('aria-label', button.dataset.copiedLabel ?? '');
-            button.dataset.copied = 'true';
+        const label = button.querySelector<HTMLElement>('[data-code-label]');
+        const copyIcon = button.querySelector<HTMLElement>('[data-code-icon="copy"]');
+        const checkIcon = button.querySelector<HTMLElement>('[data-code-icon="check"]');
+        const copiedText = button.querySelector<HTMLElement>('[data-code-text]');
 
-            window.clearTimeout(resetTimer);
-            resetTimer = window.setTimeout(() => {
-                if (label) label.textContent = button.dataset.copyLabel ?? '';
-                copyIcon?.classList.remove('hidden');
-                checkIcon?.classList.add('hidden');
-                copiedText?.classList.add('hidden');
-                button.setAttribute('aria-label', button.dataset.copyLabel ?? '');
-                delete button.dataset.copied;
-            }, 1600);
-        });
-    }
+        if (label) label.textContent = button.dataset.copiedLabel ?? '';
+        copyIcon?.classList.add('hidden');
+        checkIcon?.classList.remove('hidden');
+        copiedText?.classList.remove('hidden');
+        button.setAttribute('aria-label', button.dataset.copiedLabel ?? '');
+        button.dataset.copied = 'true';
+
+        window.clearTimeout(resetTimers.get(button));
+        const timer = window.setTimeout(() => {
+            if (label) label.textContent = button.dataset.copyLabel ?? '';
+            copyIcon?.classList.remove('hidden');
+            checkIcon?.classList.add('hidden');
+            copiedText?.classList.add('hidden');
+            button.setAttribute('aria-label', button.dataset.copyLabel ?? '');
+            delete button.dataset.copied;
+            resetTimers.delete(button);
+        }, 1600);
+
+        resetTimers.set(button, timer);
+    });
 </script>

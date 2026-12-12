@@ -22,6 +22,7 @@ const t = createTranslator(lang);
 
 <script>
     import { hydrateFreshnessBadges } from '../lib/freshness-badge';
+    import { onPageLoad } from '../lib/page-load';
 
-    hydrateFreshnessBadges();
+    onPageLoad('freshness-badges', () => hydrateFreshnessBadges());
 </script>

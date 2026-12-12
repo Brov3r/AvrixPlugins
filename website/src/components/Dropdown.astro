@@ -91,35 +91,35 @@ const selected = options.find((option) => option.value === value) ?? options[0];
 </div>
 
 <script>
-    const roots = document.querySelectorAll<HTMLElement>('[data-dropdown]');
-
-    for (const root of roots) {
+    const setValue = (root: HTMLElement, value: string) => {
         const details = root.querySelector<HTMLDetailsElement>('[data-dropdown-details]');
         const label = root.querySelector<HTMLElement>('[data-dropdown-label]');
         const options = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-dropdown-option]'));
+        const option = options.find((item) => item.dataset.value === value) ?? options[0];
+        if (!option) return;
 
-        const setValue = (value: string) => {
-            const option = options.find((item) => item.dataset.value === value) ?? options[0];
-            if (!option) return;
+        root.dataset.dropdownValue = option.dataset.value ?? value;
+        if (label) label.textContent = option.dataset.label ?? option.textContent?.trim() ?? '';
 
-            root.dataset.dropdownValue = option.dataset.value ?? value;
-            if (label) label.textContent = option.dataset.label ?? option.textContent?.trim() ?? '';
+        for (const item of options) {
+            const active = item === option;
+            item.setAttribute('aria-selected', String(active));
+            const check = item.querySelector<HTMLElement>('[data-dropdown-check]');
+            if (check) check.hidden = !active;
+        }
 
-            for (const item of options) {
-                const active = item === option;
-                item.setAttribute('aria-selected', String(active));
-                const check = item.querySelector<HTMLElement>('[data-dropdown-check]');
-                if (check) check.hidden = !active;
-            }
+        if (details) details.open = false;
+    };
 
-            if (details) details.open = false;
-        };
+    document.addEventListener('click', (event) => {
+        const target = event.target;
 
-        setValue(root.dataset.dropdownValue ?? '');
+        if (target instanceof Element) {
+            const option = target.closest<HTMLButtonElement>('[data-dropdown-option]');
+            const root = option?.closest<HTMLElement>('[data-dropdown]');
 
-        for (const option of options) {
-            option.addEventListener('click', () => {
-                setValue(option.dataset.value ?? '');
+            if (option && root) {
+                setValue(root, option.dataset.value ?? '');
                 root.dispatchEvent(new CustomEvent('dropdown:change', {
                     bubbles: true,
                     detail: {
@@ -127,20 +127,30 @@ const selected = options.find((option) => option.value === value) ?? options[0];
                         value: root.dataset.dropdownValue
                     }
                 }));
-            });
+                return;
+            }
         }
 
-        root.addEventListener('dropdown:set', (event) => {
-            const detail = (event as CustomEvent<{ value?: string }>).detail;
-            if (detail?.value) setValue(detail.value);
-        });
+        for (const details of document.querySelectorAll<HTMLDetailsElement>('[data-dropdown-details]')) {
+            const root = details.closest<HTMLElement>('[data-dropdown]');
+            if (root && target instanceof Node && !root.contains(target)) details.open = false;
+        }
+    });
 
-        document.addEventListener('click', (event) => {
-            if (details && !root.contains(event.target as Node)) details.open = false;
-        });
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
 
-        document.addEventListener('keydown', (event) => {
-            if (details && event.key === 'Escape') details.open = false;
-        });
-    }
+        for (const details of document.querySelectorAll<HTMLDetailsElement>('[data-dropdown-details]')) {
+            details.open = false;
+        }
+    });
+
+    document.addEventListener('dropdown:set', (event) => {
+        const detail = (event as CustomEvent<{ value?: string }>).detail;
+        const root = event.target instanceof Element
+            ? event.target.closest<HTMLElement>('[data-dropdown]')
+            : null;
+
+        if (root && detail?.value) setValue(root, detail.value);
+    });
 </script>

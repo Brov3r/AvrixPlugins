@@ -43,10 +43,6 @@
         text-rendering: optimizeLegibility;
     }
 
-    main {
-        animation: fade-in 0.25s ease both;
-    }
-
     *,
     *::before,
     *::after {
@@ -775,5 +771,10 @@ body.lightbox-open {
     .card:hover,
     .shot:hover {
         transform: none !important;
+    }
+
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+        animation: none !important;
     }
 }
