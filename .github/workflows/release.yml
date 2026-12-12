@@ -1,0 +1,230 @@
+name: Release plugin
+
+on:
+  push:
+    tags:
+      - '*/v[0-9]+.[0-9]+.[0-9]+*'
+      - '!avrix-example/v*'
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  build:
+    if: github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      plugin-jar: ${{ steps.package.outputs.plugin-jar }}
+      notes-base64: ${{ steps.resolve.outputs.notes-base64 }}
+    steps:
+      - name: Checkout tagged revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the tagged revision to be in main
+        shell: bash
+        run: |
+          if ! git show-ref --verify --quiet refs/remotes/origin/main; then
+            echo 'Cannot release: origin/main was not fetched.' >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo 'Cannot release: the tagged revision is outside the history of origin/main.' >&2
+            exit 1
+          fi
+
+      - name: Resolve plugin and prepare release notes
+        id: resolve
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          export LC_ALL=C
+          number='(0|[1-9][0-9]*)'
+          identifier='[0-9A-Za-z-]+'
+          prerelease="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          semver="$number\\.$number\\.$number(-$prerelease(\\.$prerelease)*)?(\\+$identifier(\\.$identifier)*)?"
+          if [[ ! $RELEASE_TAG =~ ^[a-z0-9]+(-[a-z0-9]+)*/v($semver)$ || ${RELEASE_TAG%%/*} == avrix-example ]]; then
+            echo 'Expected a publishable plugin tag in the form <plugin>/v<semver>.' >&2
+            exit 1
+          fi
+          plugin=${RELEASE_TAG%%/*}
+          version=${RELEASE_TAG#*/v}
+
+          # Match the module discovery in settings.gradle.
+          modules=()
+          for side in avrix-both avrix-client avrix-server; do
+            if [[ -f "$side/$plugin/build.gradle" ]]; then
+              modules+=("$side/$plugin")
+            fi
+          done
+          if (( ${#modules[@]} != 1 )); then
+            echo 'The release tag must match exactly one plugin module.' >&2
+            exit 1
+          fi
+          module_dir=${modules[0]}
+          if [[ -L ${module_dir%%/*} || -L $module_dir || -L $module_dir/build.gradle ]]; then
+            echo 'The plugin module must be a regular repository directory.' >&2
+            exit 1
+          fi
+          printf 'MODULE_DIR=%s\nRELEASE_VERSION=%s\n' "$module_dir" "$version" >> "$GITHUB_ENV"
+
+          matches=()
+          tags=$(git tag --merged HEAD --list "$plugin/v*")
+          while IFS= read -r candidate; do
+            if [[ $candidate != "$RELEASE_TAG" && ${candidate#"$plugin/v"} =~ ^$semver$ ]]; then
+              matches+=("--match=$candidate")
+            fi
+          done <<< "$tags"
+
+          range=HEAD
+          heading='## Changes'
+          if (( ${#matches[@]} > 0 )); then
+            previous=$(git describe --tags --abbrev=0 --candidates="${#matches[@]}" "${matches[@]}" HEAD)
+            range="refs/tags/$previous..HEAD"
+            heading="## Changes since $previous"
+          fi
+          changes=$(git log --max-count=20 --format='- %s (%h)' "$range" -- "$module_dir/")
+          notes=$(printf '%s\n\n%s\n' "$heading" "${changes:-No commits changed this plugin in this range.}" | base64 -w 0)
+          printf 'notes-base64=%s\n' "$notes" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Project Zomboid
+        uses: ./.github/actions/setup-project-zomboid
+        with:
+          cache-key: ${{ secrets.PZ_CACHE_KEY }}
+
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+          key: gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/**', '**/*.gradle', '**/gradle.properties') }}
+          restore-keys: gradle-deps-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Check version and package plugin
+        id: package
+        shell: bash
+        run: |
+          project_path=":${MODULE_DIR//\//:}"
+          properties=$(bash ./gradlew --no-daemon --quiet --console=plain "$project_path:properties")
+          if ! grep -Fxq "path: $project_path" <<< "$properties" \
+            || ! grep -Fxq "version: $RELEASE_VERSION" <<< "$properties"; then
+            echo 'The Gradle project path or version does not match the release tag.' >&2
+            exit 1
+          fi
+          bash ./gradlew --no-daemon "$project_path:check" "$project_path:shadowJar" "$project_path:sourcesJar"
+
+          export LC_ALL=C
+          if [[ -L ${MODULE_DIR%%/*} || -L $MODULE_DIR || -L $MODULE_DIR/build || -L $MODULE_DIR/build/libs ]]; then
+            echo 'The plugin output must be inside the module directory.' >&2
+            exit 1
+          fi
+          cd "$MODULE_DIR/build/libs"
+          shopt -s nullglob
+          jars=(*-"$RELEASE_VERSION".jar)
+          sources=(*-"$RELEASE_VERSION"-sources.jar)
+          if (( ${#jars[@]} != 1 || ${#sources[@]} != 1 )); then
+            echo 'Expected exactly one plugin JAR and one sources JAR for this version.' >&2
+            exit 1
+          fi
+          plugin_jar=${jars[0]}
+          sources_jar=${sources[0]}
+          archive_base=${plugin_jar%"-$RELEASE_VERSION.jar"}
+          if [[ ${archive_base,,} != "${MODULE_DIR##*/}" || $sources_jar != "${plugin_jar%.jar}-sources.jar" \
+            || ! -f $plugin_jar || ! -s $plugin_jar || -L $plugin_jar \
+            || ! -f $sources_jar || ! -s $sources_jar || -L $sources_jar ]]; then
+            echo 'Expected a matching pair of regular plugin and sources JARs.' >&2
+            exit 1
+          fi
+          stage_dir=$(mktemp -d "$RUNNER_TEMP/plugin-release.XXXXXXXX")
+          cp -- "$plugin_jar" "$sources_jar" "$stage_dir/"
+          cd "$stage_dir"
+          sha256sum -- "$plugin_jar" "$sources_jar" > SHA256SUMS.txt
+          printf 'stage-dir=%s\nplugin-jar=%s\nsources-jar=%s\n' \
+            "$stage_dir" "$plugin_jar" "$sources_jar" >> "$GITHUB_OUTPUT"
+
+      - name: Stage release files
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-release-${{ github.run_attempt }}
+          path: |
+            ${{ steps.package.outputs.stage-dir }}/${{ steps.package.outputs.plugin-jar }}
+            ${{ steps.package.outputs.stage-dir }}/${{ steps.package.outputs.sources-jar }}
+            ${{ steps.package.outputs.stage-dir }}/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/plugin-release
+
+      - name: Verify release files
+        shell: bash
+        working-directory: ${{ runner.temp }}/plugin-release
+        env:
+          PLUGIN_JAR: ${{ needs.build.outputs.plugin-jar }}
+          RELEASE_NOTES_BASE64: ${{ needs.build.outputs.notes-base64 }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          export LC_ALL=C
+          version=${RELEASE_TAG#*/v}
+          plugin=${RELEASE_TAG%%/*}
+          archive_base=${PLUGIN_JAR%"-$version.jar"}
+          sources_jar=${PLUGIN_JAR%.jar}-sources.jar
+          shopt -s nullglob dotglob
+          files=(*)
+          if (( ${#files[@]} != 3 )) || [[ $PLUGIN_JAR != *-"$version".jar || ${archive_base,,} != "$plugin" ]]; then
+            echo 'Unexpected files in the release artifact.' >&2
+            exit 1
+          fi
+          for file in "$PLUGIN_JAR" "$sources_jar" SHA256SUMS.txt; do
+            if [[ ! -f $file || ! -s $file || -L $file ]]; then
+              echo 'A required release file is missing or is not a regular file.' >&2
+              exit 1
+            fi
+          done
+          sha256sum -- "$PLUGIN_JAR" "$sources_jar" | cmp -s -- SHA256SUMS.txt -
+          printf '%s' "$RELEASE_NOTES_BASE64" | base64 --decode > "$RUNNER_TEMP/RELEASE_NOTES.md"
+          test -s "$RUNNER_TEMP/RELEASE_NOTES.md"
+
+      - name: Publish GitHub release
+        shell: bash
+        working-directory: ${{ runner.temp }}/plugin-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGIN_JAR: ${{ needs.build.outputs.plugin-jar }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'A release already exists for this tag.' >&2
+            exit 1
+          fi
+
+          flags=()
+          version=${RELEASE_TAG#*/v}
+          if [[ ${version%%+*} == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" "${flags[@]}" \
+            -- "$RELEASE_TAG" "./$PLUGIN_JAR" "./${PLUGIN_JAR%.jar}-sources.jar" ./SHA256SUMS.txt
