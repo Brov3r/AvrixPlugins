@@ -165,7 +165,7 @@ export function renderPluginCard(
         </span>
 
         <div class="card__title min-w-0 flex-1">
-            <h3 class="card__name truncate text-[1.05rem] font-bold tracking-tight">
+            <h3 class="card__name truncate text-[1.05rem] font-bold leading-snug tracking-tight">
                 <a class="after:absolute after:inset-0 after:content-['']" href="${esc(href)}">${esc(plugin.name)}</a>
             </h3>
             <div class="card__badges mt-1.5 flex flex-wrap gap-1.5">
