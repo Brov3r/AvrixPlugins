@@ -13,9 +13,9 @@ export const DEFAULT_SOURCES = [
  * @returns {{owner: string, name: string}|null} repository or null
  */
 export function repoFromSlug(slug) {
-    const parts = String(slug ?? '').split('/').filter(Boolean);
-    if (parts.length !== 2) return null;
-    return { owner: parts[0], name: parts[1] };
+    const match = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})$/.exec(String(slug ?? '').trim());
+    if (!match || match[1].endsWith('-') || match[2] === '.' || match[2] === '..') return null;
+    return { owner: match[1], name: match[2] };
 }
 
 function uniqueRepos(slugs) {

@@ -1,8 +1,8 @@
 /**
  * Loads plugin metadata and README documentation.
  *
- * The site has no build step, so descriptions and dependency constraints are
- * read from the repository at runtime. README parsing lives in readme.js.
+ * Release metadata is read at its tag, while unreleased modules use HEAD.
+ * README parsing lives in readme.js.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 import { rawUrl } from './config.js';
 import { parseReadme } from './readme.js';
-import { colorForKey } from './util.js';
+import { colorForKey, norm } from './util.js';
 
 const ICON_CANDIDATES = [
     'src/main/resources/icon.png',
@@ -41,9 +41,10 @@ const IMAGE_FILE = /\.(?:png|jpe?g|webp|svg)$/i;
  * @param {{owner: string, name: string}} repo repository that hosts the plugin
  * @param {string} source plugin module path, empty for the repository root
  * @param {Array<string>} paths repository blob paths
+ * @param {string} ref repository revision
  * @returns {string} raw icon URL or an empty string
  */
-export function resolveIcon(repo, source, paths = []) {
+export function resolveIcon(repo, source, paths = [], ref = 'HEAD') {
     const base = source ? `${source}/` : '';
     const files = new Map();
 
@@ -55,7 +56,7 @@ export function resolveIcon(repo, source, paths = []) {
 
     for (const name of ICON_CANDIDATES) {
         const match = files.get(`${base}${name}`.toLowerCase());
-        if (match) return rawUrl(repo, match);
+        if (match) return rawUrl(repo, match, ref);
     }
 
     return '';
@@ -102,6 +103,8 @@ export function parseMetadata(text) {
                 }
             } else if (section === 'authors') {
                 metadata.authors = [];
+            } else if (section === 'readmePath') {
+                metadata.readmePath = '';
             }
             continue;
         }
@@ -141,9 +144,44 @@ function metadataPathFor(plugin) {
     return plugin.metadataPath || `${base}src/main/resources/metadata.yml`;
 }
 
+function repositoryPath(path, base = '') {
+    if (typeof path !== 'string' || typeof base !== 'string') return null;
+    const value = path.trim();
+    if (!value || /[\\:\u0000-\u001f\u007f]/.test(value) || value.startsWith('/')) return null;
+    if (/[\\:\u0000-\u001f\u007f]/.test(base) || base.startsWith('/')) return null;
+
+    const parts = [];
+    for (const part of `${base ? `${base}/` : ''}${value}`.split('/')) {
+        if (!part || part === '.') continue;
+        if (part === '..') {
+            if (!parts.length) return null;
+            parts.pop();
+        } else {
+            parts.push(part);
+        }
+    }
+    return parts.length ? parts.join('/') : null;
+}
+
 function readmePathFor(plugin) {
-    const base = plugin.source ? `${plugin.source}/` : '';
-    return plugin.readmePath || `${base}README.md`;
+    // Explicit catalog paths have always been relative to the repository root.
+    if (plugin.readmePath !== undefined) return repositoryPath(plugin.readmePath);
+    const source = plugin.source ?? '';
+    if (plugin.metadata?.readmePath !== undefined) {
+        return repositoryPath(plugin.metadata.readmePath, source);
+    }
+    return repositoryPath('README.md', source);
+}
+
+function mediaPath(source, value, readmePath) {
+    const path = String(value ?? '').trim();
+    if (!path || path.startsWith('//')) return null;
+    const base = typeof readmePath === 'string'
+        ? readmePath.split('/').slice(0, -1).join('/')
+        : source || '';
+    return path.startsWith('/')
+        ? repositoryPath(path.slice(1))
+        : repositoryPath(path, base);
 }
 
 function categoriesPathFor(plugin) {
@@ -173,16 +211,16 @@ function repositoryKey(repo) {
     return `${repo.owner}/${repo.name}`.toLowerCase();
 }
 
-async function fetchCategories(repo, plugin) {
+async function fetchCategories(repo, plugin, ref) {
     const localRoot = process.env.AVRIX_LOCAL_REPO_ROOT;
     const currentRepo = process.env.AVRIX_CURRENT_REPO;
 
-    if (localRoot && currentRepo && repositoryKey(repo) === currentRepo.toLowerCase()) {
+    if (ref === 'HEAD' && localRoot && currentRepo && repositoryKey(repo) === currentRepo.toLowerCase()) {
         const path = join(localRoot, plugin.source || '', 'categories.txt');
         if (existsSync(path)) return readFileSync(path, 'utf8');
     }
 
-    return fetchText(rawUrl(repo, categoriesPathFor(plugin)));
+    return fetchText(rawUrl(repo, categoriesPathFor(plugin), ref));
 }
 
 /**
@@ -202,15 +240,13 @@ export function sideFromEnvironment(value) {
  *
  * @param {string} source plugin module path
  * @param {Array<string>} images image paths from the README
+ * @param {string|null} [readmePath] resolved README path, relative to the repository root
  * @returns {Array<string>} repository-relative image paths
  */
-export function resolveImages(source, images) {
-    const base = source ? `${source}/` : '';
-
+export function resolveImages(source, images, readmePath) {
     return (Array.isArray(images) ? images : [])
-        .map((image) => String(image ?? '').trim().replace(/^\.\//, ''))
-        .filter((image) => image && !image.startsWith('..') && !/^[a-z]+:/i.test(image))
-        .map((image) => (image.startsWith('/') ? image.slice(1) : `${base}${image}`));
+        .map((image) => mediaPath(source, image, readmePath))
+        .filter(Boolean);
 }
 
 /**
@@ -219,20 +255,18 @@ export function resolveImages(source, images) {
  *
  * @param {string} source plugin module path
  * @param {Array<string>} videos video paths from the README
+ * @param {string|null} [readmePath] resolved README path, relative to the repository root
  * @returns {Array<string>} repository-relative paths and absolute URLs
  */
-export function resolveVideos(source, videos) {
-    const base = source ? `${source}/` : '';
-
+export function resolveVideos(source, videos, readmePath) {
     return (Array.isArray(videos) ? videos : [])
-        .map((video) => String(video ?? '').trim().replace(/^\.\//, ''))
-        .filter((video) => video && !video.startsWith('..'))
+        .map((video) => String(video ?? '').trim())
         .filter((video) => /\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(video))
-        .filter((video) => !/^[a-z][a-z0-9+.-]*:/i.test(video) || /^https?:\/\//i.test(video))
         .map((video) => {
             if (/^https?:\/\//i.test(video)) return video;
-            return video.startsWith('/') ? video.slice(1) : `${base}${video}`;
-        });
+            return mediaPath(source, video, readmePath);
+        })
+        .filter(Boolean);
 }
 
 /**
@@ -248,6 +282,7 @@ export function applyPluginInfo(plugin, info) {
     if (Object.keys(metadata).length) plugin.metadata = metadata;
     if (metadata.name) plugin.name = metadata.name;
     if (info.icon) plugin.icon = info.icon;
+    if (info.readmePath !== undefined) plugin.readmePath = info.readmePath;
 
     plugin.side = sideFromEnvironment(metadata.environment)
         || (/^avrix-both\//.test(String(info.source || plugin.source || '')) ? 'both' : '')
@@ -257,14 +292,31 @@ export function applyPluginInfo(plugin, info) {
     plugin.color = colorForKey(plugin.id);
 
     if (info.images?.length) {
-        plugin.images = resolveImages(info.source || plugin.source, info.images);
+        plugin.images = resolveImages(info.source ?? plugin.source, info.images, info.readmePath);
     }
     if (info.videos?.length) {
-        plugin.videos = resolveVideos(info.source || plugin.source, info.videos);
+        plugin.videos = resolveVideos(info.source ?? plugin.source, info.videos, info.readmePath);
     }
     if (info.categories?.length) {
         plugin.categories = info.categories;
     }
+}
+
+/**
+ * Removes unverified compatibility without discarding descriptive catalog data.
+ *
+ * @param {object} plugin plugin whose release metadata could not be verified
+ * @returns {object} copy with explicitly unknown release compatibility
+ */
+export function withoutReleaseMetadata(plugin) {
+    return {
+        ...plugin,
+        side: 'other',
+        metadata: null,
+        metadataRef: null,
+        requirements: null,
+        info: plugin.info ? { ...plugin.info, metadata: null } : undefined
+    };
 }
 
 /**
@@ -273,19 +325,51 @@ export function applyPluginInfo(plugin, info) {
  *
  * @param {{owner: string, name: string}} repo repository to inspect
  * @param {string} id plugin identifier
+ * @param {{ref?: string}} options repository revision
  * @returns {Promise<string|null>} module path or null
  */
-export async function findPluginSource(repo, id) {
+export async function findPluginSource(repo, id, { ref = 'HEAD' } = {}) {
     const key = String(id ?? '').trim();
     if (!key) return null;
 
     const candidates = ['', `avrix-client/${key}`, `avrix-server/${key}`, `avrix-both/${key}`, key];
     for (const source of candidates) {
-        const text = await fetchText(rawUrl(repo, metadataPathFor({ source })));
-        if (text) return source;
+        const text = await fetchText(rawUrl(repo, metadataPathFor({ source }), ref));
+        if (text && norm(parseMetadata(text).id) === norm(key)) return source;
     }
 
     return null;
+}
+
+/**
+ * Fetches a module's metadata at a specific revision without loading its README.
+ *
+ * @param {{owner: string, name: string}} repo repository that hosts the plugin
+ * @param {object} plugin plugin identity and optional source path
+ * @param {{ref?: string}} options repository revision
+ * @returns {Promise<{source: string, metadata: object|null}|null>} metadata and resolved module path
+ */
+export async function fetchPluginMetadata(repo, plugin, { ref = 'HEAD' } = {}) {
+    const source = plugin.source ?? await findPluginSource(repo, plugin.id || plugin.name, { ref });
+    if (source == null) return null;
+    const text = await fetchText(rawUrl(repo, metadataPathFor({ ...plugin, source }), ref));
+    return { source, metadata: text ? parseMetadata(text) : null };
+}
+
+/**
+ * Reads only the author's configured README, without locale-specific fallbacks.
+ * Explicit plugin paths are repository-relative; metadata paths are module-relative.
+ * Invalid paths produce empty documentation without requesting another file.
+ *
+ * @param {{owner: string, name: string}} repo repository that hosts the README
+ * @param {object} plugin plugin source, optional repository-relative readmePath and metadata
+ * @param {{ref?: string}} options repository revision
+ * @returns {Promise<object>} original README introduction, sections, media and resolved readmePath
+ */
+export async function fetchPluginReadme(repo, plugin, { ref = 'HEAD' } = {}) {
+    const readmePath = readmePathFor(plugin);
+    const markdown = readmePath ? await fetchText(rawUrl(repo, readmePath, ref)) : '';
+    return { ...parseReadme(markdown), readmePath };
 }
 
 /**
@@ -294,30 +378,30 @@ export async function findPluginSource(repo, id) {
  * @param {{owner: string, name: string}} repo repository that hosts the plugin
  * @param {object} plugin plugin entry; the source path is resolved when absent
  * @param {Array<string>} paths repository blob paths used for icon detection
- * @returns {Promise<{source: string, metadata: object|null, icon: string, intro: string, sections: Array<object>, images: Array<string>, videos: Array<string>, categories: Array<string>}|null>}
+ * @param {{ref?: string}} options repository revision
+ * @returns {Promise<{source: string, metadata: object|null, icon: string, readmePath: string|null, intro: string, sections: Array<object>, images: Array<string>, videos: Array<string>, categories: Array<string>}|null>}
  *     parsed documentation or null for plugins without a source
  */
-export async function fetchPluginInfo(repo, plugin, paths = []) {
+export async function fetchPluginInfo(repo, plugin, paths = [], { ref = 'HEAD' } = {}) {
     if (!plugin) return null;
 
     if (plugin.source == null) {
-        plugin.source = await findPluginSource(repo, plugin.id || plugin.name);
+        plugin.source = await findPluginSource(repo, plugin.id || plugin.name, { ref });
     }
     if (plugin.source == null) return null;
 
-    const [metadataText, readmeText, categoriesText] = await Promise.all([
-        fetchText(rawUrl(repo, metadataPathFor(plugin))),
-        fetchText(rawUrl(repo, readmePathFor(plugin))),
-        fetchCategories(repo, plugin)
-    ]);
-
+    const metadataText = await fetchText(rawUrl(repo, metadataPathFor(plugin), ref));
     const metadata = metadataText ? parseMetadata(metadataText) : null;
+    const [readme, categoriesText] = await Promise.all([
+        fetchPluginReadme(repo, { ...plugin, metadata }, { ref }),
+        fetchCategories(repo, plugin, ref)
+    ]);
 
     return {
         source: plugin.source,
         metadata,
-        icon: resolveIcon(repo, plugin.source, paths),
-        ...parseReadme(readmeText),
+        icon: resolveIcon(repo, plugin.source, paths, ref),
+        ...readme,
         categories: parseCategories(categoriesText)
     };
 }

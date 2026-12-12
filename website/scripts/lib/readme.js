@@ -6,56 +6,38 @@
  * tables, code blocks and inline formatting without special cases.
  */
 
-const SKIP_SECTIONS = new Set([
-    'quick start',
-    'installation',
-    'install',
-    'setup',
-    'build',
-    'tests',
-    'test',
-    'dependencies',
-    'demo',
-    'screenshots',
-    'license',
-    'support',
-    'requirements'
-]);
-
-function normalizeTitle(value) {
-    return String(value ?? '')
-        .toLowerCase()
-        .replace(/[^a-z0-9 ]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+function trimBlankLines(lines) {
+    let start = 0;
+    let end = lines.length;
+    while (start < end && !lines[start].trim()) start += 1;
+    while (end > start && !lines[end - 1].trim()) end -= 1;
+    return lines.slice(start, end).join('\n');
 }
 
-function cleanInline(value) {
-    return String(value ?? '')
-        .replace(/<!--[\s\S]*?-->/g, ' ')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/!\[[^\]]*]\([^)]*\)/g, ' ')
-        .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
-        .replace(/[*_`~]/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
+function fenceAfter(line, fence) {
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) return fence;
+    if (!fence) return { marker: match[1][0], length: match[1].length };
+    if (match[1][0] === fence.marker && match[1].length >= fence.length && !match[2].trim()) return null;
+    return fence;
 }
 
 function extractIntro(lines) {
-    const blocks = lines.join('\n').split(/\n\s*\n/);
+    let fence = null;
+    for (let start = 0; start < lines.length; start += 1) {
+        const line = lines[start];
+        const nextFence = fenceAfter(line, fence);
+        const inCode = fence || nextFence;
+        fence = nextFence;
+        if (inCode || !line.trim() || /^(?: {4}|\t)/.test(line)) continue;
+        if (/^(?:#{1,6}\s|[>|]|[-*+]\s|\d+[.)]\s|!\[|\[!\[|<|[-*_]{3,}\s*$)/.test(line.trim())) continue;
 
-    for (const block of blocks) {
-        const blockLines = block.split('\n').map((line) => line.trim()).filter(Boolean);
-        if (!blockLines.length) continue;
-        if (blockLines.some((line) => /^#{1,6}\s/.test(line))) continue;
-        if (blockLines.every((line) => /^<[^>]+>$/.test(line))) continue;
-        if (blockLines.every((line) => /^(!\[|\[!\[)/.test(line))) continue;
-
-        const text = cleanInline(blockLines.join(' '));
-        if (text.length >= 60) return text;
+        let end = start + 1;
+        while (end < lines.length && lines[end].trim()
+            && !/^ {0,3}(?:#{1,6}\s|`{3,}|~{3,})/.test(lines[end])) end += 1;
+        return { text: lines.slice(start, end).join('\n'), start, end };
     }
-
-    return '';
+    return { text: '', start: 0, end: 0 };
 }
 
 function extractImages(markdown) {
@@ -97,51 +79,46 @@ function extractVideos(markdown) {
 /**
  * Parses a README into an introduction and readable sections.
  *
- * Headings inside fenced code blocks are ignored. Boilerplate sections that
- * duplicate the site UI (build, install, license and similar) are removed.
+ * Author wording and Markdown are retained without translation or summaries.
+ * Unsectioned preamble content is retained as a section with an empty title.
+ * Headings inside backtick and tilde code fences do not split sections.
  *
  * @param {string} markdown README contents
  * @returns {{intro: string, sections: Array<{title: string, markdown: string}>, images: Array<string>, videos: Array<string>}}
  *     parsed README data
  */
 export function parseReadme(markdown) {
-    const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
-    const firstSection = lines.findIndex((line) => /^##\s+/.test(line));
-    const intro = extractIntro(firstSection === -1 ? lines : lines.slice(0, firstSection));
-
+    const lines = String(markdown ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+    const preamble = [];
     const sections = [];
     let current = null;
-    let fenced = false;
+    let fence = null;
 
     for (const line of lines) {
-        const trimmed = line.trim();
-
-        if (trimmed.startsWith('```')) {
-            fenced = !fenced;
-            if (current) current.lines.push(line);
-            continue;
-        }
-
-        if (!fenced) {
-            const heading = /^(#{2,6})\s+(.*)$/.exec(trimmed);
-            if (heading && heading[1].length === 2) {
-                current = { title: heading[2].trim(), lines: [] };
+        const nextFence = fenceAfter(line, fence);
+        if (!fence && !nextFence) {
+            const heading = /^ {0,3}##\s+(.*)$/.exec(line);
+            if (heading) {
+                current = { title: heading[1].trim(), lines: [] };
                 sections.push(current);
                 continue;
             }
         }
-
+        fence = nextFence;
         if (current) current.lines.push(line);
+        else preamble.push(line);
     }
 
+    const intro = extractIntro(preamble);
+    const remaining = trimBlankLines([...preamble.slice(0, intro.start), ...preamble.slice(intro.end)]);
+    if (remaining) sections.unshift({ title: '', lines: remaining.split('\n') });
     return {
-        intro,
+        intro: intro.text,
         sections: sections
             .map((section) => ({
                 title: section.title,
-                markdown: section.lines.join('\n').trim()
-            }))
-            .filter((section) => section.markdown && !SKIP_SECTIONS.has(normalizeTitle(section.title))),
+                markdown: trimBlankLines(section.lines)
+            })),
         images: extractImages(markdown),
         videos: extractVideos(markdown)
     };

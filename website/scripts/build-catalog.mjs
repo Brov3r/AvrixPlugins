@@ -3,19 +3,25 @@
  *
  * The script reads data/sources.json, optionally discovers repositories tagged
  * with the configured topic, downloads JARs to compute SHA-256 checksums, and
- * writes data/catalog.json. Astro reads the snapshot at build time, so visitors
+ * writes catalog indexes and per-plugin detail files. Astro reads them at build time, so visitors
  * never need to call the GitHub API directly.
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { CATALOG_CACHE_DIR, installFetchCache, mapLimit } from './lib/cache.js';
+import {
+    CATALOG_CACHE_DIR, CATALOG_SOURCE_CONCURRENCY, hasStaleCatalogData, installFetchCache,
+    isStaleResponse, mapLimit, mapSettledLimit, markCatalogStale
+} from './lib/cache.js';
 import { loadSourceModel, mergeModels } from './lib/catalog-model.js';
 import { AVRIX_REPO } from './lib/config.js';
-import { fetchReleases, latestReleaseWithJar, versionOf } from './lib/github.js';
+import {
+    fetchReleases, isJarAsset, isReleaseAsset, latestReleaseWithJar, topicDiscoveryIncomplete, versionOf
+} from './lib/github.js';
+import { readPreviousSnapshot, recoverSourceModels, verifyCatalogFiles } from './lib/snapshot.js';
 import { repoFromSlug } from './lib/sources.js';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -33,14 +39,13 @@ const token = process.env.GITHUB_TOKEN;
 if (token) {
     const baseFetch = globalThis.fetch;
     globalThis.fetch = (input, init = {}) => {
-        const url = typeof input === 'string' ? input : input.url;
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         if (url.startsWith('https://api.github.com/')) {
+            const headers = new Headers(init.headers || input?.headers);
+            headers.set('Authorization', `Bearer ${token}`);
             init = {
                 ...init,
-                headers: {
-                    ...(init.headers || {}),
-                    Authorization: `Bearer ${token}`
-                }
+                headers
             };
         }
         return baseFetch(input, init);
@@ -49,11 +54,14 @@ if (token) {
 
 installFetchCache(globalThis.fetch);
 
+const previous = await readPreviousSnapshot(dataDir);
 const registry = JSON.parse(await readFile(sourcesPath, 'utf8'));
 const repositorySlugs = [...(registry.sources || [])];
 const topic = registry.discoverTopic;
 const DISCOVER_PAGE_SIZE = 100;
 const DISCOVER_MAX_PAGES = 10;
+let discoveryIncomplete = false;
+const excludedDiscoveries = new Set();
 
 async function discoverTopicRepositories(name) {
     if (!name) return [];
@@ -63,6 +71,8 @@ async function discoverTopicRepositories(name) {
         ? new Set(registry.discoverAllowlist.map((slug) => String(slug).toLowerCase()))
         : null;
     const discovered = [];
+    const observed = new Set();
+    let expectedTotal = null;
 
     try {
         for (let page = 1; page <= DISCOVER_MAX_PAGES; page += 1) {
@@ -77,16 +87,31 @@ async function discoverTopicRepositories(name) {
             );
             if (!response.ok) {
                 console.warn(`Topic discovery failed with ${response.status}`);
+                discoveryIncomplete = true;
                 break;
             }
 
             const data = await response.json();
-            const items = Array.isArray(data.items) ? data.items : [];
+            if (!Array.isArray(data.items)) throw new Error('Unexpected topic discovery payload');
+            const items = data.items;
+            if (Number.isSafeInteger(data.total_count) && data.total_count >= 0) {
+                if (expectedTotal !== null && expectedTotal !== data.total_count) discoveryIncomplete = true;
+                expectedTotal = data.total_count;
+            }
+            if (isStaleResponse(response) || topicDiscoveryIncomplete(data, {
+                page, pageSize: DISCOVER_PAGE_SIZE, maxPages: DISCOVER_MAX_PAGES
+            })) discoveryIncomplete = true;
 
             for (const repo of items) {
-                if (repo.archived || repo.disabled || repo.fork) continue;
-
                 const fullName = String(repo.full_name ?? '');
+                if (!repoFromSlug(fullName)) throw new Error('Topic discovery returned an invalid repository name');
+                const key = fullName.toLowerCase();
+                if (observed.has(key)) discoveryIncomplete = true;
+                observed.add(key);
+                if (repo.archived || repo.disabled || repo.fork) {
+                    if (!isStaleResponse(response)) excludedDiscoveries.add(fullName.toLowerCase());
+                    continue;
+                }
                 if (allowlist && !allowlist.has(fullName.toLowerCase())) continue;
 
                 if (!known.has(fullName.toLowerCase())) {
@@ -99,13 +124,27 @@ async function discoverTopicRepositories(name) {
             if (items.length < DISCOVER_PAGE_SIZE) break;
         }
     } catch (error) {
+        discoveryIncomplete = true;
         console.warn('Topic discovery failed', error);
     }
 
+    if (expectedTotal !== null && observed.size < expectedTotal) discoveryIncomplete = true;
     return discovered;
 }
 
 repositorySlugs.push(...await discoverTopicRepositories(topic));
+if (topic && discoveryIncomplete) {
+    markCatalogStale();
+    const allowlist = Array.isArray(registry.discoverAllowlist)
+        ? new Set(registry.discoverAllowlist.map((slug) => String(slug).toLowerCase()))
+        : null;
+    const retained = (previous?.sources || []).filter((slug) => (
+        (!allowlist || allowlist.has(String(slug).toLowerCase()))
+        && !excludedDiscoveries.has(String(slug).toLowerCase())
+    ));
+    repositorySlugs.push(...retained);
+    console.warn(`Topic discovery is incomplete; retaining ${retained.length} previously indexed sources permitted by the current allowlist.`);
+}
 
 const sources = [];
 const seen = new Set();
@@ -125,25 +164,20 @@ if (!sources.length) {
 
 console.log(`Catalog sources: ${sources.map((repo) => `${repo.owner}/${repo.name}`).join(', ')}`);
 
-const results = await Promise.allSettled(
-    sources.map((repo) => loadSourceModel(repo, { force: true }))
+const results = await mapSettledLimit(
+    sources, CATALOG_SOURCE_CONCURRENCY, (repo) => loadSourceModel(repo, { force: true })
 );
 
-const models = [];
-results.forEach((result, index) => {
-    if (result.status === 'fulfilled') {
-        models.push(result.value);
-        console.log(`  ${sources[index].owner}/${sources[index].name}: ${result.value.items.length} plugins`);
-    } else {
-        console.warn(`  ${sources[index].owner}/${sources[index].name} failed`, result.reason);
-    }
-});
+const models = recoverSourceModels(sources, results, previous);
 
 if (!models.length) {
     throw new Error('All catalog sources failed to load');
 }
 
 const catalog = mergeModels(models);
+if (!catalog.items.length) {
+    throw new Error('Refusing to publish an empty catalog; the previous snapshot has not been changed');
+}
 
 const shaCachePath = join(CATALOG_CACHE_DIR, 'sha256.json');
 const MAX_ASSET_BYTES = 50 * 1024 * 1024;
@@ -157,11 +191,32 @@ try {
 }
 
 function shaKey(jar) {
-    return `${jar.url}|${jar.size}`;
+    return `${jar.url}|${jar.size}|${jar.updatedAt || ''}`;
+}
+
+async function readLimitedBody(response, limit) {
+    const declared = Number(response.headers.get('content-length') || 0);
+    if (declared > limit) {
+        await response.body?.cancel();
+        throw new Error(`Asset exceeds the ${limit}-byte download limit`);
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+        size += chunk.length;
+        if (size > limit) throw new Error(`Asset exceeds the ${limit}-byte download limit`);
+        chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
 }
 
 async function checksumFor(item) {
     const jar = item.jar;
+    const release = { ...item.latest, repo: item.plugin.repo };
+    if (!isJarAsset(jar) || !isReleaseAsset(release, jar)
+        || !(release.assets || []).some((asset) => asset.name === jar.name && asset.url === jar.url)) {
+        throw new Error('JAR URL does not match its catalog source, release tag and filename');
+    }
     const digest = String(jar.digest ?? '').replace(/^sha256:/i, '');
 
     if (SHA256_PATTERN.test(digest)) return digest.toLowerCase();
@@ -174,20 +229,19 @@ async function checksumFor(item) {
         return null;
     }
 
-    const sumsAsset = item.latest.assets.find((asset) => asset.name.toLowerCase() === 'sha256sums.txt');
+    const sumsAsset = item.latest.assets.find((asset) => (
+        asset.name.toLowerCase() === 'sha256sums.txt' && isReleaseAsset(release, asset)
+    ));
 
     if (sumsAsset) {
         try {
             const response = await fetch(sumsAsset.url);
             if (response.ok) {
-                const text = await response.text();
-                const line = text
-                    .split(/\r?\n/)
-                    .map((entry) => entry.trim())
-                    .find((entry) => entry.endsWith(jar.name));
-                const hash = line ? line.split(/\s+/)[0] : '';
-
-                if (/^[0-9a-f]{64}$/i.test(hash)) return hash.toLowerCase();
+                const text = (await readLimitedBody(response, 1024 * 1024)).toString('utf8');
+                const matches = text.split(/\r?\n/)
+                    .map((line) => /^([0-9a-f]{64})[ \t]+\*?(.+)$/i.exec(line.trim()))
+                    .filter((match) => match?.[2] === jar.name);
+                if (matches.length === 1) return matches[0][1].toLowerCase();
             }
         } catch (error) {
             console.warn(`Could not read SHA256SUMS for ${jar.name}`, error);
@@ -199,7 +253,10 @@ async function checksumFor(item) {
         throw new Error(`JAR download failed with ${response.status}`);
     }
 
-    const buffer = Buffer.from(await response.arrayBuffer());
+    const buffer = await readLimitedBody(response, MAX_ASSET_BYTES);
+    if (jar.size > 0 && buffer.length !== jar.size) {
+        throw new Error(`JAR size mismatch: expected ${jar.size}, received ${buffer.length}`);
+    }
     return createHash('sha256').update(buffer).digest('hex');
 }
 
@@ -212,6 +269,7 @@ await mapLimit(catalog.items.filter((item) => item.latest && item.jar), 4, async
             shaCache[shaKey(item.jar)] = sha256;
         }
     } catch (error) {
+        markCatalogStale();
         console.warn(`Could not compute SHA-256 for ${item.jar.name}`, error);
     }
 });
@@ -226,10 +284,41 @@ try {
 const externalRelease = async (repo) => {
     try {
         const list = await fetchReleases(repo, { force: true });
-        const latest = latestReleaseWithJar(list);
-        return latest ? { version: versionOf(latest.release), url: latest.jar.url } : null;
+        // The loader repository can also contain other JARs; never infer its filename.
+        const loaderReleases = list.map((release) => ({
+            ...release,
+            assets: release.assets.filter((asset) => (
+                asset.name === `Avrix-Loader-${versionOf(release)}.jar`
+                && isReleaseAsset(release, asset)
+            ))
+        }));
+        const latest = latestReleaseWithJar(loaderReleases);
+        if (!latest) throw new Error('No release with a verified Avrix-Loader JAR');
+        return {
+            version: versionOf(latest.release),
+            name: latest.jar.name,
+            url: latest.jar.url,
+            publishedAt: latest.release.publishedAt
+        };
     } catch (error) {
+        markCatalogStale();
         console.warn(`Could not resolve the latest release for ${repo.owner}/${repo.name}`, error);
+        const cached = previous?.externals?.loader;
+        if (cached?.version && cached.url) {
+            const name = `Avrix-Loader-${cached.version}.jar`;
+            try {
+                const path = decodeURIComponent(new URL(cached.url).pathname);
+                const prefix = `/${repo.owner}/${repo.name}/releases/download/`;
+                const tag = path.slice(prefix.length, -(name.length + 1));
+                const release = { repo, tag };
+                if (versionOf(release) === cached.version && isReleaseAsset(release, { name, url: cached.url })) {
+                    console.warn('Keeping the previously verified loader download.');
+                    return { ...cached, name };
+                }
+            } catch (urlError) {
+                console.warn('Previous loader URL is invalid; ignoring it', urlError.message);
+            }
+        }
         return null;
     }
 };
@@ -237,10 +326,11 @@ const externalRelease = async (repo) => {
 const loader = await externalRelease(AVRIX_REPO);
 
 const deployRepo = repoFromSlug(process.env.GITHUB_REPOSITORY || '') || sources[0];
-const isJarAsset = (asset) => /\.jar$/i.test(asset.name) && !/-(sources|javadoc)\.jar$/i.test(asset.name);
 
 const snapshotItems = catalog.items.map((item) => {
     const plugin = item.plugin || {};
+    plugin.tagline = plugin.info?.intro || '';
+    plugin.description = plugin.info?.intro || '';
 
     // Keep only safe absolute icon URLs in the published snapshot.
     if (plugin.icon && !/^https?:\/\//i.test(plugin.icon)) {
@@ -255,12 +345,10 @@ const snapshotItems = catalog.items.map((item) => {
     }
 
     item.releases = (item.releases || []).map((release) => {
-        const isLatest = release.tag === item.latest?.tag;
-
         return {
             tag: release.tag,
             name: release.name,
-            body: isLatest ? release.body : '',
+            body: release.body || '',
             publishedAt: release.publishedAt,
             prerelease: release.prerelease,
             htmlUrl: release.htmlUrl,
@@ -281,10 +369,13 @@ const indexItems = snapshotItems.map((item) => ({
         color: item.plugin.color,
         tagline: item.plugin.tagline,
         description: item.plugin.description,
+        readmeIntro: item.plugin.info?.intro || '',
         categories: item.plugin.categories,
         icon: item.plugin.icon,
         repo: item.plugin.repo,
+        metadataRef: item.plugin.metadataRef,
         metadata: {
+            id: item.plugin.metadata?.id,
             authors: item.plugin.metadata?.authors,
             license: item.plugin.metadata?.license,
             dependencies: item.plugin.metadata?.dependencies,
@@ -314,6 +405,7 @@ const indexItems = snapshotItems.map((item) => ({
 
 const index = {
     generatedAt: new Date().toISOString(),
+    ...(catalog.stale || discoveryIncomplete || hasStaleCatalogData() ? { stale: true } : {}),
     repo: deployRepo,
     sources: sources.map((repo) => `${repo.owner}/${repo.name}`),
     items: indexItems,
@@ -324,23 +416,49 @@ const index = {
 const pluginsDir = join(dataDir, 'plugins');
 const publicDataDir = join(websiteDir, 'public', 'data');
 
-await mkdir(dataDir, { recursive: true });
-await rm(pluginsDir, { recursive: true, force: true });
-await mkdir(pluginsDir, { recursive: true });
-
-for (const item of snapshotItems) {
-    await writeFile(
-        join(pluginsDir, `${encodeURIComponent(item.id)}.json`),
-        `${JSON.stringify(item, null, 2)}\n`,
-        'utf8'
-    );
+const indexPath = join(dataDir, 'catalog-index.json');
+const publicIndexPath = join(publicDataDir, 'catalog-index.json');
+const stageSuffix = `.${process.pid}.tmp`;
+const stagedFiles = [];
+async function stageFile(path, contents) {
+    const staged = `${path}${stageSuffix}`;
+    stagedFiles.push(staged);
+    await writeFile(staged, contents, 'utf8');
 }
 
-await writeFile(join(dataDir, 'catalog-index.json'), `${JSON.stringify(index, null, 2)}\n`, 'utf8');
-await rm(join(dataDir, 'catalog.json'), { force: true });
-
+await mkdir(dataDir, { recursive: true });
+await mkdir(pluginsDir, { recursive: true });
 await mkdir(publicDataDir, { recursive: true });
-await writeFile(join(publicDataDir, 'catalog-index.json'), `${JSON.stringify(index)}\n`, 'utf8');
+
+try {
+    for (const item of snapshotItems) {
+        const path = join(pluginsDir, `${encodeURIComponent(item.id)}.json`);
+        await stageFile(path, `${JSON.stringify(item, null, 2)}\n`);
+    }
+    await stageFile(indexPath, `${JSON.stringify(index, null, 2)}\n`);
+    await stageFile(publicIndexPath, `${JSON.stringify(index)}\n`);
+    await verifyCatalogFiles({
+        indexPath: `${indexPath}${stageSuffix}`,
+        publicIndexPath: `${publicIndexPath}${stageSuffix}`,
+        pluginsDir,
+        detailSuffix: stageSuffix
+    });
+    for (const item of snapshotItems) {
+        const path = join(pluginsDir, `${encodeURIComponent(item.id)}.json`);
+        await rename(`${path}${stageSuffix}`, path);
+    }
+    await rename(`${publicIndexPath}${stageSuffix}`, publicIndexPath);
+    await rename(`${indexPath}${stageSuffix}`, indexPath);
+    await rm(join(dataDir, 'catalog.json'), { force: true });
+} finally {
+    await Promise.all(stagedFiles.map(async (path) => {
+        try {
+            await rm(path, { force: true });
+        } catch (error) {
+            console.warn(`Could not remove staged catalog file ${path}`, error);
+        }
+    }));
+}
 
 console.log(`Index written: ${catalog.items.length} plugins, ${catalog.stats.releases} releases`);
 console.log(`Detail files: ${join(dataDir, 'plugins')}`);

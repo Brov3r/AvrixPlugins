@@ -3,29 +3,46 @@
  */
 
 import { buildCatalog, fetchReleases } from './github.js';
-import { loadPlugins } from './plugins.js';
+import {
+    CATALOG_SOURCE_CONCURRENCY, mapLimit, mapSettledLimit, markCatalogStale
+} from './cache.js';
+import { loadPlugins, loadReleasedPlugin } from './plugins.js';
 
 /**
  * Loads modules and releases for a single repository.
  *
  * @param {{owner: string, name: string}} repo repository
  * @param {{force?: boolean}} options pass force to bypass caches
- * @returns {Promise<{items: Array<object>, stats: object}>} catalog model
+ * @returns {Promise<{items: Array<object>, stats: object, incomplete: boolean, stale?: boolean}>} catalog model and discovery status
  */
 export async function loadSourceModel(repo, { force = false } = {}) {
-    const [plugins, releases] = await Promise.all([
+    const [pluginResult, releaseResult] = await Promise.allSettled([
         loadPlugins(repo, { force }),
         fetchReleases(repo, { force })
     ]);
+    if (releaseResult.status === 'rejected') throw releaseResult.reason;
+    const incomplete = pluginResult.status === 'rejected';
+    if (incomplete) {
+        markCatalogStale();
+        console.warn(`Module discovery failed for ${repo.owner}/${repo.name}; using release-based discovery`, pluginResult.reason);
+    }
+    const plugins = incomplete ? [] : pluginResult.value;
+    const releases = releaseResult.value;
 
-    return buildCatalog({ plugins }, releases);
+    const catalog = buildCatalog({ plugins }, releases);
+    await mapLimit(catalog.items.filter((item) => item.latest), 6, async (item) => {
+        item.plugin = await loadReleasedPlugin(repo, item.plugin, item.latest);
+    });
+    const stale = incomplete || catalog.items.some((item) => item.latest && item.plugin.metadataRef !== item.latest.tag);
+    if (stale) markCatalogStale();
+    return { ...catalog, incomplete, ...(stale ? { stale: true } : {}) };
 }
 
 /**
  * Merges catalog models from several repositories.
  *
- * @param {Array<{items: Array<object>, stats: object}>} models models to merge
- * @returns {{items: Array<object>, stats: {plugins: number, releases: number, downloads: number}}}
+ * @param {Array<{items: Array<object>, stats?: object, stale?: boolean, incomplete?: boolean}>} models models to merge
+ * @returns {{items: Array<object>, stale?: boolean, stats: {plugins: number, releases: number, downloads: number}}}
  *     merged catalog
  */
 export function mergeModels(models) {
@@ -65,12 +82,21 @@ export function mergeModels(models) {
         return 0;
     });
 
+    const downloads = merged.reduce((total, item) => {
+        if (!Number.isSafeInteger(item.totalDownloads) || item.totalDownloads < 0) {
+            throw new Error(`Unknown catalog download total for ${item.id}; refusing to replace it with zero`);
+        }
+        const sum = total + item.totalDownloads;
+        if (!Number.isSafeInteger(sum)) throw new Error('Merged catalog download count overflow');
+        return sum;
+    }, 0);
     return {
         items: merged,
+        ...(models.some((model) => model.stale || model.incomplete) ? { stale: true } : {}),
         stats: {
             plugins: merged.length,
             releases: merged.reduce((total, item) => total + item.releases.length, 0),
-            downloads: merged.reduce((total, item) => total + (item.totalDownloads || 0), 0)
+            downloads
         }
     };
 }
@@ -83,8 +109,8 @@ export function mergeModels(models) {
  * @returns {Promise<{items: Array<object>, stats: object, errors: Array<object>}>} catalog
  */
 export async function loadLiveCatalog(sources, { force = false } = {}) {
-    const results = await Promise.allSettled(
-        sources.map((repo) => loadSourceModel(repo, { force }))
+    const results = await mapSettledLimit(
+        sources, CATALOG_SOURCE_CONCURRENCY, (repo) => loadSourceModel(repo, { force })
     );
 
     const models = [];
@@ -98,5 +124,6 @@ export async function loadLiveCatalog(sources, { force = false } = {}) {
         }
     });
 
-    return { ...mergeModels(models), errors };
+    if (errors.length) markCatalogStale();
+    return { ...mergeModels(models), ...(errors.length ? { stale: true } : {}), errors };
 }

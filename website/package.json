@@ -5,7 +5,9 @@
   "scripts": {
     "catalog": "node scripts/build-catalog.mjs",
     "dev": "astro dev",
+    "prebuild": "node scripts/verify-catalog.mjs",
     "build": "astro build",
+    "postbuild": "node scripts/check-size.mjs",
     "preview": "astro preview",
     "check": "astro check && vitest run",
     "test": "vitest run"

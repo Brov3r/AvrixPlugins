@@ -3,9 +3,9 @@
  */
 
 export const LANG_STORAGE_KEY = 'avrix-plugins:lang';
-export const RELEASES_CACHE_PREFIX = 'avrix-plugins:releases:v1:';
+export const RELEASES_CACHE_PREFIX = 'avrix-plugins:releases:v2:';
 export const TREE_CACHE_PREFIX = 'avrix-plugins:tree:v1:';
-export const PLUGINS_CACHE_PREFIX = 'avrix-plugins:modules:v2:';
+export const PLUGINS_CACHE_PREFIX = 'avrix-plugins:modules:v4:';
 export const RELEASES_CACHE_TTL = 10 * 60 * 1000;
 export const API_VERSION = '2022-11-28';
 
@@ -22,15 +22,16 @@ export function repoUrl(repo) {
 }
 
 export function licenseUrl(repo) {
-    return `${repoUrl(repo)}/blob/main/LICENSE`;
+    return `${repoUrl(repo)}/blob/HEAD/LICENSE`;
 }
 
 export function sourceUrl(repo, path) {
-    return `${repoUrl(repo)}/tree/main/${path}`;
+    return `${repoUrl(repo)}/tree/HEAD/${path}`;
 }
 
-export function rawUrl(repo, path) {
-    return `https://raw.githubusercontent.com/${repo.owner}/${repo.name}/HEAD/${path}`;
+export function rawUrl(repo, path, ref = 'HEAD') {
+    const encodedPath = String(path).split('/').map(encodeURIComponent).join('/');
+    return `https://raw.githubusercontent.com/${repo.owner}/${repo.name}/${encodeURIComponent(ref)}/${encodedPath}`;
 }
 
 /**
