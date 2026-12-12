@@ -4,10 +4,10 @@
 
 <p align="center">
     <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.6.2-red">
-    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.5.0-purple">
     <img alt="Project Zomboid" src="https://img.shields.io/badge/Project_Zomboid-42.22.2-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Gradle" src="https://img.shields.io/badge/Gradle-9.9.3-02303A">
+    <img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Brov3r/AvrixPlugins/codeql.yml?label=CodeQL">
     <img alt="License" src="https://img.shields.io/github/license/Brov3r/AvrixPlugins">
 </p>
 
@@ -17,33 +17,26 @@ are shared.
 
 ## 📦 Plugins
 
-| Module | Side | Description |
-|:---|:---|:---|
-| `avrix-both/avrix-api` | Both | Public API plugin with shared contracts and services for Avrix plugins. |
-| `avrix-client/chatx` | Client | Custom chat window with tabs, message history, rich rendering, localization and a settings panel. |
-| `avrix-server/protegon` | Server | Anti-cheat plugin with packet, inventory, combat, privacy and moderation guards. |
-| `avrix-server/richmessages` | Server | Configurable join, leave, death, kill, MOTD and advertisement messages with role/player overrides. |
-| `avrix-example` | Both | Minimal schema-2 reference plugin with an entrypoint, metadata and a simple mixin. |
+See the full plugin catalog at [brov3r.github.io/AvrixPlugins](https://brov3r.github.io/AvrixPlugins/).
 
 ## ✅ Requirements
 
 | Requirement | Details |
 |:---|:---|
-| **Java** | 25 |
-| **Gradle** | Bundled wrapper — `./gradlew` or `.\gradlew.bat` |
-| **Runtime JARs** | Placed in the root `libs/` directory |
+| **[Java](https://adoptium.net/temurin/releases/?version=25)** | 25 |
+| **[Gradle](https://gradle.org/)** | Bundled wrapper — `./gradlew` or `.\gradlew.bat` |
+| **Runtime JARs** | [`Avrix-Loader`](https://github.com/Brov3r/Avrix/releases) and [`projectzomboid`](https://store.steampowered.com/app/108600/Project_Zomboid/), placed in the root `libs/` directory |
 
 ```text
 libs/
 ├── Avrix-Loader-X.X.X.jar
-├── Avrix-API-X.X.X.jar
 └── projectzomboid-X.X.X.jar
 ```
 
 > [!IMPORTANT]
-> These JARs are runtime-provided and ignored by Git. Download Avrix Loader and Avrix API from their GitHub Releases,
-> and copy `projectzomboid-X.X.X.jar` from a local Project Zomboid installation. A clean clone will not compile until
-> all three files are present.
+> These JARs are runtime-provided and ignored by Git. Download Avrix Loader from its GitHub Releases, and copy
+> `projectzomboid-X.X.X.jar` from a local Project Zomboid installation. A clean clone will not compile until both
+> files are present.
 
 ## ⚖️ License
 
