@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import '../styles/navigation.css';
 import Button from '../components/Button.astro';
 import Icon from '../components/Icon.astro';
 import LanguageSwitcher from '../components/LanguageSwitcher.astro';
@@ -28,9 +29,9 @@ const metadata = Object.fromEntries(LOCALES.map((locale) => {
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
-        <meta name="theme-color" content="#07080b" />
+        <meta name="theme-color" content="#040a12" />
         <meta name="description" content={t('meta.notFoundDescription')} />
-        <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+        <link rel="icon" href={`${base}favicon.ico`} type="image/x-icon" />
         <title>{t('meta.notFoundTitle')}</title>
     </head>
     <body class="min-h-screen">
@@ -40,10 +41,10 @@ const metadata = Object.fromEntries(LOCALES.map((locale) => {
             return (
                 <Container id={locale === lang ? 'not-found-page' : undefined} data-not-found-locale={locale}>
                     <a class="skip-link" href="#main">{translate('nav.skip')}</a>
-                    <header class="border-b border-line bg-canvas/85">
+                    <header class="site-header">
                         <div class="mx-auto flex min-h-16 w-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
                             <a class="flex items-center gap-2 text-sm font-bold tracking-tight sm:text-base" href={localePath(locale, '')} data-site-home>
-                                <img class="size-8 rounded-lg" src={`${base}favicon.svg`} alt="" width="32" height="32" />
+                                <img class="size-9 shrink-0" src={`${base}avrix-logo.png`} alt="" width="36" height="36" />
                                 <span>Avrix<span class="text-accent">Plugins</span></span>
                             </a>
                             <LanguageSwitcher lang={locale} />
@@ -55,7 +56,7 @@ const metadata = Object.fromEntries(LOCALES.map((locale) => {
                                 <Icon name="alert-triangle" class="size-4" />
                                 <span>{translate('notFound.kicker')}</span>
                             </p>
-                            <p class="mt-4 bg-gradient-to-r from-accent-strong via-accent to-warning bg-clip-text text-7xl font-extrabold leading-none tracking-tight text-transparent sm:text-8xl" aria-hidden="true">
+                            <p class="text-gradient mt-4 text-7xl font-extrabold leading-none tracking-tight sm:text-8xl" aria-hidden="true">
                                 404
                             </p>
                             <h1 id="not-found-title" class="mt-4 text-3xl font-extrabold tracking-tight sm:text-4xl">{translate('notFound.title')}</h1>
@@ -85,6 +86,9 @@ const metadata = Object.fromEntries(LOCALES.map((locale) => {
                 </Container>
             );
         })}
+        <script>
+            import '../lib/header-scroll';
+        </script>
         <script is:inline define:vars={{ base, fallbackLocale: lang, labels: LOCALE_LABELS, metadata }}>
             (() => {
                 // GitHub Pages serves this one file for every missing URL, so

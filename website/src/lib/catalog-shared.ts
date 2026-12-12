@@ -164,7 +164,7 @@ export function sideOf(plugin: Plugin): Side {
  */
 export function accentOf(plugin: Plugin): string {
     const color = String(plugin.color ?? '');
-    return /^#[0-9a-f]{3,8}$/i.test(color) ? color : '#ff5c4d';
+    return /^#[0-9a-f]{3,8}$/i.test(color) ? color : '#5fead1';
 }
 
 /**

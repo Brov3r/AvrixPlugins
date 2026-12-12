@@ -54,10 +54,10 @@ const externalLinks = [
 const externalLabel = externalLinks.map((link) => t(link.key)).join(' / ');
 ---
 
-<header class="site-header">
+<header class="site-header sticky top-0 z-40">
     <div class="header-inner">
         <a class="site-brand" href={localePath(lang, '')} data-site-home>
-            <img class="site-logo" src={`${base}favicon.svg`} alt="" width="32" height="32" />
+            <img class="site-logo" src={`${base}avrix-logo.png`} alt="" width="36" height="36" />
             <span>Avrix<span class="text-accent">Plugins</span></span>
         </a>
 
@@ -123,6 +123,8 @@ const externalLabel = externalLinks.map((link) => t(link.key)).join(' / ');
 </header>
 
 <script>
+    import '../lib/header-scroll';
+
     const closeMenu = (menu: HTMLDetailsElement, restoreFocus = false) => {
         if (!menu.open) return;
         menu.open = false;

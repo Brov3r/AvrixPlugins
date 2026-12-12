@@ -5,7 +5,11 @@
 
 @layer components {
     .site-header {
-        @apply sticky top-0 z-40 border-b border-line/80 bg-canvas/85 backdrop-blur-xl;
+        @apply border-b border-transparent;
+    }
+
+    .site-header[data-scrolled] {
+        @apply border-line/80 bg-canvas/85 backdrop-blur-xl;
     }
 
     .header-inner {
@@ -17,7 +21,7 @@
     }
 
     .site-logo {
-        @apply size-8 rounded-lg;
+        @apply size-9 shrink-0;
     }
 
     .header-nav {
@@ -45,7 +49,7 @@
     .nav-desktop-link[aria-current],
     .nav-mobile-link[aria-current],
     .lang-link[aria-current] {
-        @apply bg-surface-2 text-fg;
+        @apply bg-accent/12 text-accent-strong hover:bg-accent/20;
     }
 
     .header-actions {

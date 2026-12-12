@@ -57,7 +57,8 @@ const canonical = absolute(localePath(lang, route));
 const alternates = Object.fromEntries(
     LOCALES.map((locale) => [locale, absolute(localePath(locale, route))])
 ) as Record<Lang, string>;
-const faviconUrl = new URL(absolute(`${base}favicon.svg`));
+const faviconPath = `${base}favicon.ico`;
+const faviconUrl = new URL(absolute(faviconPath));
 const requestedImage = image ? new URL(absolute(image)) : null;
 const useSocialFallback = !requestedImage
     || (requestedImage.origin === faviconUrl.origin && requestedImage.pathname === faviconUrl.pathname);
@@ -81,9 +82,9 @@ const jsonLdText = jsonLd
         <title>{title}</title>
         <meta name="description" content={description} />
         {noindex && <meta name="robots" content="noindex" />}
-        <meta name="theme-color" content="#07080b" />
+        <meta name="theme-color" content="#040a12" />
         {!noindex && <link rel="canonical" href={canonical} />}
-        <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+        <link rel="icon" href={faviconPath} type="image/x-icon" />
 
         {!noindex && LOCALES.map((locale) => (
             <link rel="alternate" hreflang={LOCALE_LABELS[locale].htmlLang} href={alternates[locale]} />
