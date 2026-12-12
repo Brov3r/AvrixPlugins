@@ -1,0 +1,67 @@
+name: Gradle
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'gradle/**'
+      - 'config/checkstyle/**'
+      - 'avrix-*/**/build.gradle'
+      - 'avrix-*/**/gradle.properties'
+      - 'avrix-*/**/src/**'
+      - '.github/actions/**'
+      - '.github/workflows/gradle.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Project Zomboid
+        uses: ./.github/actions/setup-project-zomboid
+        with:
+          cache-key: ${{ secrets.PZ_CACHE_KEY }}
+
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+          key: gradle-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/**', '**/*.gradle', '**/gradle.properties') }}
+          restore-keys: gradle-deps-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Check and package plugins
+        run: bash ./gradlew --no-daemon check shadowJar sourcesJar
+
+      - name: Upload plugin JARs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-jars
+          if-no-files-found: error
+          path: |
+            avrix-both/*/build/libs/*.jar
+            avrix-client/*/build/libs/*.jar
+            avrix-server/*/build/libs/*.jar
+            avrix-example/build/libs/*.jar

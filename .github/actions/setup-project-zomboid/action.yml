@@ -1,0 +1,149 @@
+name: Setup Project Zomboid
+description: Install the pinned Project Zomboid JAR for Gradle, optionally using an encrypted cache.
+inputs:
+  cache-key:
+    description: >-
+      Pass secrets.PZ_CACHE_KEY as standard Base64 encoding of 32 cryptographically random bytes.
+      An empty input disables caching.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Reject pull request runs
+      if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+      shell: pwsh
+      run: throw 'Setup Project Zomboid is disabled for pull request events.'
+
+    - name: Configure Project Zomboid
+      id: pz
+      shell: pwsh
+      env:
+        PZ_CACHE_KEY: ${{ inputs.cache-key }}
+      run: |
+        $version = '42.22.2'
+        $app = '380870'
+        $depot = '380871'
+        $manifest = '1755746619808321605'
+        $jarSha256 = '3C4A7C5F149D784758C6FB5F8FA85F3A21D572E38BC081400E89035F8120D287'
+
+        $jarName = "projectzomboid-$version.jar"
+        $libs = Join-Path $env:GITHUB_WORKSPACE 'libs'
+        New-Item -ItemType Directory -Path $libs -Force | Out-Null
+        $jarPath = Join-Path $libs $jarName
+        @(
+          "app=$app"
+          "depot=$depot"
+          "manifest=$manifest"
+          "jar-sha256=$jarSha256"
+          "jar-path=$jarPath"
+        ) >> $env:GITHUB_OUTPUT
+
+        if ($env:PZ_CACHE_KEY) {
+          $fingerprint = & (Join-Path $env:GITHUB_ACTION_PATH 'cache.ps1') Fingerprint
+          $cachePath = Join-Path $env:RUNNER_TEMP "$jarName.aesgcm"
+          @(
+            "cache-path=$cachePath"
+            "cache-id=pz-jar-aesgcm-v1-$version-$depot-$manifest-$jarSha256-$fingerprint"
+          ) >> $env:GITHUB_OUTPUT
+        }
+
+    - name: Restore encrypted Project Zomboid cache
+      id: pz-cache
+      if: steps.pz.outputs.cache-id != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pz.outputs.cache-path }}
+        key: ${{ steps.pz.outputs.cache-id }}
+
+    - name: Verify and install cached Project Zomboid JAR
+      if: steps.pz-cache.outputs.cache-hit == 'true'
+      shell: pwsh
+      env:
+        PZ_CACHE_KEY: ${{ inputs.cache-key }}
+        PZ_CACHE_PATH: ${{ steps.pz.outputs.cache-path }}
+        PZ_JAR_PATH: ${{ steps.pz.outputs.jar-path }}
+        PZ_JAR_SHA256: ${{ steps.pz.outputs.jar-sha256 }}
+      run: |
+        & (Join-Path $env:GITHUB_ACTION_PATH 'cache.ps1') Decrypt `
+          -JarPath $env:PZ_JAR_PATH -CachePath $env:PZ_CACHE_PATH -ExpectedSha256 $env:PZ_JAR_SHA256
+
+    - name: Download and verify Project Zomboid JAR
+      if: steps.pz-cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      env:
+        PZ_APP: ${{ steps.pz.outputs.app }}
+        PZ_DEPOT: ${{ steps.pz.outputs.depot }}
+        PZ_MANIFEST: ${{ steps.pz.outputs.manifest }}
+        PZ_JAR_PATH: ${{ steps.pz.outputs.jar-path }}
+        PZ_JAR_SHA256: ${{ steps.pz.outputs.jar-sha256 }}
+      run: |
+        $version = '3.4.0'
+        $zipSha256 = 'A999DEC66B4850FC961BD50366696D23C2D0FAD7B18790E6A5647B2F19097A53'
+        $asset = 'DepotDownloader-linux-x64.zip'
+        $url = "https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_$version/$asset"
+        $workDir = Join-Path $env:RUNNER_TEMP "pz-download-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $workDir | Out-Null
+        Push-Location -LiteralPath $workDir
+        try {
+          $zip = Join-Path $workDir $asset
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($actual -ne $zipSha256) {
+            throw "DepotDownloader archive SHA-256 mismatch: expected $zipSha256, got $actual."
+          }
+
+          $toolDir = Join-Path $workDir 'tool'
+          Expand-Archive -LiteralPath $zip -DestinationPath $toolDir
+          $downloader = Join-Path $toolDir 'DepotDownloader'
+          chmod +x -- $downloader
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not make DepotDownloader executable.'
+          }
+
+          $depotJar = 'java/projectzomboid.jar'
+          $fileList = Join-Path $workDir 'files.txt'
+          [IO.File]::WriteAllText($fileList, $depotJar)
+          if ([IO.File]::ReadAllText($fileList) -cne $depotJar) {
+            throw 'DepotDownloader file list must contain exactly the Project Zomboid JAR path.'
+          }
+
+          $downloadDir = Join-Path $workDir 'download'
+          & $downloader -app $env:PZ_APP -depot $env:PZ_DEPOT -manifest $env:PZ_MANIFEST `
+            -filelist $fileList -dir $downloadDir
+          if ($LASTEXITCODE -ne 0) {
+            throw "DepotDownloader failed with exit code $LASTEXITCODE."
+          }
+
+          $downloadedJar = Join-Path $downloadDir $depotJar
+          if (!(Test-Path -LiteralPath $downloadedJar -PathType Leaf)) {
+            throw "DepotDownloader did not download $depotJar from manifest $env:PZ_MANIFEST."
+          }
+          $actual = (Get-FileHash -LiteralPath $downloadedJar -Algorithm SHA256).Hash
+          if ($actual -ne $env:PZ_JAR_SHA256) {
+            throw "Downloaded Project Zomboid JAR SHA-256 mismatch: expected $env:PZ_JAR_SHA256, got $actual."
+          }
+          Move-Item -LiteralPath $downloadedJar -Destination $env:PZ_JAR_PATH -Force
+        } finally {
+          Pop-Location
+          Remove-Item -LiteralPath $workDir -Recurse -Force
+        }
+
+    - name: Encrypt verified Project Zomboid JAR
+      if: steps.pz.outputs.cache-id != '' && steps.pz-cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      env:
+        PZ_CACHE_KEY: ${{ inputs.cache-key }}
+        PZ_CACHE_PATH: ${{ steps.pz.outputs.cache-path }}
+        PZ_JAR_PATH: ${{ steps.pz.outputs.jar-path }}
+        PZ_JAR_SHA256: ${{ steps.pz.outputs.jar-sha256 }}
+      run: |
+        & (Join-Path $env:GITHUB_ACTION_PATH 'cache.ps1') Encrypt `
+          -JarPath $env:PZ_JAR_PATH -CachePath $env:PZ_CACHE_PATH -ExpectedSha256 $env:PZ_JAR_SHA256
+
+    - name: Save encrypted Project Zomboid cache
+      if: steps.pz.outputs.cache-id != '' && steps.pz-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pz.outputs.cache-path }}
+        key: ${{ steps.pz.outputs.cache-id }}
