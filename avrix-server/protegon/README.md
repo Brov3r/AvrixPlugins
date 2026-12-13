@@ -7,23 +7,25 @@
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Environment" src="https://img.shields.io/badge/Environment-server-green">
     <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.6+-red">
-    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.5+-purple">
+    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.6+-purple">
 </p>
 
 **Protegon** is a server-side anti-cheat plugin for Project Zomboid dedicated servers, built as an Avrix plugin.
 
 ## 🚀 Quick Start
 
-1. Install the [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6+` into the dedicated server root.
-2. Download [Avrix API](https://github.com/Brov3r/Avrix-API/releases) `1.5+` and
-   [Protegon](https://github.com/Brov3r/AvrixPlugins/releases) `2.0.0`, then place both JARs into `plugins/`.
+1. Install the [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6.0+` into the dedicated server root.
+2. Download [Avrix API](https://github.com/Brov3r/AvrixPlugins/releases) `1.6.0+` and
+   [Protegon](https://github.com/Brov3r/AvrixPlugins/releases) `2.2.0`, then place both JARs into `plugins/`.
 3. Start the server through the loader, shut it down, and edit `plugins/protegon/config.yml`.
 4. Start the server again.
 
 ```powershell
 Set-Location "C:\Program Files (x86)\Steam\steamapps\common\Project Zomboid Dedicated Server"
-java -jar .\Avrix-Loader-2.6.jar
+java -jar .\Avrix-Loader-2.7.0.jar
 ```
+
+The example uses Avrix Loader `2.7.0`. Adjust the JAR name to match your installed version.
 
 ## 🛡️ Modules
 
@@ -68,8 +70,9 @@ From the monorepo root:
 .\gradlew.bat :avrix-server:protegon:build
 ```
 
-The result is `avrix-server/protegon/build/libs/protegon-2.0.0.jar`. Avrix Loader, Avrix API, and Project Zomboid are
-declared `compileOnly`; their JARs are provided by the shared monorepo `libs/` directory.
+The result is `avrix-server/protegon/build/libs/protegon-2.2.0.jar`. Avrix Loader is resolved from JitPack
+(`2.7.0`), Avrix API comes from the local `:avrix-both:avrix-api` project, and the Project Zomboid game JAR is
+taken from the root `libs/` directory; all three are declared `compileOnly`.
 
 > [!WARNING]
 > False positives are possible, and Protegon cannot guarantee 100% protection.
