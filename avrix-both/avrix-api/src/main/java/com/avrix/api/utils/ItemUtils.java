@@ -17,6 +17,8 @@ import zombie.network.packets.INetworkPacket;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * Helpers for creating items and moving them in or out of player inventories and containers.
@@ -76,6 +78,29 @@ public final class ItemUtils {
     }
 
     /**
+     * Adds items to a player's inventory and configures every item before it is inserted.
+     * <p>
+     * Each created item is fully initialised, then passed to the callback exactly once before
+     * the insertion and the client notification. The callback may change any item state, such
+     * as condition, color or custom name. An exception thrown by the callback propagates to
+     * the caller, while items accepted before that point stay in the inventory and are marked
+     * as changed.
+     *
+     * @param player    target player
+     * @param itemType  item type
+     * @param count     number of items, limited to 100 per call
+     * @param configure callback applied to every item before insertion
+     * @return added items, or an empty list
+     * @throws NullPointerException when {@code configure} is {@code null}
+     */
+    public static List<InventoryItem> addItem(
+            IsoPlayer player, String itemType, int count, Consumer<InventoryItem> configure
+    ) {
+        Objects.requireNonNull(configure, "configure");
+        return addItem(player == null ? null : player.getInventory(), itemType, count, configure);
+    }
+
+    /**
      * Adds a single item to a player's inventory after checking the actor's capability.
      *
      * @param actor    player performing the action
@@ -103,6 +128,29 @@ public final class ItemUtils {
     }
 
     /**
+     * Adds items to a player's inventory after checking the actor's capability and configures
+     * every item before it is inserted.
+     * <p>
+     * The callback contract is the same as in {@link #addItem(IsoPlayer, String, int, Consumer)}.
+     *
+     * @param actor     player performing the action
+     * @param player    target player
+     * @param itemType  item type
+     * @param count     number of items, limited to 100 per call
+     * @param configure callback applied to every item before insertion
+     * @return added items, or an empty list when the actor is not allowed
+     * @throws NullPointerException when {@code configure} is {@code null}
+     */
+    public static List<InventoryItem> addItem(
+            IsoPlayer actor, IsoPlayer player, String itemType, int count, Consumer<InventoryItem> configure
+    ) {
+        Objects.requireNonNull(configure, "configure");
+        return PermissionsManager.hasCapability(actor, Capability.AddItem)
+                ? addItem(player, itemType, count, configure)
+                : List.of();
+    }
+
+    /**
      * Adds a single item to a container.
      *
      * @param container target container
@@ -123,6 +171,44 @@ public final class ItemUtils {
      * @return added items, or an empty list
      */
     public static List<InventoryItem> addItem(ItemContainer container, String itemType, int count) {
+        return addItems(container, itemType, count, null);
+    }
+
+    /**
+     * Adds items to a container and configures every item before it is inserted.
+     * <p>
+     * Each created item is fully initialised, then passed to the callback exactly once before
+     * the insertion and the client notification. The callback may change any item state, such
+     * as condition, color or custom name. An exception thrown by the callback propagates to
+     * the caller, while items accepted before that point stay in the container and are marked
+     * as changed.
+     *
+     * @param container target container
+     * @param itemType  item type
+     * @param count     number of items, limited to 100 per call
+     * @param configure callback applied to every item before insertion
+     * @return added items, or an empty list
+     * @throws NullPointerException when {@code configure} is {@code null}
+     */
+    public static List<InventoryItem> addItem(
+            ItemContainer container, String itemType, int count, Consumer<InventoryItem> configure
+    ) {
+        Objects.requireNonNull(configure, "configure");
+        return addItems(container, itemType, count, configure);
+    }
+
+    /**
+     * Creates and inserts items, optionally configuring each item before insertion.
+     *
+     * @param container target container, or {@code null} when nothing can be added
+     * @param itemType  item type, or {@code null} when nothing can be added
+     * @param count     number of items, limited to 100 per call
+     * @param configure callback applied to every item before insertion, or {@code null}
+     * @return added items, or an empty list
+     */
+    private static List<InventoryItem> addItems(
+            ItemContainer container, String itemType, int count, Consumer<InventoryItem> configure
+    ) {
         if (container == null || itemType == null || itemType.isBlank() || count <= 0) {
             return List.of();
         }
@@ -134,30 +220,38 @@ public final class ItemUtils {
         String type = itemType.strip();
         int limit = Math.min(count, MAX_ADD_COUNT);
         List<InventoryItem> added = new ArrayList<>(limit);
-        for (int index = 0; index < limit; index++) {
-            InventoryItem item = InventoryItemFactory.CreateItem(type);
-            if (item == null || (item.getScriptItem() != null && item.getScriptItem().obsolete)
-                    || (GameServer.server && item.getRegistry_id() < 0)) {
-                break;
+        try {
+            for (int index = 0; index < limit; index++) {
+                InventoryItem item = InventoryItemFactory.CreateItem(type);
+                if (item == null || (item.getScriptItem() != null && item.getScriptItem().obsolete)
+                        || (GameServer.server && item.getRegistry_id() < 0)) {
+                    break;
+                }
+                if ((item.isHumanCorpse() || item.isAnimalCorpse()) && item.getByteData() == null
+                        && (IsoWorld.instance.currentCell == null
+                        || item.createAndStoreDefaultDeadBody(null) == null)) {
+                    break;
+                }
+                if (item instanceof Food food) {
+                    food.setHeat(container.getTemperature());
+                }
+                if (item.hasComponent(ComponentType.FluidContainer) && item.isCookable()) {
+                    item.setItemHeat(container.getTemperature());
+                }
+                if (configure != null) {
+                    configure.accept(item);
+                }
+                if (container.AddItem(item) != item) {
+                    break;
+                }
+                added.add(item);
+                target.send(PacketType.AddInventoryItemToContainer, container, item);
             }
-            if ((item.isHumanCorpse() || item.isAnimalCorpse()) && item.getByteData() == null
-                    && (IsoWorld.instance.currentCell == null || item.createAndStoreDefaultDeadBody(null) == null)) {
-                break;
+        } finally {
+            // Earlier insertions must still be saved when a later callback aborts the loop.
+            if (!added.isEmpty()) {
+                target.markChanged(container);
             }
-            if (item instanceof Food food) {
-                food.setHeat(container.getTemperature());
-            }
-            if (item.hasComponent(ComponentType.FluidContainer) && item.isCookable()) {
-                item.setItemHeat(container.getTemperature());
-            }
-            if (container.AddItem(item) != item) {
-                break;
-            }
-            added.add(item);
-            target.send(PacketType.AddInventoryItemToContainer, container, item);
-        }
-        if (!added.isEmpty()) {
-            target.markChanged(container);
         }
         return List.copyOf(added);
     }
