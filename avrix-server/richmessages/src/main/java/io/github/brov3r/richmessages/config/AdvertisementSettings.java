@@ -25,6 +25,15 @@ public record AdvertisementSettings(
 
     /**
      * Creates advertisement settings with safe defaults for omitted values.
+     *
+     * @param enabled             whether advertisements are active
+     * @param intervalSeconds     delay between broadcasts in seconds; a non-positive
+     *                            value falls back to {@code 300}
+     * @param initialDelaySeconds delay before the first broadcast in seconds; a
+     *                            non-positive value falls back to the interval
+     * @param order               {@code random} or {@code sequential}; blank or
+     *                            absent values fall back to {@code random}
+     * @param messages            advertisement variants; {@code null} becomes an empty immutable list
      */
     public AdvertisementSettings {
         if (intervalSeconds <= 0) {

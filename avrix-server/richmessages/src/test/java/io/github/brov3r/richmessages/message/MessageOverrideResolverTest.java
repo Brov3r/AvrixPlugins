@@ -210,6 +210,32 @@ class MessageOverrideResolverTest {
     }
 
     @Test
+    void unavailableSteamIdDoesNotMatchConfiguredZero() {
+        List<MessageOverride> overrides = List.of(
+                new MessageOverride(List.of(), List.of("0"), List.of(PLAYER))
+        );
+
+        assertThat(MessageOverrideResolver.resolve(
+                overrides,
+                List.of(DEFAULT),
+                new PlayerIdentity("Brov3r", 0L, "user")
+        )).containsExactly(DEFAULT);
+    }
+
+    @Test
+    void zeroUsernameMatchesConfiguredZeroRegardlessOfSteamId() {
+        List<MessageOverride> overrides = List.of(
+                new MessageOverride(List.of(), List.of("0"), List.of(PLAYER))
+        );
+
+        assertThat(MessageOverrideResolver.resolve(
+                overrides,
+                List.of(DEFAULT),
+                new PlayerIdentity("0", 0L, "user")
+        )).containsExactly(PLAYER);
+    }
+
+    @Test
     void blankRoleDoesNotMatch() {
         List<MessageOverride> overrides = List.of(
                 new MessageOverride(List.of(" "), List.of(), List.of(ROLE))
@@ -257,6 +283,81 @@ class MessageOverrideResolverTest {
     }
 
     @Test
+    void fireAndFallUseTheirDedicatedVariants() {
+        MessageTemplate fire = template("fire");
+        MessageTemplate fall = template("fall");
+        DeathSettings settings = deathSettings(
+                List.of(template("environment")), List.of(fire), List.of(fall), List.of());
+
+        assertThat(MessageOverrideResolver.resolveDeath(
+                settings,
+                "fire",
+                new PlayerIdentity("Brov3r", 1L, "vip")
+        )).as("fire cause").containsExactly(fire);
+        assertThat(MessageOverrideResolver.resolveDeath(
+                settings,
+                "fall",
+                new PlayerIdentity("Brov3r", 1L, "vip")
+        )).as("fall cause").containsExactly(fall);
+    }
+
+    @Test
+    void fireAndFallUseEnvironmentWhenDedicatedListsAreEmpty() {
+        MessageTemplate environment = template("environment");
+        DeathSettings settings = deathSettings(List.of(environment), List.of(), List.of(), List.of());
+
+        for (String cause : List.of("fire", "fall")) {
+            assertThat(MessageOverrideResolver.resolveDeath(
+                    settings,
+                    cause,
+                    new PlayerIdentity("Brov3r", 1L, "vip")
+            )).as(cause).containsExactly(environment);
+        }
+    }
+
+    @Test
+    void deathOverrideUsesItsDedicatedFireAndFallVariants() {
+        MessageTemplate fire = template("override fire");
+        MessageTemplate fall = template("override fall");
+        DeathSettings settings = deathSettings(
+                List.of(DEFAULT),
+                List.of(),
+                List.of(),
+                List.of(new DeathOverride(List.of("vip"), List.of(), List.of(), List.of(),
+                        List.of(DEFAULT), List.of(), List.of(fire), List.of(fall)))
+        );
+
+        assertThat(MessageOverrideResolver.resolveDeath(
+                settings,
+                "fire",
+                new PlayerIdentity("Brov3r", 1L, "vip")
+        )).as("fire cause").containsExactly(fire);
+        assertThat(MessageOverrideResolver.resolveDeath(
+                settings,
+                "fall",
+                new PlayerIdentity("Brov3r", 1L, "vip")
+        )).as("fall cause").containsExactly(fall);
+    }
+
+    @Test
+    void fireOverrideFallsBackToItsFallbackBeforeTheSectionVariants() {
+        MessageTemplate overrideFallback = template("override fallback");
+        DeathSettings settings = deathSettings(
+                List.of(DEFAULT),
+                List.of(),
+                List.of(),
+                List.of(new DeathOverride(List.of("vip"), List.of(), List.of(), List.of(),
+                        List.of(), List.of(overrideFallback), List.of(), List.of()))
+        );
+
+        assertThat(MessageOverrideResolver.resolveDeath(
+                settings,
+                "fire",
+                new PlayerIdentity("Brov3r", 1L, "vip")
+        )).containsExactly(overrideFallback);
+    }
+
+    @Test
     void deathUsesFallbackWhenCauseListIsEmpty() {
         MessageTemplate fallback = template("fallback");
         DeathSettings settings = new DeathSettings(
@@ -285,6 +386,25 @@ class MessageOverrideResolverTest {
                 List.of(DEFAULT),
                 List.of(DEFAULT),
                 overrides
+        );
+    }
+
+    private static DeathSettings deathSettings(
+            List<MessageTemplate> environment,
+            List<MessageTemplate> fire,
+            List<MessageTemplate> fall,
+            List<DeathOverride> overrides
+    ) {
+        return new DeathSettings(
+                true,
+                true,
+                List.of(DEFAULT),
+                List.of(DEFAULT),
+                environment,
+                List.of(DEFAULT),
+                overrides,
+                fire,
+                fall
         );
     }
 

@@ -24,6 +24,12 @@ public record MotdSettings(
 
     /**
      * Creates MOTD settings and copies the variant lists.
+     *
+     * @param enabled        whether the custom MOTD is sent
+     * @param disableVanilla whether the vanilla server welcome message is suppressed
+     * @param sendAll        whether every message is sent in order instead of one random variant
+     * @param messages       default MOTD variants; {@code null} becomes an empty immutable list
+     * @param overrides      role- and player-specific variants; {@code null} becomes an empty immutable list
      */
     public MotdSettings {
         messages = messages == null ? List.of() : List.copyOf(messages);

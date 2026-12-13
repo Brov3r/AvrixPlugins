@@ -1,62 +1,35 @@
 package io.github.brov3r.richmessages.message;
 
-import com.avrix.api.chat.ChatTextParser;
 import com.avrix.api.utils.ChatMessageUtils;
-import com.avrix.api.utils.PlayerLookupUtils;
-import io.github.brov3r.richmessages.config.DeathOverride;
-import io.github.brov3r.richmessages.config.DeathSettings;
-import io.github.brov3r.richmessages.config.GeneralSettings;
-import io.github.brov3r.richmessages.config.MessageOverride;
-import io.github.brov3r.richmessages.config.MessageSection;
 import io.github.brov3r.richmessages.config.MessageTemplate;
-import io.github.brov3r.richmessages.config.MotdSettings;
 import io.github.brov3r.richmessages.config.RichMessagesConfig;
-import io.github.brov3r.richmessages.text.TemplateRenderer;
-import io.github.brov3r.richmessages.text.TextChunker;
 import io.github.brov3r.richmessages.text.VariantSelector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
-import zombie.characters.Role;
 import zombie.inventory.types.HandWeapon;
-import zombie.network.ServerOptions;
 
-import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.IllegalFormatException;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.OptionalInt;
+import java.util.Optional;
 import java.util.function.Predicate;
-import java.util.regex.Pattern;
+import java.util.function.Supplier;
 
 /**
  * Renders configured templates and sends them through the native server chat.
  */
 public final class MessageService {
     private static final Logger LOGGER = LoggerFactory.getLogger(MessageService.class);
-    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
-    private static final String NATIVE_CHAT_COLOR = "0,128,255";
-    private static final String FALLBACK_DISTANCE_FORMAT = "%.1f";
-    private static final String FIRE_DAMAGE_TYPE = "FIRE";
-    private static final Pattern DISTANCE_CONVERSION = Pattern.compile("%(?:[-+0,#]*\\d*(?:\\.\\d+)?)[fFeEgG]");
-    private static final long DEATH_DEDUPLICATION_MILLIS = 3000L;
     private static final long DAMAGE_CONTEXT_TTL_MILLIS = 5000L;
 
     private final RichMessagesConfig config;
     private final VariantSelector variants;
-    private final Predicate<String> broadcaster;
-    private final String distanceFormat;
-    private final Map<Short, Long> lastDeathAt = new HashMap<>();
-    private final DamageTracker<IsoGameCharacter> recentDamage = new DamageTracker<>();
+    private final MessageContextFactory contextFactory;
+    private final MessageDispatcher dispatcher;
+    private final DamageTracker<IsoGameCharacter, IsoGameCharacter> recentDamage = new DamageTracker<>();
+    private MessageTemplate pendingAdvertisement;
 
     /**
      * Creates a message service for the supplied configuration.
@@ -69,11 +42,10 @@ public final class MessageService {
     }
 
     MessageService(RichMessagesConfig config, VariantSelector variants, Predicate<String> broadcaster) {
-        this.config = config;
+        this.config = MessageValidator.validate(config);
         this.variants = variants;
-        this.broadcaster = broadcaster;
-        this.distanceFormat = normalizeDistanceFormat(config.general().distanceFormat());
-        validateTemplates();
+        this.contextFactory = new MessageContextFactory(this.config.general());
+        this.dispatcher = new MessageDispatcher(this.config.general(), variants, broadcaster);
     }
 
     /**
@@ -86,14 +58,14 @@ public final class MessageService {
             return;
         }
 
-        Map<String, String> context = baseContext(playerName(player), onlineCount(), player);
-        sendBroadcast("join", config.join(), context, player);
+        Map<String, String> context = contextFactory.joinContext(player);
+        dispatcher.sendBroadcast("join", config.join(), context, player);
         sendMotd(player, context);
     }
 
     private void sendMotd(IsoPlayer player, Map<String, String> context) {
         for (MessageTemplate template : motdMessages(player)) {
-            sendPrivate(player, "motd", template, context);
+            dispatcher.sendPrivate(player, "motd", template, context);
         }
     }
 
@@ -148,53 +120,73 @@ public final class MessageService {
             return;
         }
 
-        short onlineId = player.getOnlineID();
-        lastDeathAt.remove(onlineId);
-        recentDamage.clear(onlineId);
-        int onlineAfterLeave = Math.max(0, onlineCount() - 1);
-        sendBroadcastExcept("leave", config.leave(),
-                baseContext(playerName(player), onlineAfterLeave, player), player);
+        recentDamage.clear(player);
+        Map<String, String> context = contextFactory.leaveContext(player);
+        dispatcher.sendBroadcastExcept("leave", config.leave(), context, player);
     }
 
     /**
      * Sends a death or PvP kill message for a dead player.
+     * <p>
+     * This entry point remains for direct callers that do not receive the attributed death event.
+     * It delegates to {@link #handleDeath(IsoPlayer, IsoGameCharacter)} using the character's
+     * current attacker, if any.
      *
      * @param character character that died
      */
     public void handleDeath(IsoGameCharacter character) {
-        if (!(character instanceof IsoPlayer victim) || !shouldHandleDeath(config)) {
-            return;
+        if (character instanceof IsoPlayer victim) {
+            handleDeath(victim, victim.getAttackedBy());
         }
-        if (isDuplicateDeath(victim)) {
+    }
+
+    /**
+     * Sends a death or PvP kill message for the committed death attribution.
+     *
+     * @param victim player character whose death was committed
+     * @param killer character supplied by the kill operation, or {@code null}
+     */
+    void handleDeath(IsoPlayer victim, IsoGameCharacter killer) {
+        if (victim == null) {
             return;
         }
 
         long now = System.currentTimeMillis();
-        short onlineId = victim.getOnlineID();
-        IsoGameCharacter killer = recentDamage.attacker(onlineId, now, DAMAGE_CONTEXT_TTL_MILLIS).orElse(null);
-        String damageType = recentDamage.lastDamageType(onlineId, now, DAMAGE_CONTEXT_TTL_MILLIS).orElse("");
+        Optional<DamageTracker.Context<IsoGameCharacter>> recent =
+                recentDamage.consume(victim, now, DAMAGE_CONTEXT_TTL_MILLIS);
+        if (!shouldHandleDeath(config)) {
+            return;
+        }
 
-        boolean selfKill = killer == victim;
-        boolean onFire = victim.isOnFire() || FIRE_DAMAGE_TYPE.equalsIgnoreCase(damageType);
-        boolean killedByFall = victim.isKilledByFall();
+        boolean recentFire = killer == null && recent
+                .filter(context -> context.damageRecent(now, DAMAGE_CONTEXT_TTL_MILLIS))
+                .map(context -> context.damageType())
+                .filter(type -> DeathClassifier.FIRE.equalsIgnoreCase(type))
+                .isPresent();
+        boolean onFire = victim.isOnFire() || recentFire;
         String cause = DeathClassifier.classify(
-                killedByFall,
+                victim.isKilledByFall(),
                 onFire,
-                selfKill,
+                killer == victim,
                 killer instanceof IsoPlayer,
                 killer instanceof IsoZombie
         );
-        IsoGameCharacter contextKiller = selfKill ? null : killer;
         boolean pvp = DeathClassifier.PVP.equals(cause);
+        IsoGameCharacter contextKiller = pvp || DeathClassifier.ZOMBIE.equals(cause) ? killer : null;
+        DamageTracker.Context<IsoGameCharacter> consumedHit = recent.orElse(null);
+        DamageTracker.Context<IsoGameCharacter> matchingHit = pvp
+                && consumedHit != null
+                && consumedHit.attributedTo(contextKiller, now, DAMAGE_CONTEXT_TTL_MILLIS)
+                ? consumedHit
+                : null;
         Map<String, String> context = null;
         boolean killSent = false;
 
         if (pvp && config.kill().enabled()) {
-            context = deathContext(victim, contextKiller, cause);
-            Map<String, String> killContext = new HashMap<>(context);
+            context = contextFactory.deathContext(victim, contextKiller, cause, matchingHit);
             IsoPlayer killerPlayer = contextKiller instanceof IsoPlayer player ? player : null;
-            putSubject(killContext, killerPlayer);
-            killSent = sendBroadcast("kill", config.kill(), killContext, killerPlayer);
+            Map<String, String> killContext = contextFactory.copyForSubject(context, killerPlayer);
+            killSent = dispatcher.sendBroadcast("kill", config.kill(), killContext, killerPlayer);
         }
         if (!config.death().enabled()) {
             return;
@@ -203,7 +195,7 @@ public final class MessageService {
             return;
         }
         if (context == null) {
-            context = deathContext(victim, contextKiller, cause);
+            context = contextFactory.deathContext(victim, contextKiller, cause, matchingHit);
         }
 
         List<MessageTemplate> messages = MessageOverrideResolver.resolveDeath(
@@ -211,19 +203,30 @@ public final class MessageService {
                 cause,
                 PlayerIdentity.of(victim)
         );
-        sendBroadcast("death." + cause, messages, context);
+        dispatcher.sendBroadcast("death." + cause, messages, context);
     }
 
     /**
-     * Records a weapon hit so a later death can be attributed to a recent attacker.
+     * Records a weapon hit and the weapon and distance observed at that moment.
      *
      * @param attacker character that landed the hit
      * @param victim   character that received the hit
+     * @param weapon   weapon used for the hit, or {@code null} for an unarmed hit
      */
-    void recordWeaponHit(IsoGameCharacter attacker, IsoGameCharacter victim) {
-        if (victim instanceof IsoPlayer player) {
-            recentDamage.recordWeaponHit(player.getOnlineID(), attacker, System.currentTimeMillis());
+    void recordWeaponHit(IsoGameCharacter attacker, IsoGameCharacter victim, HandWeapon weapon) {
+        if (!(victim instanceof IsoPlayer player)
+                || !(attacker instanceof IsoPlayer attackerPlayer)
+                || !shouldHandleDeath(config)) {
+            return;
         }
+        float distance = player.DistTo(attackerPlayer);
+        recentDamage.recordWeaponHit(
+                player,
+                attackerPlayer,
+                contextFactory.weaponDisplayName(weapon),
+                distance,
+                System.currentTimeMillis()
+        );
     }
 
     /**
@@ -233,343 +236,80 @@ public final class MessageService {
      * @param damageType game damage type such as {@code FIRE} or {@code FALLDOWN}
      */
     void recordDamage(IsoGameCharacter victim, String damageType) {
-        if (victim instanceof IsoPlayer player && damageType != null) {
-            recentDamage.recordDamage(player.getOnlineID(), damageType, System.currentTimeMillis());
+        if (!(victim instanceof IsoPlayer player) || damageType == null || !shouldHandleDeath(config)) {
+            return;
         }
+        recentDamage.recordDamage(player, damageType, System.currentTimeMillis());
     }
 
     /**
      * Broadcasts one advertisement variant.
      */
     public void broadcastAdvertisement() {
+        tryBroadcastAdvertisement(false);
+    }
+
+    /**
+     * Broadcasts one advertisement variant and optionally retries the variant that previously failed.
+     * <p>
+     * A fresh attempt selects a variant and remembers it when every non-empty chunk fails. The
+     * following retry reuses that pending variant exactly once, then forgets it. The current
+     * player and server context is rendered again on every attempt.
+     *
+     * @param retry {@code true} to reuse the pending failed variant when one exists
+     * @return {@code false} only when every non-empty chunk of a selected variant failed;
+     *         {@code true} for partial, complete, empty, and disabled advertisements
+     */
+    boolean tryBroadcastAdvertisement(boolean retry) {
+        return tryBroadcastAdvertisement(retry, contextFactory::advertisementContext);
+    }
+
+    /**
+     * Broadcasts one advertisement variant using a lazily supplied rendering context.
+     *
+     * @param retry   {@code true} to reuse the pending failed variant when one exists
+     * @param context supplier invoked only when a variant is actually rendered
+     * @return {@code false} only when every non-empty chunk of a selected variant failed;
+     *         {@code true} for partial, complete, empty, and disabled advertisements
+     */
+    boolean tryBroadcastAdvertisement(boolean retry, Supplier<Map<String, String>> context) {
         if (!config.advertisements().enabled()) {
-            return;
+            pendingAdvertisement = null;
+            return true;
         }
         List<MessageTemplate> messages = config.advertisements().messages();
         if (messages.isEmpty()) {
-            return;
+            pendingAdvertisement = null;
+            return true;
         }
 
-        MessageTemplate template = config.advertisements().sequential()
-                ? variants.next("advertisements", messages)
-                : variants.pick("advertisements", messages);
+        boolean retrying = retry && pendingAdvertisement != null;
+        MessageTemplate template;
+        if (retrying) {
+            template = pendingAdvertisement;
+            pendingAdvertisement = null;
+        } else {
+            pendingAdvertisement = null;
+            template = config.advertisements().sequential()
+                    ? variants.next("advertisements", messages)
+                    : variants.pick("advertisements", messages);
+        }
         if (template == null) {
-            return;
+            return true;
         }
 
-        Map<String, String> context = baseContext("", onlineCount(), null);
-        List<String> chunks = render(template, context);
-        boolean sent = false;
-        for (String chunk : chunks) {
-            if (broadcaster.test(chunk)) {
-                sent = true;
-            } else {
-                LOGGER.debug("Chat is not ready; advertisement chunk was skipped");
+        MessageDispatcher.Delivery delivery = dispatcher.sendAdvertisement(template, context.get());
+        if (delivery == MessageDispatcher.Delivery.NONE) {
+            if (!retrying) {
+                pendingAdvertisement = template;
             }
-        }
-        if (!sent && !chunks.isEmpty()) {
             LOGGER.debug("Chat is not ready; advertisement was skipped");
-        }
-    }
-
-    private boolean sendBroadcast(
-            String key,
-            MessageSection section,
-            Map<String, String> context,
-            IsoPlayer subject
-    ) {
-        if (section == null || !section.enabled()) {
             return false;
         }
-        List<MessageTemplate> messages = MessageOverrideResolver.resolve(
-                section.overrides(),
-                section.messages(),
-                PlayerIdentity.of(subject)
-        );
-        return sendBroadcast(key, messages, context);
-    }
-
-    private boolean sendBroadcast(String key, List<MessageTemplate> messages, Map<String, String> context) {
-        MessageTemplate template = variants.pick(key, messages);
-        List<String> chunks = render(template, context);
-        if (chunks.isEmpty()) {
-            return false;
-        }
-
-        boolean sent = false;
-        for (String chunk : chunks) {
-            if (broadcaster.test(chunk)) {
-                sent = true;
-            } else {
-                LOGGER.debug("Chat is not ready; message '{}' chunk was skipped", key);
-            }
-        }
-        return sent;
-    }
-
-    private boolean sendBroadcastExcept(
-            String key,
-            MessageSection section,
-            Map<String, String> context,
-            IsoPlayer excluded
-    ) {
-        if (section == null || !section.enabled()) {
-            return false;
-        }
-        List<MessageTemplate> messages = MessageOverrideResolver.resolve(
-                section.overrides(),
-                section.messages(),
-                PlayerIdentity.of(excluded)
-        );
-        MessageTemplate template = variants.pick(key, messages);
-        List<String> chunks = render(template, context);
-        if (chunks.isEmpty()) {
-            return false;
-        }
-
-        List<IsoPlayer> recipients = recipientsExcept(PlayerLookupUtils.getOnlinePlayers(), excluded);
-        if (recipients.isEmpty()) {
-            return false;
-        }
-        boolean sent = false;
-        for (String chunk : chunks) {
-            for (IsoPlayer recipient : recipients) {
-                if (ChatMessageUtils.sendMessage(recipient, chunk)) {
-                    sent = true;
-                }
-            }
-        }
-        return sent;
-    }
-
-    private void sendPrivate(IsoPlayer player, String key, MessageTemplate template, Map<String, String> context) {
-        if (player == null || template == null) {
-            return;
-        }
-        List<String> chunks = render(template, context);
-        for (String chunk : chunks) {
-            if (!ChatMessageUtils.sendMessage(player, chunk)) {
-                LOGGER.debug("Chat is not ready; private message '{}' chunk was skipped", key);
-            }
-        }
-    }
-
-    private List<String> render(MessageTemplate template, Map<String, String> context) {
-        if (template == null) {
-            return List.of();
-        }
-
-        String rendered = TemplateRenderer.render(template.text(), context);
-        if (rendered.isBlank()) {
-            return List.of();
-        }
-
-        String color = template.color();
-        if (color == null || color.isBlank()) {
-            color = config.general().defaultColor();
-        }
-        if (color == null || color.isBlank()) {
-            color = NATIVE_CHAT_COLOR;
-        }
-        String parsed = ChatTextParser.parse(rendered, config.general().colorsEnabled(), color);
-        return TextChunker.split(parsed, TextChunker.MAX_MESSAGE_BYTES);
-    }
-
-    private Map<String, String> baseContext(String playerName, int online, IsoPlayer subject) {
-        Map<String, String> context = new HashMap<>();
-        context.put("PLAYER", playerName);
-        context.put("SERVERNAME", serverName());
-        context.put("ONLINE", Integer.toString(online));
-        context.put("MAXPLAYERS", Integer.toString(ServerOptions.getInstance().getMaxPlayers()));
-        context.put("DATE", LocalDate.now().format(DATE_FORMAT));
-        context.put("TIME", LocalTime.now().format(TIME_FORMAT));
-        putSubject(context, subject);
-        return context;
-    }
-
-    private void putSubject(Map<String, String> context, IsoPlayer player) {
-        putPlayerDetails(context, "", player);
-    }
-
-    private void putPlayerDetails(Map<String, String> context, String prefix, IsoPlayer player) {
-        if (player == null) {
-            PlayerPlaceholders.putUnknown(context, prefix);
-            return;
-        }
-
-        Role role = player.getRole();
-        OptionalInt lastPing = PlayerLookupUtils.getConnection(player)
-                .map(connection -> OptionalInt.of(connection.getLastPing()))
-                .orElseGet(OptionalInt::empty);
-        PlayerPlaceholders.put(
-                context,
-                prefix,
-                role == null ? null : role.getName(),
-                PlayerPlaceholders.connectionPing(lastPing),
-                PlayerPlaceholders.steamId(PlayerLookupUtils.getSteamId(player))
-        );
-    }
-
-    private String serverName() {
-        String name = ServerOptions.getInstance().getOption("PublicName");
-        return name == null || name.isBlank() ? "Server" : name;
-    }
-
-    private Map<String, String> deathContext(IsoPlayer victim, IsoGameCharacter killer, String cause) {
-        Map<String, String> context = baseContext(playerName(victim), onlineCount(), victim);
-        context.put("VICTIM", playerName(victim));
-        context.put("ATTACKER", attackerName(killer));
-        context.put("KILLER", attackerName(killer));
-        context.put("WEAPON", weaponName(killer));
-        context.put("DISTANCE", distance(victim, killer));
-        context.put("CAUSE", cause);
-        putPlayerDetails(context, "VICTIM", victim);
-        putPlayerDetails(context, "ATTACKER", killer instanceof IsoPlayer attacker ? attacker : null);
-        return context;
-    }
-
-    private String attackerName(IsoGameCharacter killer) {
-        GeneralSettings general = config.general();
-        if (killer instanceof IsoPlayer player) {
-            return playerName(player);
-        }
-        if (killer instanceof IsoZombie) {
-            return general.zombieAttacker();
-        }
-        if (killer == null) {
-            return general.environmentAttacker();
-        }
-        return general.unknownAttacker();
-    }
-
-    private String weaponName(IsoGameCharacter killer) {
-        if (!(killer instanceof IsoPlayer player)) {
-            return "";
-        }
-
-        HandWeapon weapon = player.getUseHandWeapon();
-        if (weapon == null && player.getPrimaryHandItem() instanceof HandWeapon primary) {
-            weapon = primary;
-        }
-        if (weapon == null) {
-            return config.general().bareHands();
-        }
-
-        String displayName = weapon.getDisplayName();
-        if (displayName == null || displayName.isBlank()) {
-            displayName = weapon.getFullType();
-        }
-        return displayName == null || displayName.isBlank() ? config.general().bareHands() : displayName;
-    }
-
-    private String distance(IsoPlayer victim, IsoGameCharacter killer) {
-        if (killer == null) {
-            return "";
-        }
-        float tiles = victim.DistTo(killer);
-        return String.format(Locale.ROOT, distanceFormat, tiles);
-    }
-
-    private String playerName(IsoPlayer player) {
-        String displayName = player.getDisplayName();
-        if (displayName != null && !displayName.isBlank()) {
-            return displayName;
-        }
-        String username = player.getUsername();
-        return username == null ? "" : username;
-    }
-
-    private int onlineCount() {
-        return PlayerLookupUtils.getOnlinePlayerCount();
-    }
-
-    private boolean isDuplicateDeath(IsoPlayer victim) {
-        long now = System.currentTimeMillis();
-        Long previous = lastDeathAt.put(victim.getOnlineID(), now);
-        return previous != null && now - previous < DEATH_DEDUPLICATION_MILLIS;
-    }
-
-    private void validateTemplates() {
-        MotdSettings motd = config.motd();
-        validateSection(config.join());
-        validateSection(config.leave());
-        validateSection(config.kill());
-        validateTemplates(motd.messages());
-        validateOverrides(motd.overrides());
-        validateDeathTemplates(config.death());
-        validateTemplates(config.advertisements().messages());
-    }
-
-    private void validateSection(MessageSection section) {
-        validateTemplates(section.messages());
-        validateOverrides(section.overrides());
-    }
-
-    private void validateOverrides(List<MessageOverride> overrides) {
-        for (MessageOverride override : overrides) {
-            validateTemplates(override.messages());
-        }
-    }
-
-    private void validateDeathTemplates(DeathSettings death) {
-        validateTemplates(death.pvp());
-        validateTemplates(death.zombie());
-        validateTemplates(death.environment());
-        validateTemplates(death.fallback());
-        for (DeathOverride override : death.overrides()) {
-            validateTemplates(override.pvp());
-            validateTemplates(override.zombie());
-            validateTemplates(override.environment());
-            validateTemplates(override.fallback());
-        }
-    }
-
-    private void validateTemplates(List<MessageTemplate> templates) {
-        for (MessageTemplate template : templates) {
-            int bytes = template.text().getBytes(StandardCharsets.UTF_8).length;
-            if (bytes > TextChunker.MAX_MESSAGE_BYTES) {
-                LOGGER.warn("Message template is {} bytes and will be split into multiple chat lines", bytes);
-            }
-        }
+        return true;
     }
 
     static boolean shouldHandleDeath(RichMessagesConfig config) {
         return config.death().enabled() || config.kill().enabled();
-    }
-
-    static String normalizeDistanceFormat(String format) {
-        if (format == null || format.isBlank()) {
-            return FALLBACK_DISTANCE_FORMAT;
-        }
-        if (!DISTANCE_CONVERSION.matcher(format).find()) {
-            LOGGER.warn("Invalid distanceFormat '{}': expected one floating-point conversion; using {}",
-                    format, FALLBACK_DISTANCE_FORMAT);
-            return FALLBACK_DISTANCE_FORMAT;
-        }
-        try {
-            String formatted = String.format(Locale.ROOT, format, 1.0f);
-            if (formatted.indexOf('\n') >= 0 || formatted.indexOf('\r') >= 0) {
-                LOGGER.warn("Invalid distanceFormat '{}': line breaks are not allowed; using {}",
-                        format, FALLBACK_DISTANCE_FORMAT);
-                return FALLBACK_DISTANCE_FORMAT;
-            }
-            return format;
-        } catch (IllegalFormatException exception) {
-            LOGGER.warn("Invalid distanceFormat '{}'; using {}", format, FALLBACK_DISTANCE_FORMAT, exception);
-            return FALLBACK_DISTANCE_FORMAT;
-        }
-    }
-
-    static <T> List<T> recipientsExcept(List<T> recipients, T excluded) {
-        if (recipients == null || recipients.isEmpty()) {
-            return List.of();
-        }
-        List<T> filtered = new ArrayList<>(recipients.size());
-        for (T recipient : recipients) {
-            if (recipient != excluded) {
-                filtered.add(recipient);
-            }
-        }
-        return filtered;
     }
 }

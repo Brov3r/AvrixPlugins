@@ -15,6 +15,10 @@ public record PlayerIdentity(String username, long steamId, String roleName) {
 
     /**
      * Creates an identity with normalized strings.
+     *
+     * @param username account username; {@code null} becomes an empty string
+     * @param steamId  SteamID64 value, or {@code 0} when unavailable
+     * @param roleName assigned role name; {@code null} becomes an empty string
      */
     public PlayerIdentity {
         username = username == null ? "" : username;

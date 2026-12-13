@@ -25,9 +25,15 @@ class DeathClassifierTest {
     }
 
     @Test
-    void fallDeathsAreEnvironmental() {
+    void fallDeathsAreFallEvenAfterAnEarlierPvpHit() {
         assertThat(DeathClassifier.classify(true, false, false, true, false))
-                .isEqualTo(DeathClassifier.ENVIRONMENT);
+                .isEqualTo(DeathClassifier.FALL);
+    }
+
+    @Test
+    void fallTakesPrecedenceOverFire() {
+        assertThat(DeathClassifier.classify(true, true, false, true, false))
+                .isEqualTo(DeathClassifier.FALL);
     }
 
     @Test

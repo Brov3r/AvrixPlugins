@@ -13,6 +13,9 @@ public record MessageTemplate(String text, String color) {
 
     /**
      * Creates a normalized message template.
+     *
+     * @param text  message template using the {@code <NAME>} placeholder form; {@code null} becomes an empty string
+     * @param color optional color name, hex value, or {@code r,g,b} channels; {@code null} becomes an empty string
      */
     public MessageTemplate {
         if (text == null) {

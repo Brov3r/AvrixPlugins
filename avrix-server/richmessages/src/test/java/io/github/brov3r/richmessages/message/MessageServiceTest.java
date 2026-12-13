@@ -10,9 +10,15 @@ import io.github.brov3r.richmessages.config.RichMessagesConfig;
 import io.github.brov3r.richmessages.text.VariantSelector;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -85,17 +91,17 @@ class MessageServiceTest {
 
     @Test
     void normalisesValidDistanceFormats() {
-        assertThat(MessageService.normalizeDistanceFormat("%.2f")).isEqualTo("%.2f");
-        assertThat(MessageService.normalizeDistanceFormat("tiles: %.0f")).isEqualTo("tiles: %.0f");
+        assertThat(MessageValidator.normalizeDistanceFormat("%.2f")).isEqualTo("%.2f");
+        assertThat(MessageValidator.normalizeDistanceFormat("tiles: %.0f")).isEqualTo("tiles: %.0f");
     }
 
     @Test
     void fallsBackFromInvalidOrLineBreakingDistanceFormats() {
-        assertThat(MessageService.normalizeDistanceFormat("%q")).isEqualTo("%.1f");
-        assertThat(MessageService.normalizeDistanceFormat("%d")).isEqualTo("%.1f");
-        assertThat(MessageService.normalizeDistanceFormat("%n")).isEqualTo("%.1f");
-        assertThat(MessageService.normalizeDistanceFormat("%.1f%n")).isEqualTo("%.1f");
-        assertThat(MessageService.normalizeDistanceFormat(null)).isEqualTo("%.1f");
+        assertThat(MessageValidator.normalizeDistanceFormat("%q")).isEqualTo("%.1f");
+        assertThat(MessageValidator.normalizeDistanceFormat("%d")).isEqualTo("%.1f");
+        assertThat(MessageValidator.normalizeDistanceFormat("%n")).isEqualTo("%.1f");
+        assertThat(MessageValidator.normalizeDistanceFormat("%.1f%n")).isEqualTo("%.1f");
+        assertThat(MessageValidator.normalizeDistanceFormat(null)).isEqualTo("%.1f");
     }
 
     @Test
@@ -123,6 +129,77 @@ class MessageServiceTest {
     }
 
     @Test
+    void deliveryIsCompleteWhenEveryChunkIsSent() {
+        assertThat(MessageDispatcher.deliver(List.of("one", "two"), chunk -> true))
+                .isEqualTo(MessageDispatcher.Delivery.COMPLETE);
+    }
+
+    @Test
+    void deliveryIsPartialWhenOnlySomeChunksAreSent() {
+        assertThat(MessageDispatcher.deliver(List.of("one", "two"), "one"::equals))
+                .isEqualTo(MessageDispatcher.Delivery.PARTIAL);
+    }
+
+    @Test
+    void deliveryIsNoneWhenEveryChunkFails() {
+        assertThat(MessageDispatcher.deliver(List.of("one", "two"), chunk -> false))
+                .isEqualTo(MessageDispatcher.Delivery.NONE);
+    }
+
+    @Test
+    void deliveryIsCompleteWhenThereAreNoNonEmptyChunks() {
+        AtomicInteger attempts = new AtomicInteger();
+        Predicate<String> reject = chunk -> {
+            attempts.incrementAndGet();
+            return false;
+        };
+
+        assertThat(MessageDispatcher.deliver(List.of(), reject)).isEqualTo(MessageDispatcher.Delivery.COMPLETE);
+        assertThat(MessageDispatcher.deliver(List.of("", ""), reject)).isEqualTo(MessageDispatcher.Delivery.COMPLETE);
+        assertThat(attempts).hasValue(0);
+    }
+
+    @Test
+    void advertisementRetryReusesTheFailedVariantOnceAndRendersFreshContext() {
+        AtomicBoolean ready = new AtomicBoolean(false);
+        AtomicInteger online = new AtomicInteger(1);
+        List<String> sent = new ArrayList<>();
+        AdvertisementSettings advertisements = new AdvertisementSettings(
+                true,
+                10,
+                5,
+                "sequential",
+                List.of(
+                        new MessageTemplate("first <ONLINE>", ""),
+                        new MessageTemplate("second <ONLINE>", "")
+                )
+        );
+        MessageService service = new MessageService(
+                new RichMessagesConfig(null, null, null, null, null, null, advertisements),
+                new VariantSelector(),
+                text -> {
+                    sent.add(text);
+                    return ready.get();
+                }
+        );
+        Supplier<Map<String, String>> context = () -> Map.of("ONLINE", Integer.toString(online.get()));
+
+        assertThat(service.tryBroadcastAdvertisement(false, context)).isFalse();
+
+        online.set(2);
+        ready.set(true);
+        assertThat(service.tryBroadcastAdvertisement(true, context)).isTrue();
+
+        online.set(3);
+        assertThat(service.tryBroadcastAdvertisement(false, context)).isTrue();
+
+        assertThat(sent).hasSize(3);
+        assertThat(sent.get(0)).contains("first 1");
+        assertThat(sent.get(1)).contains("first 2");
+        assertThat(sent.get(2)).contains("second 3");
+    }
+
+    @Test
     void deathHandlingIsDisabledOnlyWhenBothSectionsAreOff() {
         RichMessagesConfig disabled = new RichMessagesConfig(
                 null, null, null, new DeathSettings(false, true, List.of(), List.of(),
@@ -143,11 +220,18 @@ class MessageServiceTest {
     void recipientsAreExcludedByIdentity() {
         String alice = new String("Alice");
         String equalAlice = new String("Alice");
+        String anotherAlice = new String("Alice");
         String bob = new String("Bob");
 
-        assertThat(MessageService.recipientsExcept(List.of(alice, equalAlice, bob), alice))
-                .containsExactly(equalAlice, bob);
-        assertThat(MessageService.recipientsExcept(null, alice)).isEmpty();
+        List<String> recipients = Arrays.asList(alice, equalAlice, bob, alice, null, equalAlice, anotherAlice);
+
+        List<String> filtered = MessageDispatcher.recipientsExcept(recipients, alice);
+
+        assertThat(filtered).containsExactly(equalAlice, bob, anotherAlice);
+        assertThat(filtered.get(0)).isSameAs(equalAlice);
+        assertThat(filtered.get(1)).isSameAs(bob);
+        assertThat(filtered.get(2)).isSameAs(anotherAlice);
+        assertThat(MessageDispatcher.recipientsExcept(null, alice)).isEmpty();
     }
 
     private static MessageService service(MotdSettings motd) {

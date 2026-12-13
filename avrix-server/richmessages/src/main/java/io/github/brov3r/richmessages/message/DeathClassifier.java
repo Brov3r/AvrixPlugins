@@ -7,6 +7,7 @@ final class DeathClassifier {
     static final String PVP = "pvp";
     static final String ZOMBIE = "zombie";
     static final String FIRE = "fire";
+    static final String FALL = "fall";
     static final String ENVIRONMENT = "environment";
 
     private DeathClassifier() {
@@ -24,7 +25,7 @@ final class DeathClassifier {
      * @param attackerIsVictim whether the resolved attacker is the victim
      * @param attackerIsPlayer whether the resolved attacker is a player
      * @param attackerIsZombie whether the resolved attacker is a zombie
-     * @return one of {@code pvp}, {@code zombie}, {@code fire}, or {@code environment}
+     * @return one of {@code pvp}, {@code zombie}, {@code fire}, {@code fall}, or {@code environment}
      */
     static String classify(
             boolean killedByFall,
@@ -34,7 +35,7 @@ final class DeathClassifier {
             boolean attackerIsZombie
     ) {
         if (killedByFall) {
-            return ENVIRONMENT;
+            return FALL;
         }
         if (onFire) {
             return FIRE;

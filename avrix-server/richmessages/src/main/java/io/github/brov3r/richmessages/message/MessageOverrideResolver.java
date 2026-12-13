@@ -88,7 +88,9 @@ final class MessageOverrideResolver {
         return switch (cause) {
             case "pvp" -> settings.pvp();
             case "zombie" -> settings.zombie();
-            case "fire", "environment" -> settings.environment();
+            case "fire" -> withEnvironmentFallback(settings.fire(), settings.environment());
+            case "fall" -> withEnvironmentFallback(settings.fall(), settings.environment());
+            case "environment" -> settings.environment();
             default -> settings.fallback();
         };
     }
@@ -102,19 +104,31 @@ final class MessageOverrideResolver {
         return switch (cause) {
             case "pvp" -> override.pvp();
             case "zombie" -> override.zombie();
-            case "fire", "environment" -> override.environment();
+            case "fire" -> withEnvironmentFallback(override.fire(), override.environment());
+            case "fall" -> withEnvironmentFallback(override.fall(), override.environment());
+            case "environment" -> override.environment();
             default -> override.fallback();
         };
     }
 
+    private static List<MessageTemplate> withEnvironmentFallback(
+            List<MessageTemplate> specific,
+            List<MessageTemplate> environment
+    ) {
+        return specific.isEmpty() ? environment : specific;
+    }
+
     private static boolean matchesPlayers(List<String> players, PlayerIdentity identity) {
-        String steamId = Long.toString(identity.steamId());
+        String steamId = identity.steamId() == 0L ? null : Long.toString(identity.steamId());
         for (String player : players) {
             if (player == null || player.isBlank()) {
                 continue;
             }
             String candidate = player.trim();
-            if (candidate.equalsIgnoreCase(identity.username()) || candidate.equals(steamId)) {
+            if (candidate.equalsIgnoreCase(identity.username())) {
+                return true;
+            }
+            if (steamId != null && candidate.equals(steamId)) {
                 return true;
             }
         }

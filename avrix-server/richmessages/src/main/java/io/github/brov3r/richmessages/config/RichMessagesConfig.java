@@ -26,6 +26,21 @@ public record RichMessagesConfig(
 
     /**
      * Creates a configuration with disabled defaults for omitted sections.
+     *
+     * @param general        shared text and color settings; {@code null} falls back
+     *                       to {@link GeneralSettings#defaults()}
+     * @param join           messages broadcast when a player joins; {@code null}
+     *                       becomes a disabled section
+     * @param leave          messages broadcast when a player leaves; {@code null}
+     *                       becomes a disabled section
+     * @param death          death messages grouped by cause; {@code null} falls back
+     *                       to {@link DeathSettings#disabled()}
+     * @param kill           messages broadcast for player-versus-player kills;
+     *                       {@code null} becomes a disabled section
+     * @param motd           private message of the day sent on join; {@code null}
+     *                       falls back to {@link MotdSettings#disabled()}
+     * @param advertisements periodic chat advertisements; {@code null} falls back
+     *                       to {@link AdvertisementSettings#disabled()}
      */
     public RichMessagesConfig {
         if (general == null) {

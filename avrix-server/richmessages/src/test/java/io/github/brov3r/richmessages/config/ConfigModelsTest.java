@@ -64,6 +64,8 @@ class ConfigModelsTest {
         assertThat(death.zombie()).isEmpty();
         assertThat(death.environment()).isEmpty();
         assertThat(death.fallback()).isEmpty();
+        assertThat(death.fire()).isEmpty();
+        assertThat(death.fall()).isEmpty();
     }
 
     @Test
@@ -80,6 +82,22 @@ class ConfigModelsTest {
     }
 
     @Test
+    void legacyConstructorsHaveNoFireOrFallVariants() {
+        MessageTemplate template = new MessageTemplate("message", "");
+        DeathSettings withOverrides = new DeathSettings(
+                true, true, List.of(template), List.of(template), List.of(template),
+                List.of(template), List.of());
+        DeathSettings withoutOverrides = new DeathSettings(
+                true, true, List.of(template), List.of(template), List.of(template), List.of(template));
+
+        assertThat(withOverrides.fire()).isEmpty();
+        assertThat(withOverrides.fall()).isEmpty();
+        assertThat(withoutOverrides.fire()).isEmpty();
+        assertThat(withoutOverrides.fall()).isEmpty();
+        assertThat(withoutOverrides.overrides()).isEmpty();
+    }
+
+    @Test
     void disabledSectionsHaveNoMessages() {
         assertThat(MessageSection.disabled().enabled()).isFalse();
         assertThat(MessageSection.disabled().messages()).isEmpty();
@@ -90,6 +108,8 @@ class ConfigModelsTest {
         assertThat(DeathSettings.disabled().environment()).isEmpty();
         assertThat(DeathSettings.disabled().fallback()).isEmpty();
         assertThat(DeathSettings.disabled().overrides()).isEmpty();
+        assertThat(DeathSettings.disabled().fire()).isEmpty();
+        assertThat(DeathSettings.disabled().fall()).isEmpty();
         assertThat(MotdSettings.disabled().enabled()).isFalse();
         assertThat(MotdSettings.disabled().sendAll()).isFalse();
         assertThat(MotdSettings.disabled().messages()).isEmpty();

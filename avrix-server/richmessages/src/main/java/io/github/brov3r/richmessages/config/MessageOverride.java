@@ -16,6 +16,10 @@ public record MessageOverride(List<String> roles, List<String> players, List<Mes
 
     /**
      * Creates a normalized override and copies all lists.
+     *
+     * @param roles    role names matched case-insensitively; {@code null} becomes an empty immutable list
+     * @param players  usernames or SteamIDs matched case-insensitively; {@code null} becomes an empty immutable list
+     * @param messages replacement variants; {@code null} becomes an empty immutable list
      */
     public MessageOverride {
         roles = roles == null ? List.of() : List.copyOf(roles);

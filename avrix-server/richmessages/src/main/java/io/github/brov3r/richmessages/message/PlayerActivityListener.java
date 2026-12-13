@@ -52,7 +52,7 @@ public final class PlayerActivityListener {
     @SubscribeEvent("OnWeaponHitCharacter")
     public void onWeaponHitCharacter(IsoGameCharacter attacker, IsoGameCharacter victim, HandWeapon weapon,
             float damage) {
-        messages.recordWeaponHit(attacker, victim);
+        messages.recordWeaponHit(attacker, victim, weapon);
     }
 
     /**
@@ -68,11 +68,24 @@ public final class PlayerActivityListener {
     }
 
     /**
-     * Handles any character death and filters players inside the service.
+     * Handles the committed player death attribution published by the Avrix API.
+     *
+     * @param victim player character whose death was committed
+     * @param killer character supplied by the kill operation, or {@code null}
+     */
+    @SubscribeEvent(AvrixEvents.PLAYER_DEATH_ATTRIBUTED)
+    void onPlayerDeathAttributed(IsoPlayer victim, IsoGameCharacter killer) {
+        messages.handleDeath(victim, killer);
+    }
+
+    /**
+     * Handles a legacy direct character death callback without subscribing to the game event.
+     * <p>
+     * Death announcements are driven by {@link #onPlayerDeathAttributed(IsoPlayer, IsoGameCharacter)}
+     * so the earlier {@code OnCharacterDeath} notification cannot announce the same death twice.
      *
      * @param character dead character
      */
-    @SubscribeEvent("OnCharacterDeath")
     public void onCharacterDeath(IsoGameCharacter character) {
         messages.handleDeath(character);
     }

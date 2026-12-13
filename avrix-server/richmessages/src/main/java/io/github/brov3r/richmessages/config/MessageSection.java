@@ -16,6 +16,10 @@ public record MessageSection(boolean enabled, List<MessageTemplate> messages, Li
 
     /**
      * Creates a message section and copies the variant lists.
+     *
+     * @param enabled   whether the section is active
+     * @param messages  default message variants; {@code null} becomes an empty immutable list
+     * @param overrides role- and player-specific variants; {@code null} becomes an empty immutable list
      */
     public MessageSection {
         messages = messages == null ? List.of() : List.copyOf(messages);
