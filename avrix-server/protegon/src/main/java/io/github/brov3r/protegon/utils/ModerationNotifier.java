@@ -287,7 +287,8 @@ public final class ModerationNotifier {
 
             long now = System.currentTimeMillis();
             String key = key(username);
-            if (isRecentlyBanned(key, now)) {
+            boolean banKick = isBanKick(description);
+            if (banKick && isRecentlyBanned(key, now)) {
                 PENDING_KICKS.remove(key);
                 return false;
             }
@@ -295,13 +296,19 @@ public final class ModerationNotifier {
             BanContext context = BAN_CONTEXT.get();
             if (context != null
                     && (context.steamTarget || sameText(context.username, username))
-                    && isBanKick(description)) {
+                    && banKick) {
+                PENDING_KICKS.remove(key);
                 context.delivered = true;
                 return recordBan(username, ip, steamId, context.actor, context.reason, now);
             }
 
-            if (isBanKick(description)) {
+            if (banKick) {
                 PENDING_KICKS.remove(key);
+                if (ACTOR_OVERRIDE.get() != null) {
+                    // Avrix drops the ban reason on this kick, so the owner reports the
+                    // confirmed result of its own ban instead.
+                    return false;
+                }
                 return recordBan(username, ip, steamId, null, reason, now);
             }
 
@@ -344,6 +351,33 @@ public final class ModerationNotifier {
      */
     static void endProtegonPunishment() {
         ACTOR_OVERRIDE.remove();
+    }
+
+    /**
+     * Reports a ban whose outcome Protegon received directly from the Avrix API.
+     *
+     * <p>The notification is sent only for a successful ban applied while the current
+     * thread is marked as a Protegon punishment. The action is reported exactly once per
+     * confirmed ban with the original reason, and the implicit kick of the same ban is
+     * suppressed afterwards. A failed or external ban is ignored.</p>
+     *
+     * @param username         banned account name
+     * @param success          {@code true} when the API confirmed the ban
+     * @param sendNotification callback that sends the ban notification
+     */
+    static void onProtegonBanResult(String username, boolean success, Runnable sendNotification) {
+        try {
+            if (!success || ACTOR_OVERRIDE.get() == null) {
+                return;
+            }
+
+            String key = key(username);
+            PENDING_KICKS.remove(key);
+            markRecentBan(key, System.currentTimeMillis());
+            sendNotification.run();
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Could not report a confirmed Protegon ban", exception);
+        }
     }
 
     static String resolveActor(String issuedBy) {

@@ -6,6 +6,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import zombie.network.Userlog;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -208,5 +210,92 @@ class ModerationNotificationTest {
         assertThat(ModerationNotifier.resolveActor("Avrix"))
                 .as("actor after the override is cleared")
                 .isEqualTo("Avrix");
+    }
+
+    @Test
+    void protegonBanIsReportedFromConfirmedResultOnly() {
+        AtomicInteger notifications = new AtomicInteger();
+        ModerationNotifier.beginProtegonPunishment();
+        try {
+            assertThat(ModerationNotifier.onKick(
+                    "Dave", "You were banned", null, "127.0.0.7", 7L))
+                    .as("implicit kick of the Protegon ban has no reason")
+                    .isFalse();
+
+            ModerationNotifier.onProtegonBanResult("Dave", true, notifications::incrementAndGet);
+            assertThat(notifications)
+                    .as("confirmed Protegon ban")
+                    .hasValue(1);
+
+            assertThat(ModerationNotifier.onKick(
+                    "Erin", "You were banned", null, "127.0.0.8", 7L))
+                    .as("auxiliary ban kick of a linked account")
+                    .isFalse();
+        } finally {
+            ModerationNotifier.endProtegonPunishment();
+        }
+        assertThat(notifications)
+                .as("confirmed Protegon ban after the mark is cleared")
+                .hasValue(1);
+    }
+
+    @Test
+    void repeatedProtegonBanIsReportedAgain() {
+        AtomicInteger notifications = new AtomicInteger();
+        ModerationNotifier.beginProtegonPunishment();
+        try {
+            ModerationNotifier.onProtegonBanResult("Frank", true, notifications::incrementAndGet);
+            ModerationNotifier.onProtegonBanResult("Frank", true, notifications::incrementAndGet);
+        } finally {
+            ModerationNotifier.endProtegonPunishment();
+        }
+
+        assertThat(notifications)
+                .as("each confirmed ban of the same account")
+                .hasValue(2);
+    }
+
+    @Test
+    void unconfirmedOrExternalBanIsNotReported() {
+        AtomicInteger notifications = new AtomicInteger();
+        ModerationNotifier.beginProtegonPunishment();
+        try {
+            ModerationNotifier.onProtegonBanResult("Grace", false, notifications::incrementAndGet);
+        } finally {
+            ModerationNotifier.endProtegonPunishment();
+        }
+        ModerationNotifier.onProtegonBanResult("Grace", true, notifications::incrementAndGet);
+
+        assertThat(notifications)
+                .as("failed ban and external ban without a Protegon mark")
+                .hasValue(0);
+    }
+
+    @Test
+    void recentProtegonBanDoesNotSuppressOrdinaryKick() {
+        AtomicInteger notifications = new AtomicInteger();
+        ModerationNotifier.beginProtegonPunishment();
+        try {
+            ModerationNotifier.onProtegonBanResult("Heidi", true, notifications::incrementAndGet);
+        } finally {
+            ModerationNotifier.endProtegonPunishment();
+        }
+        assertThat(notifications)
+                .as("confirmed Protegon ban without a kick")
+                .hasValue(1);
+
+        assertThat(ModerationNotifier.onKick(
+                "Heidi", "You were banned", null, "127.0.0.9", 9L))
+                .as("kick of a ban that was already reported")
+                .isFalse();
+
+        assertThat(ModerationNotifier.onUserLog(
+                "Heidi", Userlog.UserlogType.Kicked, "spam", "Admin"))
+                .as("independent kick audit record")
+                .isTrue();
+        assertThat(ModerationNotifier.onKick(
+                "Heidi", "UI_Policy_KickReason", "spam", "127.0.0.9", 9L))
+                .as("ordinary audited kick after a Protegon ban")
+                .isTrue();
     }
 }

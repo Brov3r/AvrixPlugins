@@ -365,6 +365,8 @@ public final class ModuleUtils {
             String reason
     ) {
         ModerationActionUtils.ModerationResult result = ModerationActionUtils.banPlayer(username, reason);
+        ModerationNotifier.onProtegonBanResult(username, result.success(), () ->
+                DiscordWebhook.sendModerationAction(username, ip, steamId, PunishType.BAN, "Protegon", reason));
         if (!result.success()) {
             LOGGER.warn("Failed to ban '{}': {}", username, result.message());
             return false;
