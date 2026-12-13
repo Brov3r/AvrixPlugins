@@ -1,5 +1,6 @@
 package com.avrix.api.permissions;
 
+import com.avrix.api.database.DatabaseRuntime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import zombie.ZomboidFileSystem;
@@ -13,7 +14,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -70,15 +70,11 @@ public final class DatabasePermissionsHelper {
                 return null;
             }
 
-            Connection connection = DriverManager.getConnection("jdbc:sqlite:" + databasePath);
-            try (Statement stat = connection.createStatement()) {
-                stat.execute("PRAGMA busy_timeout = 5000");
-            }
+            Connection connection = DatabaseRuntime.openExisting(databasePath, 5000);
             permissionConnection = connection;
             return connection;
         } catch (Exception e) {
-            DebugType.Multiplayer.printException(
-                    e, "Failed to open the dedicated permissions database connection", LogSeverity.Error);
+            LOGGER.error("Failed to open the dedicated permissions database connection", e);
             return null;
         } finally {
             DATABASE_LOCK.unlock();
@@ -655,12 +651,9 @@ public final class DatabasePermissionsHelper {
         }
 
         return executeLocked("Failed to delete player permission for user: " + identifier, () -> {
-            try (PreparedStatement stat = conn.prepareStatement(
-                    "DELETE FROM player_permissions WHERE identifier = ? AND node = ?")) {
-                stat.setString(1, PermissionsManager.normalizeIdentifier(identifier));
-                stat.setString(2, node.strip().toLowerCase(Locale.ROOT));
-                stat.executeUpdate();
-            }
+            DatabaseRuntime.executeUpdate(conn,
+                    "DELETE FROM player_permissions WHERE identifier = ? AND node = ?",
+                    PermissionsManager.normalizeIdentifier(identifier), node.strip().toLowerCase(Locale.ROOT));
         });
     }
 
@@ -677,11 +670,8 @@ public final class DatabasePermissionsHelper {
         }
 
         return executeLocked("Failed to delete all player permissions for user: " + identifier, () -> {
-            try (PreparedStatement stat = conn.prepareStatement(
-                    "DELETE FROM player_permissions WHERE identifier = ?")) {
-                stat.setString(1, PermissionsManager.normalizeIdentifier(identifier));
-                stat.executeUpdate();
-            }
+            DatabaseRuntime.executeUpdate(conn, "DELETE FROM player_permissions WHERE identifier = ?",
+                    PermissionsManager.normalizeIdentifier(identifier));
         });
     }
 
@@ -836,13 +826,11 @@ public final class DatabasePermissionsHelper {
                 return true;
             } catch (SQLException e) {
                 rollbackSavepoint(conn, "avrix_role_data", e);
-                DebugType.Multiplayer.printException(
-                        e, "Failed to persist extended data for role: " + role.getName(), LogSeverity.Error);
+                LOGGER.error("Failed to persist extended data for role: {}", role.getName(), e);
                 return false;
             }
         } catch (SQLException e) {
-            DebugType.Multiplayer.printException(
-                    e, "Failed to start role data transaction for: " + role.getName(), LogSeverity.Error);
+            LOGGER.error("Failed to start role data transaction for: {}", role.getName(), e);
             return false;
         } finally {
             DATABASE_LOCK.unlock();
@@ -885,12 +873,17 @@ public final class DatabasePermissionsHelper {
         if (!permissions.isEmpty()) {
             try (PreparedStatement insertStat = conn.prepareStatement(
                     "INSERT INTO role_permissions (role, node) VALUES (?, ?)")) {
+                boolean pending = false;
                 for (String permission : permissions) {
                     if (permission != null && !permission.isBlank()) {
                         insertStat.setInt(1, roleId);
                         insertStat.setString(2, permission.strip());
-                        insertStat.executeUpdate();
+                        insertStat.addBatch();
+                        pending = true;
                     }
+                }
+                if (pending) {
+                    insertStat.executeBatch();
                 }
             }
         }
@@ -904,12 +897,17 @@ public final class DatabasePermissionsHelper {
         if (!parents.isEmpty()) {
             try (PreparedStatement insertStat = conn.prepareStatement(
                     "INSERT INTO role_parents (role, parent) VALUES (?, ?)")) {
+                boolean pending = false;
                 for (String parent : parents) {
                     if (parent != null && !parent.isBlank()) {
                         insertStat.setInt(1, roleId);
                         insertStat.setString(2, parent.strip());
-                        insertStat.executeUpdate();
+                        insertStat.addBatch();
+                        pending = true;
                     }
+                }
+                if (pending) {
+                    insertStat.executeBatch();
                 }
             }
         }
@@ -927,8 +925,9 @@ public final class DatabasePermissionsHelper {
                     insertStat.setInt(1, roleId);
                     insertStat.setString(2, entry.getKey());
                     insertStat.setString(3, entry.getValue());
-                    insertStat.executeUpdate();
+                    insertStat.addBatch();
                 }
+                insertStat.executeBatch();
             }
         }
     }
@@ -1043,8 +1042,37 @@ public final class DatabasePermissionsHelper {
             }
         } catch (SQLException e) {
             RoleDefinitionEvents.persistenceFailed();
-            DebugType.Multiplayer.printException(
-                    e, "Failed to load extended data for role: " + role.getName(), LogSeverity.Error);
+            LOGGER.error("Failed to load extended data for role: {}", role.getName(), e);
+        } finally {
+            DATABASE_LOCK.unlock();
+        }
+    }
+
+    /**
+     * Loads extended attributes for several already persisted roles in one pass.
+     * <p>
+     * Each role must have a positive ID stored in the database. When the batched load fails,
+     * every role is loaded through {@link #loadCustomRoleData(Connection, ExtendedRole)} instead,
+     * so a failure in one batch does not leave the remaining roles uninitialized.
+     *
+     * @param conn  active SQLite connection
+     * @param roles roles previously persisted with a positive ID
+     */
+    public static void loadCustomRoleDataBulk(Connection conn, List<ExtendedRole> roles) {
+        if (conn == null || roles == null || roles.isEmpty()) {
+            return;
+        }
+
+        DATABASE_LOCK.lock();
+        try {
+            RoleBatchLoader.load(conn, roles);
+        } catch (SQLException e) {
+            LOGGER.error("Failed to load extended role data in bulk, falling back to per-role loading", e);
+            for (ExtendedRole role : roles) {
+                if (role != null && role.getId() > 0) {
+                    loadCustomRoleData(conn, role);
+                }
+            }
         } finally {
             DATABASE_LOCK.unlock();
         }

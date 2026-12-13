@@ -1,5 +1,6 @@
 package com.avrix.api.mixins.server;
 
+import com.avrix.api.database.DatabaseRuntime;
 import com.avrix.api.permissions.DatabasePermissionsHelper;
 import com.avrix.api.permissions.ExtendedRole;
 import com.avrix.api.permissions.PermissionEvents;
@@ -15,22 +16,28 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import zombie.ZomboidFileSystem;
 import zombie.characters.Role;
 import zombie.characters.Roles;
+import zombie.core.Core;
+import zombie.network.GameServer;
 import zombie.network.ServerWorldDatabase;
 
 import java.lang.reflect.Field;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * Mixin for {@link ServerWorldDatabase} enabling SQLite persistence and startup loading
- * of all {@link ExtendedRole} and permissions configuration.
+ * of all {@link ExtendedRole} and permissions configuration, and registering the world
+ * database with {@link DatabaseRuntime} on a dedicated server.
  */
 @Mixin(ServerWorldDatabase.class)
 public class ServerWorldDatabaseMixin {
@@ -45,8 +52,10 @@ public class ServerWorldDatabaseMixin {
     }
 
     /**
-     * Initializes extended role tables and loads persistent player state
-     * immediately after {@link ServerWorldDatabase#create()} finishes and the SQLite connection is ready.
+     * Initializes extended role tables and loads persistent player state immediately after
+     * {@link ServerWorldDatabase#create()} finishes and the SQLite connection is ready.
+     * On a server the world database is also attached to {@link DatabaseRuntime} before any
+     * permissions work, so a runtime registration failure never blocks permissions loading.
      *
      * @param callback injection callback provided by the mixin framework
      */
@@ -58,6 +67,19 @@ public class ServerWorldDatabaseMixin {
         ServerWorldDatabase db = (ServerWorldDatabase) (Object) this;
         try {
             Connection conn = getConnection(db);
+
+            if (GameServer.server && !GameServer.softReset && conn != null) {
+                try {
+                    if (!conn.isClosed()) {
+                        DatabaseRuntime.serverReady(
+                                Path.of(ZomboidFileSystem.instance.getCacheDir(), "db", GameServer.serverName + ".db"),
+                                () -> Core.gameSaveWorld
+                        );
+                    }
+                } catch (SQLException | RuntimeException e) {
+                    LOGGER.error("Failed to register the world database runtime", e);
+                }
+            }
 
             DatabasePermissionsHelper.initDatabaseSchema(conn);
             PermissionsManager.loadDatabasePlayerPermissions(conn);
@@ -179,6 +201,7 @@ public class ServerWorldDatabaseMixin {
     /**
      * Extends persisted roles while leaving unsaved objects available for the native first save.
      * The native initializer resolves its final default references from this list after loading.
+     * Already persisted replacements are loaded in one batch after the loop.
      *
      * @param conn active world database connection
      * @param roles role instances populated by the native loader
@@ -191,6 +214,8 @@ public class ServerWorldDatabaseMixin {
         }
         DatabasePermissionsHelper.initDatabaseSchema(conn);
 
+        List<ExtendedRole> persistedRoles = new ArrayList<>();
+        List<Integer> persistedPositions = new ArrayList<>();
         for (int i = 0; i < roles.size(); i++) {
             Role standardRole = roles.get(i);
             // Roles.save assigns IDs to the list entries, then persists the separately held default references.
@@ -213,8 +238,14 @@ public class ServerWorldDatabaseMixin {
                 extendedRole.setReadOnly();
             }
 
-            DatabasePermissionsHelper.loadCustomRoleData(conn, extendedRole);
-            roles.set(i, extendedRole);
+            persistedRoles.add(extendedRole);
+            persistedPositions.add(i);
+        }
+
+        DatabasePermissionsHelper.loadCustomRoleDataBulk(conn, persistedRoles);
+
+        for (int i = 0; i < persistedPositions.size(); i++) {
+            roles.set(persistedPositions.get(i), persistedRoles.get(i));
         }
     }
 

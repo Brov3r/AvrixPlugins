@@ -1,5 +1,7 @@
 package com.avrix.api.utils;
 
+import com.avrix.api.database.DatabaseRuntime;
+
 import zombie.characters.Role;
 import zombie.characters.Roles;
 import zombie.core.Core;
@@ -76,14 +78,8 @@ final class ModerationDatabase {
 
     static boolean changeRole(Connection connection, Account account, Role role) throws SQLException {
         String sql = "UPDATE whitelist SET role = ? WHERE id = ? AND username = ? AND world = ? AND role = ?";
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setInt(1, role.getId());
-            statement.setInt(2, account.id());
-            statement.setString(3, account.username());
-            statement.setString(4, Core.gameSaveWorld);
-            statement.setInt(5, account.roleId());
-            return statement.executeUpdate() == 1;
-        }
+        return DatabaseRuntime.executeUpdate(connection, sql, role.getId(), account.id(), account.username(),
+                Core.gameSaveWorld, account.roleId()) == 1;
     }
 
     static boolean changeSteamBan(Connection connection, String steamId, String reason, boolean ban)
@@ -136,12 +132,7 @@ final class ModerationDatabase {
     }
 
     private static boolean update(Connection connection, String sql, String... values) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            for (int index = 0; index < values.length; index++) {
-                statement.setString(index + 1, values[index]);
-            }
-            return statement.executeUpdate() > 0;
-        }
+        return DatabaseRuntime.executeUpdate(connection, sql, (Object[]) values) > 0;
     }
 
     record Account(int id, String username, int roleId) {
