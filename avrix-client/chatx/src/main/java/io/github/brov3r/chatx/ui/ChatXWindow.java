@@ -194,6 +194,20 @@ public final class ChatXWindow extends Window {
     }
 
     /**
+     * Consumes any wheel input bubbling over the chat window so it cannot reach the game camera zoom.
+     *
+     * @param x      horizontal pointer position relative to the widget
+     * @param y      vertical pointer position relative to the widget
+     * @param deltaX horizontal scroll amount in wheel steps
+     * @param deltaY vertical scroll amount in wheel steps
+     * @return true when the window scrolled or any wheel step was present, including at the scroll boundary
+     */
+    @Override
+    protected boolean onPointerScroll(float x, float y, float deltaX, float deltaY) {
+        return super.onPointerScroll(x, y, deltaX, deltaY) || deltaX != 0 || deltaY != 0;
+    }
+
+    /**
      * Toggles the chat window from the game key binding.
      */
     public void toggleFromHotkey() {
