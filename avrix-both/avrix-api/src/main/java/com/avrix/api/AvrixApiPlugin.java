@@ -1,5 +1,8 @@
 package com.avrix.api;
 
+import com.avrix.api.data.Data;
+import com.avrix.api.database.Databases;
+import com.avrix.api.placeholders.Placeholders;
 import com.avrix.api.scheduler.Scheduler;
 import com.avrix.api.scheduler.SchedulerRuntime;
 import com.avrix.api.utils.TemporaryModerationUtils;
@@ -28,11 +31,15 @@ public final class AvrixApiPlugin implements Plugin {
     }
 
     /**
-     * Stops temporary moderation and closes the shared scheduler.
+     * Stops temporary moderation, resets placeholders to builtins, stops the shared scheduler and
+     * its persistent tasks, drains persistent data and releases plugin databases.
      */
     @Override
     public void onShutdown() {
         TemporaryModerationUtils.shutdown();
+        Placeholders.shutdown();
         SchedulerRuntime.shutdown();
+        Data.shutdown();
+        Databases.shutdown();
     }
 }

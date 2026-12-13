@@ -1,5 +1,6 @@
 package com.avrix.api.mixins.server;
 
+import com.avrix.api.database.DatabaseRuntime;
 import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.permissions.PermissionEvents;
@@ -18,7 +19,8 @@ import zombie.network.GameServer;
 import zombie.network.IConnection;
 
 /**
- * Mixin for {@link GameServer} injecting permission synchronization hooks.
+ * Mixin for {@link GameServer} injecting permission synchronization hooks and a fallback
+ * {@link DatabaseRuntime#shutdown()} call when the server main method returns.
  */
 @Mixin(GameServer.class)
 public class GameServerPermissionsMixin {
@@ -83,7 +85,8 @@ public class GameServerPermissionsMixin {
     }
 
     /**
-     * Releases permissions state if the server main method returns without closing the world database.
+     * Releases permissions state if the server main method returns without closing the world database,
+     * and shuts down the database runtime as a fallback.
      *
      * @param arguments server launch arguments
      * @param callback injection callback provided by the mixin framework
@@ -91,5 +94,6 @@ public class GameServerPermissionsMixin {
     @Inject(method = "main([Ljava/lang/String;)V", at = @At("RETURN"))
     private static void onServerExit(String[] arguments, CallbackInfo callback) {
         PermissionsManager.shutdown();
+        DatabaseRuntime.shutdown();
     }
 }

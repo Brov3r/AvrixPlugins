@@ -53,6 +53,7 @@ class PluginMetadataTest {
             "com.avrix.api.mixins.server.HelpCommandMixin",
             "com.avrix.api.mixins.server.RolesMixin",
             "com.avrix.api.mixins.server.ServerWorldDatabaseMixin",
+            "com.avrix.api.mixins.server.ServerPlayerDBMixin",
             "com.avrix.api.mixins.server.ServerMapLifecycleMixin",
             "com.avrix.api.mixins.server.ReloadOptionsCommandMixin",
             "com.avrix.api.mixins.server.KickUserCommandMixin",

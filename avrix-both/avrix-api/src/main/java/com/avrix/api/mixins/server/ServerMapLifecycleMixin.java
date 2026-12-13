@@ -1,5 +1,6 @@
 package com.avrix.api.mixins.server;
 
+import com.avrix.api.database.DatabaseRuntime;
 import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.ServerSavePhaseEvent;
@@ -17,9 +18,12 @@ import zombie.network.ServerMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Mixin for {@link ServerMap} that publishes server stopping and save phase notifications.
- * The server loop announces a queued stop before JVM shutdown begins. If shutdown bypasses
- * that branch, the native shutdown hook can announce it before the final save instead.
+ * Mixin for {@link ServerMap} that publishes server stopping and save phase notifications,
+ * and starts a bounded best-effort {@link DatabaseRuntime} drain before the native final save.
+ * The drain is not a guarantee: it only gives plugin writers the remaining time inside the
+ * native save window. The server loop announces a queued stop before JVM shutdown begins.
+ * If shutdown bypasses that branch, the native shutdown hook can announce it before the final
+ * save instead.
  */
 @Mixin(ServerMap.class)
 public abstract class ServerMapLifecycleMixin {
@@ -42,6 +46,10 @@ public abstract class ServerMapLifecycleMixin {
     private void avrixBeforeFinalSave(CallbackInfo callback) {
         if (GameServer.server && !GameServer.softReset && GameServer.udpEngine != null) {
             avrixPublishStopping();
+        }
+        // Start a bounded best-effort drain before the game begins its final save.
+        if (GameServer.server && !GameServer.softReset) {
+            DatabaseRuntime.beginServerStop();
         }
     }
 

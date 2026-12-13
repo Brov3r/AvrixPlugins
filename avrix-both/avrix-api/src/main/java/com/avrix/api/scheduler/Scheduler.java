@@ -1,18 +1,22 @@
 package com.avrix.api.scheduler;
 
+import com.avrix.plugins.PluginData;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 
 /**
@@ -23,13 +27,21 @@ public final class Scheduler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(Scheduler.class);
 
+    private static final int PERSISTENT_TICK_BUDGET = 64;
+    private static final int PERSISTENT_OWNER_BUDGET = 16;
+    private static final PersistentScheduler[] NO_PERSISTENT = new PersistentScheduler[0];
+
     private final Object lock = new Object();
     private final Map<Object, Set<Task>> tasksByOwner = new IdentityHashMap<>();
+    private final Map<PluginData, PersistentScheduler> persistentByOwner = new IdentityHashMap<>();
     private final Lane tick = new Lane();
     private final Lane render = new Lane();
     private final LongSupplier clock;
     private final long timeOrigin;
     private final boolean renderAvailable;
+    private final AtomicBoolean ticking = new AtomicBoolean();
+    private volatile PersistentScheduler[] persistentSnapshot = NO_PERSISTENT;
+    private int persistentCursor;
     private long nextSequence;
     private boolean stopped;
 
@@ -45,7 +57,43 @@ public final class Scheduler {
      * @return the shared scheduler for the current process
      */
     public static Scheduler get() {
-        return SchedulerRuntime.INSTANCE;
+        return SchedulerRuntime.instance();
+    }
+
+    /**
+     * Returns the persistent scheduler owned by the plugin, creating it on first use.
+     * Durable tasks submitted through the returned handle are dispatched once per game tick.
+     *
+     * <p>A handle whose store failed to open is replaced by a fresh handle for the same plugin. The failed
+     * handle keeps its already failed {@link PersistentScheduler#readyAsync() readiness} future, so a caller
+     * that still holds it cannot observe a recovered state. Handler bindings are not carried over to the new
+     * handle: register every handler again on the instance returned by this call.</p>
+     *
+     * @param owner plugin that owns the durable tasks
+     * @return the persistent scheduler for the plugin, reused for the same identity while its store is usable
+     * @throws NullPointerException if the owner is null
+     * @throws RejectedExecutionException if the scheduler has stopped
+     */
+    public PersistentScheduler persistent(PluginData owner) {
+        Objects.requireNonNull(owner, "owner");
+        PersistentScheduler failed = null;
+        PersistentScheduler scheduler;
+        synchronized (lock) {
+            if (stopped) {
+                throw new RejectedExecutionException("The Avrix scheduler has stopped");
+            }
+            scheduler = persistentByOwner.get(owner);
+            if (scheduler == null || scheduler.isFailed()) {
+                failed = scheduler;
+                scheduler = new PersistentScheduler(owner, System::currentTimeMillis);
+                persistentByOwner.put(owner, scheduler);
+                refreshPersistentSnapshot();
+            }
+        }
+        if (failed != null) {
+            failed.close();
+        }
+        return scheduler;
     }
 
     /**
@@ -159,14 +207,61 @@ public final class Scheduler {
     }
 
     void runTick() {
-        drain(tick);
+        if (!ticking.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            drain(tick);
+            dispatchPersistent();
+        } finally {
+            ticking.set(false);
+        }
     }
 
     void runRenderFrame() {
         drain(render);
     }
 
+    /**
+     * Detaches and closes the persistent scheduler of one plugin without stopping this scheduler.
+     * The task queue stops immediately even when its database was never opened.
+     *
+     * @param owner plugin whose persistent scheduler is closed
+     */
+    void closePersistent(PluginData owner) {
+        Objects.requireNonNull(owner, "owner");
+        PersistentScheduler scheduler;
+        synchronized (lock) {
+            scheduler = persistentByOwner.remove(owner);
+            if (scheduler == null) {
+                return;
+            }
+            refreshPersistentSnapshot();
+        }
+        scheduler.close();
+    }
+
+    /**
+     * Detaches and closes every persistent scheduler without permanently stopping this scheduler.
+     * Later calls to {@link #persistent(PluginData)} create fresh handles.
+     */
+    void closeAllPersistent() {
+        List<PersistentScheduler> closing;
+        synchronized (lock) {
+            if (persistentByOwner.isEmpty()) {
+                return;
+            }
+            closing = new ArrayList<>(persistentByOwner.values());
+            persistentByOwner.clear();
+            refreshPersistentSnapshot();
+        }
+        for (PersistentScheduler scheduler : closing) {
+            scheduler.close();
+        }
+    }
+
     void shutdown() {
+        List<PersistentScheduler> closing;
         synchronized (lock) {
             stopped = true;
             for (Set<Task> owned : tasksByOwner.values()) {
@@ -177,7 +272,46 @@ public final class Scheduler {
             tasksByOwner.clear();
             tick.clear();
             render.clear();
+            closing = persistentByOwner.isEmpty()
+                    ? List.of()
+                    : new ArrayList<>(persistentByOwner.values());
+            persistentByOwner.clear();
+            refreshPersistentSnapshot();
         }
+        for (PersistentScheduler scheduler : closing) {
+            scheduler.close();
+        }
+    }
+
+    private void refreshPersistentSnapshot() {
+        persistentSnapshot = persistentByOwner.isEmpty()
+                ? NO_PERSISTENT
+                : persistentByOwner.values().toArray(NO_PERSISTENT);
+    }
+
+    private void dispatchPersistent() {
+        PersistentScheduler[] schedulers = persistentSnapshot;
+        int ownerCount = schedulers.length;
+        if (ownerCount == 0) {
+            return;
+        }
+        int start = Math.floorMod(persistentCursor, ownerCount);
+        int budget = PERSISTENT_TICK_BUDGET;
+        for (int offset = 0; offset < ownerCount && budget > 0; offset++) {
+            PersistentScheduler scheduler = schedulers[(start + offset) % ownerCount];
+            int limit = Math.min(PERSISTENT_OWNER_BUDGET, budget);
+            int processed;
+            try {
+                processed = scheduler.tick(limit);
+            } catch (VirtualMachineError fatal) {
+                throw fatal;
+            } catch (Throwable failure) {
+                LOGGER.error("Persistent scheduler dispatch failed", failure);
+                continue;
+            }
+            budget -= Math.min(Math.max(processed, 0), limit);
+        }
+        persistentCursor = (start + 1) % ownerCount;
     }
 
     private ScheduledTask schedule(Lane lane, Object owner, Duration delay, long interval, Runnable action) {

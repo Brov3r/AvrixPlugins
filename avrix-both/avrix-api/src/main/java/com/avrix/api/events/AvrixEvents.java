@@ -390,6 +390,64 @@ public final class AvrixEvents {
      */
     public static final String VEHICLE_ENGINE_STATE_CHANGED = "Avrix_VehicleEngineStateChanged";
 
+    // Regions
+
+    /**
+     * Published on the next dedicated server game tick after a region is registered for a plugin.
+     * Registering an equal definition again does not publish this event.
+     * <ol>
+     * <li>{@code PluginData owner} — The plugin that owns the region.</li>
+     * <li>{@code Region region} — The registered region.</li>
+     * </ol>
+     */
+    public static final String REGION_CREATED = "Avrix_RegionCreated";
+
+    /**
+     * Published on the next dedicated server game tick after a registered region is replaced with a
+     * different definition. The world and the region identifier stay the same, so membership is kept
+     * and listeners do not receive leave and enter events only because the definition changed.
+     * <ol>
+     * <li>{@code PluginData owner} — The plugin that owns the region.</li>
+     * <li>{@code Region before} — The definition that was registered before the update.</li>
+     * <li>{@code Region after} — The definition that replaced it.</li>
+     * </ol>
+     */
+    public static final String REGION_CHANGED = "Avrix_RegionChanged";
+
+    /**
+     * Published on the next dedicated server game tick after a region is unregistered. Players that
+     * were inside it are reported by leave events, which may be published in the same tick.
+     * <ol>
+     * <li>{@code PluginData owner} — The plugin that owned the region.</li>
+     * <li>{@code Region region} — The removed definition.</li>
+     * </ol>
+     */
+    public static final String REGION_REMOVED = "Avrix_RegionRemoved";
+
+    /**
+     * Published on the dedicated server game tick when an online player becomes a member of a region.
+     * Membership is tracked by plugin, world and region identifier, so a region update does not produce
+     * a new event for players that stay inside. Leave events for the player are published first.
+     * <ol>
+     * <li>{@code PluginData owner} — The plugin that owns the region.</li>
+     * <li>{@code Region region} — The region that contains the player.</li>
+     * <li>{@code IsoPlayer player} — The online player that entered the region.</li>
+     * </ol>
+     */
+    public static final String REGION_ENTER = "Avrix_RegionEnter";
+
+    /**
+     * Published on the dedicated server game tick when an online player stops being a member of a region,
+     * including a disconnect, a world change and a position that no longer is inside the region. Leave
+     * events for the player are published before its enter events in the same tick.
+     * <ol>
+     * <li>{@code PluginData owner} — The plugin that owns the region.</li>
+     * <li>{@code Region region} — The last known definition of the region that the player left.</li>
+     * <li>{@code IsoPlayer player} — The player that left the region or disconnected.</li>
+     * </ol>
+     */
+    public static final String REGION_LEAVE = "Avrix_RegionLeave";
+
     private AvrixEvents() {
         throw new UnsupportedOperationException("Utility class cannot be instantiated");
     }
