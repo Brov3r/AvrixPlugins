@@ -3,6 +3,7 @@ package io.github.brov3r.richmessages.text;
 import io.github.brov3r.richmessages.config.MessageTemplate;
 
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -11,7 +12,7 @@ import java.util.Random;
  * Selects message variants without immediately repeating the previous text.
  */
 public final class VariantSelector {
-    private final Map<String, RandomSelection> lastRandom = new HashMap<>();
+    private final Map<String, IdentityHashMap<List<MessageTemplate>, String>> lastRandom = new HashMap<>();
     private final Map<String, Integer> sequentialIndex = new HashMap<>();
     private final Random random;
 
@@ -49,8 +50,9 @@ public final class VariantSelector {
             return messages.getFirst();
         }
 
-        RandomSelection previous = lastRandom.get(key);
-        String previousText = previous != null && previous.messages() == messages ? previous.text() : null;
+        IdentityHashMap<List<MessageTemplate>, String> previousByList =
+                lastRandom.computeIfAbsent(key, ignored -> new IdentityHashMap<>());
+        String previousText = previousByList.get(messages);
         List<MessageTemplate> candidates = messages;
         if (previousText != null) {
             List<MessageTemplate> filtered = messages.stream()
@@ -62,7 +64,7 @@ public final class VariantSelector {
         }
 
         MessageTemplate selected = candidates.get(random.nextInt(candidates.size()));
-        lastRandom.put(key, new RandomSelection(messages, selected.text()));
+        previousByList.put(messages, selected.text());
         return selected;
     }
 
@@ -80,8 +82,5 @@ public final class VariantSelector {
         int index = Math.floorMod(sequentialIndex.getOrDefault(key, 0), messages.size());
         sequentialIndex.put(key, index + 1);
         return messages.get(index);
-    }
-
-    private record RandomSelection(List<MessageTemplate> messages, String text) {
     }
 }

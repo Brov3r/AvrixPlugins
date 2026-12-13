@@ -74,6 +74,23 @@ class VariantSelectorTest {
     }
 
     @Test
+    void remembersThePreviousTextPerResolvedListIdentity() {
+        VariantSelector selector = new VariantSelector(new CyclingRandom(0, 0, 0));
+        List<MessageTemplate> firstList = List.of(
+                new MessageTemplate("first-1", ""),
+                new MessageTemplate("first-2", "")
+        );
+        List<MessageTemplate> secondList = List.of(
+                new MessageTemplate("second-1", ""),
+                new MessageTemplate("second-2", "")
+        );
+
+        assertThat(selector.pick("test", firstList).text()).isEqualTo("first-1");
+        assertThat(selector.pick("test", secondList).text()).isEqualTo("second-1");
+        assertThat(selector.pick("test", firstList).text()).isEqualTo("first-2");
+    }
+
+    @Test
     void emptyListsReturnNull() {
         VariantSelector selector = new VariantSelector();
 
