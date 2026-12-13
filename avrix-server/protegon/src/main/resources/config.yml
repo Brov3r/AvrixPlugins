@@ -104,8 +104,9 @@ vpn:
   # API key from the 'iphub.info' service
   # Legacy key: API (used only when apiKey is absent).
   apiKey: "..."
-  # Timeout for a single HTTPS lookup in milliseconds.
-  # The timeout is applied to the request and its connection setup.
+  # Timeout for a single HTTPS lookup in milliseconds; the minimum is 1000.
+  # The timeout covers the request and its connection setup.
+  # Opening the connection also uses a separate fixed 5000 ms client connect timeout.
   requestTimeoutMs: 5000
 
 ###############################
@@ -368,9 +369,9 @@ packetRateGuard:
   isEnable: true
   # Text that will be displayed to the player when receiving a punishment
   punishText: "Suspicion of packet flooding"
-  # Punishment:
-  #  0 - do nothing
-  #  1 - log only
+  # Punishment for repeated violations, independent of blockOnExceed:
+  #  0 - no kick or ban
+  #  1 - logging only, no kick or ban
   #  2 - kick the player after repeated violations and log
   #  3 - ban the account after repeated violations and log; the IP and SteamID64 are
   #      banned too only when general.banIpOnBan / general.banSteamIdOnBan are enabled
@@ -380,7 +381,8 @@ packetRateGuard:
   globalPerSecond: 400
   # Maximum burst size for the global bucket.
   globalBurst: 800
-  # Drop packets that exceed a limit. When false, violations are only logged and counted.
+  # Drop packets that exceed a limit. When false, violations still count toward
+  # the configured punishment.
   blockOnExceed: true
   # Number of violations inside the window that trigger a kick or ban.
   violationsBeforePunish: 5
@@ -507,7 +509,7 @@ chatFilter:
   # Write in lower case.
   # This local dictionary is always active, including when GitHub is unavailable.
   blackListWords: "ахуенный, ахуеный, бля, блять, гавно, гей, долбоеб, долбоёб, еба, ебля, ебу, жопа, клитор, 
-  манда, москаль, нехуя, нихуя, оргазм, оргия, офигел, охрененный охеренный, охуенный, охуеный, пздц, пипец, ппц, 
+  манда, москаль, нехуя, нихуя, оргазм, оргия, офигел, охрененный, охеренный, охуенный, охуеный, пздц, пипец, ппц,
   прошмандовка, ска, сперма, сук, сука, сучка, уебан, фига, хер, хера, херня, херота, хрен, хуй, хуйня, хуйца, хули, 
   хуя, шалава, шлюха, тварь, хохол, чурка"
   # Repository and branch whose wordlists directory is read through the GitHub Contents API on every start.

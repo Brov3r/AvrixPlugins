@@ -107,9 +107,12 @@ public final class ChatWordFilter implements AutoCloseable {
     /**
      * Waits for the current remote refresh to finish.
      *
+     * <p>A refresh discarded by {@link #close()} counts as finished, so waiting for it
+     * returns {@code true} instead of timing out.</p>
+     *
      * @param timeout maximum time to wait
-     * @return {@code true} when the refresh finished or was never started; {@code false}
-     *         when the wait timed out or was interrupted
+     * @return {@code true} when the refresh finished, was discarded, or was never started;
+     *         {@code false} when the wait timed out or was interrupted
      * @throws NullPointerException if {@code timeout} is {@code null}
      */
     public boolean awaitInitialLoad(Duration timeout) {
@@ -218,18 +221,43 @@ public final class ChatWordFilter implements AutoCloseable {
 
     /**
      * Stops the background refresh thread and releases the remote HTTP client.
+     *
+     * <p>A refresh that has not finished yet is discarded: its entries and the ready
+     * message are never published after the shutdown, and a queued refresh that never
+     * runs still releases anyone waiting in {@link #awaitInitialLoad(Duration)}.
+     * Repeated calls have no additional effect.</p>
      */
     @Override
     public void close() {
-        executor.shutdownNow();
+        synchronized (this) {
+            if (executor.isShutdown()) {
+                return;
+            }
+            executor.shutdownNow();
+            if (refreshFuture != null) {
+                refreshFuture.complete(null);
+            }
+        }
         remoteLoader.close();
     }
 
     private void applyRemoteEntries(Set<String> remoteEntries) {
+        // Skip the merge early; the final check below and the publication share the lock with close.
+        if (executor.isShutdown()) {
+            return;
+        }
+
         Set<String> merged = new LinkedHashSet<>(localWords);
         merged.addAll(remoteEntries);
-        index = WordIndex.from(merged);
-        LOGGER.info("Chat word filter ready with {} entries ({} remote)", merged.size(), remoteEntries.size());
+        WordIndex nextIndex = WordIndex.from(merged);
+
+        synchronized (this) {
+            if (executor.isShutdown()) {
+                return;
+            }
+            index = nextIndex;
+            LOGGER.info("Chat word filter ready with {} entries ({} remote)", merged.size(), remoteEntries.size());
+        }
     }
 
     private static Set<String> normalizeEntries(List<String> entries) {

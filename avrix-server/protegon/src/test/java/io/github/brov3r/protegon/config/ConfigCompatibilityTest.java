@@ -187,6 +187,15 @@ class ConfigCompatibilityTest {
     }
 
     @Test
+    void shippedBlackListKeepsAdjacentWordsSeparate() throws Exception {
+        CommentedConfigurationNode root = loadShippedConfig();
+
+        assertThat(ChatWordFilterConfig.fromConfig(root).getBlackListWords())
+                .as("chatFilter.blackListWords entries")
+                .contains("охрененный", "охеренный");
+    }
+
+    @Test
     void oldConfigKeepsWorkingWithoutNewKeys() throws Exception {
         CommentedConfigurationNode root = CommentedConfigurationNode.root();
         root.node("general", "ignorePacketType").setList(String.class, List.of("OldPacket"));

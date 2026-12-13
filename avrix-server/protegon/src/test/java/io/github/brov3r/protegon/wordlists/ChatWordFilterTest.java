@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -224,6 +225,79 @@ class ChatWordFilterTest {
         } finally {
             stopServer(server, serverExecutor);
         }
+    }
+
+    @Test
+    void closeDiscardsRefreshInterruptedByShutdown() throws Exception {
+        HttpServer server = createServer();
+        ExecutorService serverExecutor = createServerExecutor("fake-github-close-race");
+        server.setExecutor(serverExecutor);
+
+        CountDownLatch contentRequestArrived = new CountDownLatch(1);
+        CountDownLatch releaseContentRequest = new CountDownLatch(1);
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+
+        server.createContext("/raw/unique.txt", exchange ->
+                respond(exchange, 200, "uniqueremotetoken\n"));
+        server.createContext("/repos/test/Protegon/contents/wordlists", exchange -> {
+            contentRequestArrived.countDown();
+            try {
+                releaseContentRequest.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
+
+        ChatWordFilterSettings settings = ChatWordFilterSettings.builder()
+                .gitHubApiBaseUrl(base)
+                .gitHubRepository("test/Protegon")
+                .wordListsPath("wordlists")
+                .explicitWordListUrls(List.of(base + "/raw/unique.txt"))
+                .blackListWords(List.of("localfallback"))
+                .requestTimeoutMillis(15000)
+                .build();
+
+        server.start();
+        ChatWordFilter filter = new ChatWordFilter(settings);
+        try {
+            try {
+                filter.start();
+
+                assertThat(contentRequestArrived.await(5, TimeUnit.SECONDS))
+                        .as("GitHub contents request reached the local server")
+                        .isTrue();
+
+                filter.close();
+            } finally {
+                releaseContentRequest.countDown();
+            }
+
+            ExecutorService refreshExecutor = executorOf(filter);
+            assertThat(refreshExecutor.awaitTermination(5, TimeUnit.SECONDS))
+                    .as("refresh worker termination after close")
+                    .isTrue();
+            assertThat(filter.awaitInitialLoad(Duration.ofSeconds(5)))
+                    .as("awaiting a discarded refresh completes")
+                    .isTrue();
+            assertThat(filter.isForbiddenWord("uniqueremotetoken"))
+                    .as("interrupted refresh must not publish remote entries")
+                    .isFalse();
+            assertThat(filter.isForbiddenWord("localfallback"))
+                    .as("local dictionary after close")
+                    .isTrue();
+        } finally {
+            filter.close();
+            stopServer(server, serverExecutor);
+        }
+    }
+
+    private static ExecutorService executorOf(ChatWordFilter filter)
+            throws NoSuchFieldException, IllegalAccessException {
+        Field executorField = ChatWordFilter.class.getDeclaredField("executor");
+        executorField.setAccessible(true);
+        return (ExecutorService) executorField.get(filter);
     }
 
     private static HttpServer createServer() throws IOException {
