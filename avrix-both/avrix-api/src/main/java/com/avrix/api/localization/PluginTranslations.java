@@ -2,6 +2,9 @@ package com.avrix.api.localization;
 
 import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
+import com.avrix.api.placeholders.PlaceholderContext;
+import com.avrix.api.placeholders.PlaceholderTemplate;
+import com.avrix.api.placeholders.Placeholders;
 import com.avrix.plugins.PluginData;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -52,7 +55,7 @@ public final class PluginTranslations {
             "[ \\t\\r\\n]*+(?:\"(?:[^\"\\\\\\x00-\\x1f]++|\\\\(?:[\"\\\\/bfnrt]|u[0-9a-fA-F]{4}))*+\"|[{}:,]|\\z)");
     private static final JSONParserConfiguration STRICT_JSON = new JSONParserConfiguration().withStrictMode(true);
     private static List<String> activeLanguages = List.of();
-    private static volatile Map<String, Map<String, String>> activeMessages = Map.of();
+    private static volatile Map<String, Map<String, Message>> activeMessages = Map.of();
     private final String pluginId;
 
     private PluginTranslations(String pluginId) {
@@ -202,13 +205,14 @@ public final class PluginTranslations {
             throw new IllegalArgumentException("Expected a translation value");
         }
 
-        updateCatalogs(pluginId, Map.of(normalizedLanguage, Map.of(fullKey, formatValue(value))),
+        updateCatalogs(pluginId, Map.of(normalizedLanguage, Map.of(fullKey, value)),
                 CatalogUpdate.OVERLAY, fullKey);
     }
 
     /**
      * Resolves a local message against the last complete translation snapshot. This
      * method can be called while the game thread is rebuilding its translation tables.
+     * Native placeholders are rewritten for the game's {@code %1$s} syntax.
      *
      * @param localKey key inside the plugin catalog
      * @param args values for numbered placeholders in the message
@@ -217,15 +221,44 @@ public final class PluginTranslations {
      */
     public String get(String localKey, Object... args) {
         String fullKey = key(pluginId, localKey);
-        String value = activeMessages.getOrDefault(pluginId, Map.of()).get(fullKey);
-        if (value == null) {
+        Message message = activeMessages.getOrDefault(pluginId, Map.of()).get(fullKey);
+        if (message == null) {
             return hasDebugPrefix() ? "!" + fullKey : fullKey;
         }
+        String value = message.nativeText;
         if (value.contains("<br>") || value.contains("<BR>")) {
             return formatMessage(fullKey, value.replace("<br>", "\n").replace("<BR>", "\n"), args);
         }
         String text = hasDebugPrefix() ? Marker.ANY_MARKER + value : value;
         return formatMessage(fullKey, text, args);
+    }
+
+    /**
+     * Resolves a local message with {@code %name%}, {@code %%}, and {@code %1} through {@code %9}
+     * placeholders in one pass against the untouched catalog text.
+     * <p>
+     * Named values are taken from the supplied context, and positional values are taken from the
+     * arguments. Arguments and rendered text are never scanned again for placeholders.
+     * <p>
+     * Raw {@code <br>} and {@code <BR>} literals become line breaks inside the template before
+     * placeholders are resolved, and the debug prefix is added to the rendered text only when the
+     * raw text has no break.
+     *
+     * @param localKey key inside the plugin catalog
+     * @param context  values for named placeholders in the message
+     * @param args     values for numbered placeholders in the message
+     * @return resolved text, or the native missing-key result
+     * @throws IllegalArgumentException if the local key is blank
+     * @throws NullPointerException     if the context is null
+     */
+    public String getResolved(String localKey, PlaceholderContext context, Object... args) {
+        Objects.requireNonNull(context, "context");
+        String fullKey = key(pluginId, localKey);
+        Message message = activeMessages.getOrDefault(pluginId, Map.of()).get(fullKey);
+        if (message == null) {
+            return hasDebugPrefix() ? "!" + fullKey : fullKey;
+        }
+        return message.resolve(context, args, hasDebugPrefix());
     }
 
     /**
@@ -308,7 +341,7 @@ public final class PluginTranslations {
                     throw new IOException("Blank translation key in " + resource);
                 }
                 String value = json.getString(localKey);
-                entries.put(prefix + localKey, formatValue(value));
+                entries.put(prefix + localKey, value);
             }
         } catch (JSONException | IOException ex) {
             throw new IOException("Invalid translation catalog: " + resource, ex);
@@ -381,30 +414,38 @@ public final class PluginTranslations {
                 return;
             }
 
-            Map<String, String> previous = activeMessages.getOrDefault(pluginId, Map.of());
-            Map<String, String> next;
+            Map<String, Message> previous = activeMessages.getOrDefault(pluginId, Map.of());
+            Map<String, Message> next;
             Map<String, String> ui = Translator.getUI();
             if (singleKey == null) {
-                next = resolve(catalogs, activeLanguages);
+                next = toMessages(resolve(catalogs, activeLanguages), previous);
                 if (previous.equals(next)) {
                     return;
                 }
                 previous.keySet().stream().filter(key -> !next.containsKey(key)).forEach(ui::remove);
-                next.forEach((key, value) -> {
-                    if (!Objects.equals(previous.get(key), value)) {
-                        ui.put(key, value);
+                next.forEach((key, message) -> {
+                    Message old = previous.get(key);
+                    if (old == null || !old.raw.equals(message.raw)) {
+                        ui.put(key, message.nativeText);
                     }
                 });
             } else {
-                String value = resolveKey(catalogs, singleKey);
-                if (Objects.equals(previous.get(singleKey), value)) {
+                String raw = resolveKey(catalogs, singleKey);
+                Message existing = previous.get(singleKey);
+                if (raw == null ? existing == null : existing != null && existing.raw.equals(raw)) {
                     return;
                 }
                 next = new HashMap<>(previous);
-                next.put(singleKey, value);
-                ui.put(singleKey, value);
+                if (raw == null) {
+                    next.remove(singleKey);
+                    ui.remove(singleKey);
+                } else {
+                    Message message = new Message(raw);
+                    next.put(singleKey, message);
+                    ui.put(singleKey, message.nativeText);
+                }
             }
-            Map<String, Map<String, String>> snapshot = new HashMap<>(activeMessages);
+            Map<String, Map<String, Message>> snapshot = new HashMap<>(activeMessages);
             snapshot.put(pluginId, Collections.unmodifiableMap(next));
             activeMessages = Collections.unmodifiableMap(snapshot);
             language = activeLanguages.getLast();
@@ -473,14 +514,26 @@ public final class PluginTranslations {
 
     static void apply(Map<String, String> ui, List<String> languages) {
         synchronized (CATALOGS) {
-            Map<String, Map<String, String>> snapshot = new HashMap<>();
+            Map<String, Map<String, Message>> snapshot = new HashMap<>();
             CATALOGS.forEach((pluginId, catalogs) -> {
-                Map<String, String> resolved = resolve(catalogs, languages);
-                ui.putAll(resolved);
-                snapshot.put(pluginId, Collections.unmodifiableMap(resolved));
+                Map<String, Message> messages = toMessages(
+                        resolve(catalogs, languages), activeMessages.getOrDefault(pluginId, Map.of()));
+                messages.forEach((key, message) -> ui.put(key, message.nativeText));
+                snapshot.put(pluginId, Collections.unmodifiableMap(messages));
             });
             activeMessages = Collections.unmodifiableMap(snapshot);
         }
+    }
+
+    private static Map<String, Message> toMessages(
+            Map<String, String> values, Map<String, Message> previous
+    ) {
+        Map<String, Message> messages = new HashMap<>(values.size());
+        values.forEach((key, raw) -> {
+            Message old = previous.get(key);
+            messages.put(key, old != null && old.raw.equals(raw) ? old : new Message(raw));
+        });
+        return messages;
     }
 
     private static Map<String, String> resolve(Map<String, Map<String, String>> catalogs, List<String> languages) {
@@ -493,6 +546,59 @@ public final class PluginTranslations {
             });
         }
         return resolved;
+    }
+
+    /**
+     * Immutable catalog entry that keeps the raw text, its native placeholder form, and its
+     * precompiled placeholder template.
+     */
+    private static final class Message {
+        private final String raw;
+        private final String nativeText;
+        private final PlaceholderTemplate template;
+        private final boolean hasBreak;
+
+        private Message(String raw) {
+            this.raw = raw;
+            this.nativeText = formatValue(raw);
+            this.hasBreak = raw.contains("<br>") || raw.contains("<BR>");
+            this.template = Placeholders.compile(raw);
+        }
+
+        /**
+         * Renders this message and prepends the native debug prefix when requested and the raw
+         * text has no break.
+         *
+         * @param context values for named placeholders
+         * @param args    values for numbered placeholders
+         * @param debug   whether the native debug prefix is enabled
+         * @return rendered text
+         */
+        private String resolve(PlaceholderContext context, Object[] args, boolean debug) {
+            String rendered = template.resolve(context, args);
+            return debug && !hasBreak ? Marker.ANY_MARKER + rendered : rendered;
+        }
+
+        /**
+         * Compares entries by raw text, so recompiled templates with identical text are equal.
+         *
+         * @param other object to compare with
+         * @return true if the other object is a message with the same raw text
+         */
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Message message && raw.equals(message.raw);
+        }
+
+        /**
+         * Returns a hash code consistent with raw-text equality.
+         *
+         * @return hash code of the raw text
+         */
+        @Override
+        public int hashCode() {
+            return raw.hashCode();
+        }
     }
 
     private enum CatalogUpdate {
