@@ -18,8 +18,10 @@ public final class ResizeGrip extends Widget {
     private static final float MARK_LENGTH = 5;
 
     private final Window window;
-    private float pressX;
-    private float pressY;
+    private float startWidth;
+    private float startHeight;
+    private float pressCursorX;
+    private float pressCursorY;
 
     /**
      * Creates a resize grip for the supplied window.
@@ -62,7 +64,7 @@ public final class ResizeGrip extends Widget {
     }
 
     /**
-     * Captures the pointer and remembers the initial window size.
+     * Captures the pointer and remembers the initial window size and cursor position.
      *
      * @param x         horizontal pointer position relative to the widget
      * @param y         vertical pointer position relative to the widget
@@ -75,8 +77,7 @@ public final class ResizeGrip extends Widget {
         if (button != MouseButton.LEFT) {
             return false;
         }
-        pressX = x;
-        pressY = y;
+        startResize(x, y);
         capturePointer(button);
         return true;
     }
@@ -95,10 +96,38 @@ public final class ResizeGrip extends Widget {
         if (button != MouseButton.LEFT) {
             return false;
         }
-        float width = Math.max(window.minimumWidth(), window.bounds().width() + x - pressX);
-        float height = Math.max(window.minimumHeight(), window.bounds().height() + y - pressY);
-        window.setSize(width, height);
+        resizeTo(x, y);
         return true;
+    }
+
+    /**
+     * Records the starting window size and the cursor position in viewport coordinates.
+     * The absolute position keeps the gesture stable when the window is moved by clamping while
+     * the pointer is dragged.
+     *
+     * @param x horizontal pointer position relative to the widget
+     * @param y vertical pointer position relative to the widget
+     */
+    void startResize(float x, float y) {
+        startWidth = window.bounds().width();
+        startHeight = window.bounds().height();
+        Point origin = absolutePosition();
+        pressCursorX = origin.x() + x;
+        pressCursorY = origin.y() + y;
+    }
+
+    /**
+     * Applies the cursor displacement from the press to the starting window size.
+     * Dimensions never drop below the window minimum.
+     *
+     * @param x horizontal pointer position relative to the widget
+     * @param y vertical pointer position relative to the widget
+     */
+    void resizeTo(float x, float y) {
+        Point origin = absolutePosition();
+        float width = Math.max(window.minimumWidth(), startWidth + origin.x() + x - pressCursorX);
+        float height = Math.max(window.minimumHeight(), startHeight + origin.y() + y - pressCursorY);
+        window.setSize(width, height);
     }
 
     /**

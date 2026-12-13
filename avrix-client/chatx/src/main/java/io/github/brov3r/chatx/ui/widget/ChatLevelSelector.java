@@ -43,6 +43,7 @@ public final class ChatLevelSelector extends Panel {
     private LevelMenu menu;
     private List<ChatEntry.Level> availableLevels = List.of(ChatEntry.Level.values());
     private ChatEntry.Level selectedLevel = ChatEntry.Level.ALL;
+    private Runnable onMenuSelection;
 
     /**
      * Creates the selector populated with every supported chat level.
@@ -102,6 +103,18 @@ public final class ChatLevelSelector extends Panel {
      */
     public boolean isMenuOpen() {
         return popup.isOpen();
+    }
+
+    /**
+     * Registers an action invoked after the player picks a level in the option menu.
+     * <p>
+     * The action runs after the level is applied and the menu is closed. Keyboard cycling with
+     * {@link #nextLevel()} does not invoke it.
+     *
+     * @param action callback to run, or null to clear the previous one
+     */
+    public void setOnMenuSelection(Runnable action) {
+        onMenuSelection = action;
     }
 
     /**
@@ -275,13 +288,20 @@ public final class ChatLevelSelector extends Panel {
         GameSounds.selectListItem();
     }
 
+    private void selectFromMenu(ChatEntry.Level level) {
+        choose(level);
+        if (onMenuSelection != null) {
+            onMenuSelection.run();
+        }
+    }
+
     private void rebuildOptions(List<ChatEntry.Level> levels) {
         popup.close();
         popup.setContent(null);
         optionButtons.clear();
         for (ChatEntry.Level level : levels) {
             LevelOption option = new LevelOption(level);
-            option.setOnSelect(() -> choose(level));
+            option.setOnSelect(() -> selectFromMenu(level));
             optionButtons.add(option);
         }
         menu = new LevelMenu(new ArrayList<>(optionButtons));

@@ -12,6 +12,7 @@ import com.lixui.widget.control.Label;
 import com.lixui.widget.control.NumberStepper;
 import com.lixui.widget.control.SegmentedButton;
 import com.lixui.widget.control.Separator;
+import com.lixui.widget.control.Slider;
 import com.lixui.widget.layout.HBox;
 import com.lixui.widget.layout.VBox;
 import io.github.brov3r.chatx.i18n.ChatLocale;
@@ -90,6 +91,38 @@ public final class ChatSettingsPanel extends ScrollPanel {
                 () -> settings.setShowRadio(ChatDisplaySettings.DEFAULT_SHOW_RADIO),
                 () -> showRadio.setChecked(settings.showRadio())));
 
+        CheckBox showTitleBar = toggle(ChatLocale.tr("settings.showTitleBar"), settings.showTitleBar(),
+                settings::setShowTitleBar);
+        body.add(setting(ChatLocale.tr("settings.showTitleBar"), showTitleBar,
+                () -> settings.showTitleBar() == ChatDisplaySettings.DEFAULT_SHOW_TITLE_BAR,
+                () -> settings.setShowTitleBar(ChatDisplaySettings.DEFAULT_SHOW_TITLE_BAR),
+                () -> showTitleBar.setChecked(settings.showTitleBar())));
+
+        CheckBox groupMessages = toggle(ChatLocale.tr("settings.groupMessages"), settings.groupMessages(),
+                settings::setGroupMessages);
+        body.add(setting(ChatLocale.tr("settings.groupMessages"), groupMessages,
+                () -> settings.groupMessages() == ChatDisplaySettings.DEFAULT_GROUP_MESSAGES,
+                () -> settings.setGroupMessages(ChatDisplaySettings.DEFAULT_GROUP_MESSAGES),
+                () -> groupMessages.setChecked(settings.groupMessages())));
+
+        CheckBox mentionSound = toggle(ChatLocale.tr("settings.mentionSound"), settings.mentionSound(),
+                settings::setMentionSound);
+        body.add(setting(ChatLocale.tr("settings.mentionSound"), mentionSound,
+                () -> settings.mentionSound() == ChatDisplaySettings.DEFAULT_MENTION_SOUND,
+                () -> settings.setMentionSound(ChatDisplaySettings.DEFAULT_MENTION_SOUND),
+                () -> mentionSound.setChecked(settings.mentionSound())));
+
+        Slider messageSpacing = new Slider();
+        messageSpacing.setRange(0, ChatDisplaySettings.MAX_MESSAGE_SPACING);
+        messageSpacing.setStep(1);
+        messageSpacing.setValue(settings.messageSpacing());
+        messageSpacing.setShowRangeLabels(true);
+        messageSpacing.setOnChange(value -> settings.setMessageSpacing(Math.round(value)));
+        body.add(setting(ChatLocale.tr("settings.messageSpacing"), messageSpacing,
+                () -> settings.messageSpacing() == ChatDisplaySettings.DEFAULT_MESSAGE_SPACING,
+                () -> settings.setMessageSpacing(ChatDisplaySettings.DEFAULT_MESSAGE_SPACING),
+                () -> messageSpacing.setValue(settings.messageSpacing())));
+
         SegmentedButton fontSize = fontSize(settings);
         body.add(setting(ChatLocale.tr("settings.fontSize"), fontSize,
                 () -> settings.fontSize() == ChatDisplaySettings.DEFAULT_FONT_SIZE,
@@ -101,14 +134,14 @@ public final class ChatSettingsPanel extends ScrollPanel {
         body.add(setting(ChatLocale.tr("settings.opacity"), opacity,
                 () -> Math.abs(settings.opacity() - ChatDisplaySettings.DEFAULT_OPACITY) < 0.0005f,
                 () -> settings.setOpacity(ChatDisplaySettings.DEFAULT_OPACITY),
-                () -> opacity.setValue(Math.round(settings.opacity() * 100))));
+                () -> syncValue(opacity, Math.round(settings.opacity() * 100))));
 
         NumberStepper shadow = stepper(0, 100, 5, Math.round(settings.shadowOpacity() * 100),
                 value -> settings.setShadowOpacity((float) value / 100f));
         body.add(setting(ChatLocale.tr("settings.shadow"), shadow,
                 () -> Math.abs(settings.shadowOpacity() - ChatDisplaySettings.DEFAULT_SHADOW_OPACITY) < 0.0005f,
                 () -> settings.setShadowOpacity(ChatDisplaySettings.DEFAULT_SHADOW_OPACITY),
-                () -> shadow.setValue(Math.round(settings.shadowOpacity() * 100))));
+                () -> syncValue(shadow, Math.round(settings.shadowOpacity() * 100))));
 
         body.add(new Separator());
         body.add(section(ChatLocale.tr("settings.colors")));
@@ -162,26 +195,29 @@ public final class ChatSettingsPanel extends ScrollPanel {
         body.add(new Separator());
         body.add(section(ChatLocale.tr("settings.history")));
 
-        NumberStepper messageLimit = stepper(20, ChatDisplaySettings.MAX_HISTORY_LIMIT, 10,
-                settings.historyLimit(), value -> settings.setHistoryLimit((int) value));
+        HistoryLimitStepper messageLimit = new HistoryLimitStepper(settings);
+        messageLimit.setOnValueChange(value -> settings.setHistoryLimit((int) value));
         body.add(setting(ChatLocale.tr("settings.messageLimit"), messageLimit,
                 () -> settings.historyLimit() == ChatDisplaySettings.DEFAULT_HISTORY_LIMIT,
-                () -> settings.setHistoryLimit(ChatDisplaySettings.DEFAULT_HISTORY_LIMIT),
-                () -> messageLimit.setValue(settings.historyLimit())));
+                () -> {
+                    settings.setHistoryLimit(ChatDisplaySettings.DEFAULT_HISTORY_LIMIT);
+                    messageLimit.setValue(ChatDisplaySettings.DEFAULT_HISTORY_LIMIT);
+                },
+                () -> syncValue(messageLimit, settings.historyLimit())));
 
         NumberStepper fade = stepper(1, 30, 1, settings.fadeSeconds(),
                 value -> settings.setFadeSeconds((float) value));
         body.add(setting(ChatLocale.tr("settings.fade"), fade,
                 () -> Math.abs(settings.fadeSeconds() - ChatDisplaySettings.DEFAULT_FADE_SECONDS) < 0.0005f,
                 () -> settings.setFadeSeconds(ChatDisplaySettings.DEFAULT_FADE_SECONDS),
-                () -> fade.setValue(settings.fadeSeconds())));
+                () -> syncValue(fade, settings.fadeSeconds())));
 
         NumberStepper historyOpacity = stepper(ChatDisplaySettings.MIN_HISTORY_OPACITY_PERCENT, 100, 5,
                 Math.round(settings.historyOpacity() * 100), value -> settings.setHistoryOpacity((float) value / 100f));
         body.add(setting(ChatLocale.tr("settings.historyOpacity"), historyOpacity,
                 () -> Math.abs(settings.historyOpacity() - ChatDisplaySettings.DEFAULT_HISTORY_OPACITY) < 0.0005f,
                 () -> settings.setHistoryOpacity(ChatDisplaySettings.DEFAULT_HISTORY_OPACITY),
-                () -> historyOpacity.setValue(Math.round(settings.historyOpacity() * 100))));
+                () -> syncValue(historyOpacity, Math.round(settings.historyOpacity() * 100))));
 
         Button clearChat = new Button(ChatLocale.tr("settings.clearChat"));
         clearChat.setOnAction(() -> clearChatAction.run());
@@ -308,6 +344,12 @@ public final class ChatSettingsPanel extends ScrollPanel {
         return stepper;
     }
 
+    private static void syncValue(NumberStepper stepper, double value) {
+        if (stepper.value() != value) {
+            stepper.setValue(value);
+        }
+    }
+
     private static boolean sameColor(Color color, String hex) {
         return color.toRgba() == Color.hex(hex).toRgba();
     }
@@ -322,6 +364,40 @@ public final class ChatSettingsPanel extends ScrollPanel {
             case WHISPER -> ChatDisplaySettings.DEFAULT_COLOR_LEVEL_WHISPER;
             case YELL -> ChatDisplaySettings.DEFAULT_COLOR_LEVEL_YELL;
         };
+    }
+
+    /**
+     * History limit stepper that applies typed text only when the field is submitted.
+     */
+    static final class HistoryLimitStepper extends NumberStepper {
+        /**
+         * Creates a stepper over the history limit range with the current limit as its value.
+         *
+         * @param settings settings providing the initial history limit
+         */
+        HistoryLimitStepper(ChatDisplaySettings settings) {
+            setRange(20, ChatDisplaySettings.MAX_HISTORY_LIMIT);
+            setStep(10);
+            setValue(settings.historyLimit());
+        }
+
+        /**
+         * Leaves the typed text untouched until the field is submitted.
+         */
+        @Override
+        protected void onTextChanged() {
+            // NumberStepper commits every keystroke, so typing "1" would clamp the draft to 20
+            // and trim the retained history before the user confirms the value with Enter.
+        }
+
+        /**
+         * Commits the typed value when the field is submitted.
+         */
+        @Override
+        protected void onSubmitted() {
+            // Exposed to same-package tests so they can simulate Enter on the panel's stepper.
+            super.onSubmitted();
+        }
     }
 
     private static final class SettingRow {
