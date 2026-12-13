@@ -72,6 +72,23 @@ containers, and identifiable vehicle containers. A floor pseudo-container or det
 a world drop. In single-player, the player inventory must belong to a living local player. The helpers use the
 game's synchronization and save paths; success does not mean a client rendered the update or a save has finished.
 
+To initialize each new item, use the `configure` overload. The overloads target a player inventory, an
+`ItemContainer`, or an actor and a target player; the actor form checks `Capability.AddItem`. The callback runs
+after creation and before insertion and the inventory packet. An exception from the callback propagates; items
+added earlier in the same call remain. Declare `ISSUED_AT` once as `private static final DataKey<Long> ISSUED_AT =
+DataKey.of("issuedAt", Long.class);`, import `java.util.List`, and pass the plugin's `PluginData`:
+
+```java
+InventoryItem issueNotebook(IsoPlayer player) {
+    List<InventoryItem> added = ItemUtils.addItem(player, "Base.Notebook", 1,
+            item -> ItemMetadata.of(plugin, item).set(ISSUED_AT, System.currentTimeMillis()));
+    return added.isEmpty() ? null : added.getFirst();
+}
+```
+
+The values live in the item's ModData, not in SQLite. See [item metadata](wiki-item-metadata.md) for key rules,
+limits, threading and sync.
+
 ### ⭐ Award gameplay XP or set an exact level
 
 Use `addXp` for a gameplay reward and `removeXp` for a deduction under the same game rules. Multipliers, sleep,

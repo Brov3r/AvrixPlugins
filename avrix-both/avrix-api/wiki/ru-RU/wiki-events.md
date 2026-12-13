@@ -215,6 +215,26 @@ private void onSavePhase(ServerSavePhaseEvent save) {
 | Обновить доступ или записать, что изменилось | `Avrix_PlayerRoleAssigned` сообщает о роли онлайн-игрока, `Avrix_PermissionGranted` и `Avrix_PermissionRevoked` — о прямых выдачах прав, `Avrix_RoleDefinitionsChanged` — о реестре ролей. Когда важны источник или запись на диск, используйте `PlayerRoleChange`, `PermissionChange` или `RoleDefinitionsChange` из `PermissionEvents`. См. [журнал изменений прав](wiki-permissions.md#change-log). |
 | Записать истечение временного бана или мута | `Avrix_TemporarySanctionExpired` передаёт `TemporarySanctionExpired` из `com.avrix.api.utils`, когда удаление истёкшей записи сохранено. Сравните `expiresAt()` и `processedAt()`, чтобы отличить срок санкции от времени её обработки. Для IP-бана `targetId()` — псевдоним. Событие не сообщает о ручном снятии и не означает, что закончилась другая санкция. См. [временные баны и муты](wiki-utils.md#-временные-баны-и-муты). |
 
+### 🗺️ Реагировать на изменения регионов
+
+На выделенном сервере подпишитесь через константы `AvrixEvents`. Все пять событий передают владельца
+`PluginData` первым аргументом:
+
+| Событие | Аргументы обработчика |
+|:--------|:----------------------|
+| `AvrixEvents.REGION_CREATED` | `(PluginData owner, Region region)` |
+| `AvrixEvents.REGION_CHANGED` | `(PluginData owner, Region before, Region after)` |
+| `AvrixEvents.REGION_REMOVED` | `(PluginData owner, Region region)` |
+| `AvrixEvents.REGION_ENTER` | `(PluginData owner, Region region, IsoPlayer player)` |
+| `AvrixEvents.REGION_LEAVE` | `(PluginData owner, Region region, IsoPlayer player)` |
+
+Каждый слушатель получает регионы всех плагинов, поэтому сравните `owner` с собственным `PluginData` и
+игнорируйте чужие. Трекер регионов выполняется на игровом тике примерно каждые 100 мс: поставленные в очередь
+уведомления публикует один из следующих проходов — не обязательно следующий тик и, возможно, пока вызов,
+поставивший изменение, ещё выполняется. Вход и выход определяются с той же частотой, поэтому телепортация может
+не дать события. О регистрации, сохранении, запросах и полных правилах событий см. в разделе
+[регионы](wiki-regions.md).
+
 ### 🧭 Какое нативное событие выбрать
 
 | Сценарий | Строковое имя | Где и когда вызывается |
@@ -256,7 +276,8 @@ private void onSavePhase(ServerSavePhaseEvent save) {
 - **Поток.** Avrix передаёт нативные события Lua в Java на потоке Lua, а вызовы из других потоков ставит в очередь.
   Слушатели `Avrix_` работают синхронно на потоке издателя: например, на серверном потоке при входе игрока и на
   потоке вызова `reload` при перечитывании конфига плагина. Объявляйте обработчики с `void`: они не могут отменить
-  действие игры. Как вынести чтение файлов из игрового обработчика, см. в [примерах планировщика](wiki-scheduler.md).
+  действие игры. Блокирующий ввод-вывод не выполняйте в игровых callback: запускайте его в отдельном рабочем
+  потоке и возвращайтесь через `Scheduler.get().runNextTick(...)`; см. [примеры планировщика](wiki-scheduler.md).
 
 Если строки в журнале нет, проверьте `EventManager.getSubscriberCount(AvrixEvents.PLAYER_CONNECTED)` после
 инициализации. При нуле проверьте `getRegisteredEvents()` и написание имени; при ненулевом значении проверьте,

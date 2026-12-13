@@ -141,3 +141,116 @@ after the plugin has stopped.
   of existing tasks it cancelled across both queues. Stop anything that can submit work for that owner and cancel
   the remaining tasks from `onShutdown` or your plugin's own stop path. When Avrix API stops, it cancels all
   outstanding tasks and permanently rejects new submissions with `RejectedExecutionException`.
+
+### 💾 Keep tasks across restarts
+
+`PersistentScheduler` (Avrix API `1.7.0+`, Avrix Loader `2.7.0+`) stores tasks in the plugin's `avrix-storage.db`
+and calls a handler on the game tick when a task is due. Get the per-plugin instance with
+`Scheduler.get().persistent(pluginData)`, register handlers, then await `readyAsync()` before scheduling or querying.
+If `readyAsync()` fails, that handle cannot be used: call `Scheduler.get().persistent(pluginData)` again for a
+fresh scheduler and re-register its handlers. Other plugins keep their schedulers.
+The server plugin below (`environment: "server"`) offers the same repeating task on every start;
+`scheduleAsync` inserts it only once.
+`PersistentTask.once(id, handlerId, payload, scheduledAt)` creates a single run, while
+`PersistentTask.repeating(id, handlerId, payload, scheduledAt, interval, policy)` repeats until cancelled.
+
+```java
+package com.example.reminder;
+
+import com.avrix.api.database.Databases;
+import com.avrix.api.scheduler.MissedRunPolicy;
+import com.avrix.api.scheduler.PersistentScheduler;
+import com.avrix.api.scheduler.PersistentTask;
+import com.avrix.api.scheduler.Scheduler;
+import com.avrix.api.utils.ChatMessageUtils;
+import com.avrix.plugins.Plugin;
+import com.avrix.plugins.PluginData;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.time.Duration;
+import java.time.Instant;
+
+public final class ReminderPlugin implements Plugin {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReminderPlugin.class);
+
+    private PluginData pluginData;
+
+    @Override
+    public void onInitialize(PluginData data) {
+        pluginData = data;
+        PersistentScheduler scheduler = Scheduler.get().persistent(data);
+        scheduler.register("announce", task -> {
+            if (!ChatMessageUtils.broadcast(task.payload())) {
+                LOGGER.warn("Task {} was empty or server chat was unavailable", task.id());
+            }
+        });
+        scheduler.readyAsync()
+                .thenCompose(ready -> scheduler.scheduleAsync(PersistentTask.repeating(
+                        "daily-reward-reminder", "announce", "Claim your daily reward with /reward",
+                        Instant.now(), Duration.ofHours(1), MissedRunPolicy.RUN_ONCE)))
+                .exceptionally(failure -> {
+                    LOGGER.warn("Could not store the daily reward reminder", failure);
+                    return null;
+                });
+    }
+
+    @Override
+    public void onShutdown() {
+        // Stop producers (commands, events, tick tasks) before closing the shared storage file.
+        Scheduler.get().cancelAll(this);
+        Databases.closeAll(pluginData);
+    }
+}
+```
+
+| Method | Returns | Description |
+|:-------|:--------|:------------|
+| `register(handlerId, handler)` | `void` | Binds an id to a callback that receives the due task. |
+| `unregister(handlerId)` | `boolean` | Removes the binding and reports whether it was registered; stored tasks wait for it again. |
+| `scheduleAsync(task)` | `CompletableFuture<Boolean>` | Inserts the task if its id is absent; `false` when such a task already exists. |
+| `cancelAsync(id)` | `CompletableFuture<Boolean>` | Removes a pending task; `true` when removed, `false` when none is stored. |
+| `rescheduleAsync(id, instant)` | `CompletableFuture<Boolean>` | Moves a pending task to a new time and reports whether it was applied. |
+| `findAsync(id)` | `CompletableFuture<Optional<PersistentTask>>` | Reads the stored task, including a repeat that is still pending. |
+| `scheduleAllAsync(tasks)` | `CompletableFuture<Integer>` | Inserts a batch of at most 4096 tasks; completes with the number inserted. |
+
+- **Delivery is at least once.** The idempotency key is `id` + `scheduledAt`. A crash between the handler run and
+  the removal, or a handler that throws and is retried, repeats that run; keep the handler safe to run twice for
+  one key. A failed handler is logged, keeps its due time, and its run becomes eligible again after about 5 seconds.
+- **Rejected public calls fail instead of waiting.** When the shared storage queue is full, `scheduleAsync`,
+  `scheduleAllAsync`, `cancelAsync`, `rescheduleAsync` and `findAsync` complete exceptionally with
+  `DatabaseException` (`DatabaseError.QUEUE_FULL`). The scheduler does not retry these calls: retry after the queue
+  drains, or split the work into smaller batches.
+- **Internal bookkeeping retries itself.** An acknowledgement that hits a full queue, or cannot be submitted, is
+  kept and retried about 250 ms later while the scheduler is active; the handler is not invoked again for that
+  retry. A failed task lookup retries about one second later. If the store is closed first, unsent acknowledgements
+  are dropped and an error is logged.
+- **Handlers run on the game tick.** Do not query SQLite or block there. A scheduler future may complete on a
+  worker thread or, when it is already ready or the call is rejected, on the calling thread. Never call `get()` or
+  `join()`; hand game access to `Scheduler.get().runNextTick(...)`. Store no game objects: only the `String`
+  payload survives a restart.
+- **Cancellation is best effort.** `cancelAsync(id)` removes a pending task, but a callback already claimed for
+  execution may still finish; `unregister(handlerId)` does not stop a run that is already in progress.
+- **Unknown handlers keep tasks.** A stored task with an unregistered `handlerId` stays in the database and runs
+  once the handler is registered.
+- **Ids dedupe pending work only.** After a task completes or is cancelled, its id is free for new work. Do not
+  re-add a finished one-shot at startup, and do not treat `findAsync` as proof: an empty result also means
+  cancelled or never created. Keep a durable idempotency record, for example in the [Data API](wiki-data.md), when
+  you must know whether a run happened.
+- **Missed runs** follow the task's `MissedRunPolicy`: `SKIP` drops a stored run whose scheduled time is before the
+  scheduler started, while a run that is merely late in the current session still executes; `RUN_ONCE` performs one
+  catching-up run, then continues at the next aligned time; `CATCH_UP` runs once per missed occurrence, at most one
+  per tick, and keeps the run's original `scheduledAt`, advancing by exactly one interval until it catches up.
+- **Per-tick budget.** One tick claims at most 16 persistent tasks per owner and 64 across all plugins, whatever
+  their policy; tasks skipped by their policy also count, and the remainder waits for later ticks. Owners are
+  visited in rotation, so a busy plugin does not starve the others, even when due work exceeds the 64-task budget.
+  A lookup page holds at most 64 tasks. It reserves one due task for each handler before filling the remaining
+  slots by earliest deadline, and rotates the starting handler across lookups, so a busy handler cannot hide the
+  others and handlers beyond 64 are not always skipped. When a full page contains due work, tasks with later
+  deadlines are dropped from it and loaded again later, so due handlers get the capacity first.
+- **Times are UTC.** Instants are stored and compared at millisecond resolution; smaller differences are dropped,
+  so use whole milliseconds when the exact key matters.
+- **Persistent and regular tasks are separate.** `cancelAll(owner)` cancels tick and render tasks only. Remove
+  persistent tasks with `cancelAsync(id)`; `unregister(handlerId)` removes the handler alone.
+- **One storage file.** Tasks share `avrix-storage.db` with [Data API](wiki-data.md) records. Do not open it with
+  SQL or close it yourself: stop producers, then call `Databases.closeAll(pluginData)`.

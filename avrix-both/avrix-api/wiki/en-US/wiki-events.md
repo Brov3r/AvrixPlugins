@@ -207,6 +207,25 @@ private void onSavePhase(ServerSavePhaseEvent save) {
 | Refresh access or audit what changed | Use `Avrix_PlayerRoleAssigned` for an online player's role, `Avrix_PermissionGranted` and `Avrix_PermissionRevoked` for direct grants, or `Avrix_RoleDefinitionsChanged` for the registry. Read `PlayerRoleChange`, `PermissionChange`, or `RoleDefinitionsChange` from `PermissionEvents` when the source or persistence matters. See [logging permission changes](wiki-permissions.md#change-log). |
 | Record the expiry of a temporary ban or mute | `Avrix_TemporarySanctionExpired` gives you a `TemporarySanctionExpired` from `com.avrix.api.utils` once removal of the expired record is saved. Compare `expiresAt()` and `processedAt()` to distinguish the deadline from cleanup. `targetId()` for an IP ban is an opaque alias. This does not report manual removal or mean a separate sanction has ended. See [temporary bans and mutes](wiki-utils.md#-temporary-bans-and-mutes). |
 
+### 🗺️ React to region changes
+
+On a dedicated server, subscribe with the constants in `AvrixEvents`. All five events pass the owning
+`PluginData` first:
+
+| Event | Handler arguments |
+|:------|:------------------|
+| `AvrixEvents.REGION_CREATED` | `(PluginData owner, Region region)` |
+| `AvrixEvents.REGION_CHANGED` | `(PluginData owner, Region before, Region after)` |
+| `AvrixEvents.REGION_REMOVED` | `(PluginData owner, Region region)` |
+| `AvrixEvents.REGION_ENTER` | `(PluginData owner, Region region, IsoPlayer player)` |
+| `AvrixEvents.REGION_LEAVE` | `(PluginData owner, Region region, IsoPlayer player)` |
+
+Every listener receives regions of every plugin, so compare `owner` with your own `PluginData` and ignore what is
+not yours. The region tracker runs about every 100 ms on a game tick: queued notifications are published by one
+of its next passes, not necessarily the next tick and possibly while the queuing call is still running. Enter
+and leave are sampled at the same cadence, so a teleport can produce none. See [regions](wiki-regions.md) for
+registration, saving, querying, and the full event rules.
+
 ### 🧭 Choose a native event for your game mode
 
 | Use case | String name | Where and when it fires |
@@ -247,7 +266,8 @@ private void onSavePhase(ServerSavePhaseEvent save) {
 - **Thread.** Avrix forwards native Lua events to Java on the Lua thread, queuing calls from other threads.
   `Avrix_` listeners run synchronously on the thread that publishes the event: the server thread for a player join,
   for example, and the reload caller's thread for plugin config. Declare listeners with `void`. They observe the
-  action and cannot cancel it. Keep blocking I/O out of game callbacks; see the [scheduler examples](wiki-scheduler.md).
+  action and cannot cancel it. Keep blocking I/O out of game callbacks: run it on a separate worker and return
+  with `Scheduler.get().runNextTick(...)`; see the [scheduler examples](wiki-scheduler.md).
 
 If the log entry is missing, check `EventManager.getSubscriberCount(AvrixEvents.PLAYER_CONNECTED)` after
 initialization. If the count is zero, check `getRegisteredEvents()` and the spelling of the name. If the count

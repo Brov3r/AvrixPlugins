@@ -78,6 +78,24 @@ void queueNailGrant(Object owner, String actorName, String username, int request
 живому локальному персонажу. Утилиты используют игровые механизмы синхронизации и сохранения; успех не
 подтверждает, что клиент отобразил изменение или что сохранение уже завершилось.
 
+Чтобы задать значения новому предмету, используйте перегрузку с `configure`. Перегрузки принимают инвентарь
+игрока, `ItemContainer` или инициатора и целевого игрока; форма с инициатором проверяет `Capability.AddItem`.
+Обратный вызов выполняется после создания, но до вставки и пакета инвентаря. Исключение из него
+распространяется наружу; предметы, добавленные раньше в том же вызове, остаются. Объявите `ISSUED_AT` один
+раз как `private static final DataKey<Long> ISSUED_AT = DataKey.of("issuedAt", Long.class);`, импортируйте
+`java.util.List` и передайте `PluginData` плагина:
+
+```java
+InventoryItem issueNotebook(IsoPlayer player) {
+    List<InventoryItem> added = ItemUtils.addItem(player, "Base.Notebook", 1,
+            item -> ItemMetadata.of(plugin, item).set(ISSUED_AT, System.currentTimeMillis()));
+    return added.isEmpty() ? null : added.getFirst();
+}
+```
+
+Значения хранятся в ModData предмета, а не в SQLite. Правила ключей, ограничения, поток и синхронизацию
+см. в разделе [метаданные предметов](wiki-item-metadata.md).
+
 ### ⭐ Начислите игровой XP или задайте точный уровень
 
 Для награды используйте `addXp`, для вычета по тем же игровым правилам — `removeXp`. На результат влияют

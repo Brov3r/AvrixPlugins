@@ -2,7 +2,9 @@
 
 # 📄 Documentation
 
-Avrix API `1.6.0+` runs on 🧟 Project Zomboid `42.22+` with ⚡ Avrix Loader `2.6.0+` and ☕ JDK `25`.
+Avrix API `1.7.0+` runs on 🧟 Project Zomboid `42.22+` with ⚡ Avrix Loader `2.6.0+` and ☕ JDK `25`.
+Features that use the plugin data directory need Avrix Loader `2.7.0+`: `Databases.open(...)`, the
+[Data API](wiki-data.md), durable [scheduler](wiki-scheduler.md) tasks and saved [regions](wiki-regions.md).
 
 ### 🚀 Connect Avrix API to your plugin
 
@@ -12,7 +14,7 @@ Avrix API `1.6.0+` runs on 🧟 Project Zomboid `42.22+` with ⚡ Avrix Loader `
 
    ```yaml
    dependencies:
-     avrix-api: ">=1.6.0"
+     avrix-api: ">=1.7.0"
    ```
 
 2. Get the JAR from [AvrixPlugins releases](https://github.com/Brov3r/AvrixPlugins/releases) or build it from the
@@ -21,7 +23,7 @@ Avrix API `1.6.0+` runs on 🧟 Project Zomboid `42.22+` with ⚡ Avrix Loader `
 
    ```groovy
    dependencies {
-       compileOnly files('libs/Avrix-API-1.6.0.jar')
+       compileOnly files('libs/Avrix-API-1.7.0.jar')
    }
    ```
 
@@ -37,12 +39,17 @@ Avrix API `1.6.0+` runs on 🧟 Project Zomboid `42.22+` with ⚡ Avrix Loader `
 | I want to… | Read |
 |:-----------|:-----|
 | React to a player joining or another game event | [🏃 Game events](wiki-events.md) |
-| Delay or repeat work, or hand a result back to the game thread | [⏱️ Scheduler](wiki-scheduler.md) |
+| Delay or repeat work, hand a result back to the game thread, or keep tasks across restarts | [⏱️ Scheduler](wiki-scheduler.md) |
 | Exchange plugin messages between client and server | [🌐 Network API](wiki-network.md) |
 | Find a player, send a server message, or work with items and the world | [🧰 Utility API](wiki-utils.md) |
 | Add a widget to the client overlay | [🖥️ UI API](wiki-ui.md) |
 | Ship Lua scripts with a plugin | [📜 Lua scripts](wiki-lua.md) |
 | Translate plugin messages | [🌍 Localization](wiki-localization.md) |
+| Put named values like `%player_name%` into text | [🔤 Placeholders](wiki-placeholders.md) |
 | Register a command for chat or the server console | [💬 Commands](wiki-commands.md) |
 | Restrict an action by role or permission | [🛡️ Roles and permissions](wiki-permissions.md) |
 | Load and save plugin settings | [⚙️ Configuration files](wiki-config.md) |
+| Store plugin data in a local SQLite database | [🗄️ Database API](wiki-database.md) |
+| Keep typed plugin records without writing SQL | [🧩 Data API](wiki-data.md) |
+| Store named world areas with typed data | [🗺️ Regions](wiki-regions.md) |
+| Keep typed values on a single game item | [🏷️ Item metadata](wiki-item-metadata.md) |

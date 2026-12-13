@@ -2,8 +2,8 @@
 
 ## 🌍 Plugin localization
 
-[Updating catalogs](#-updating-catalogs) · [Caching labels](#-caching-labels) ·
-[Lua lookups](#-looking-up-messages-in-lua) · [Events](wiki-events.md)
+[Named placeholders](#-named-placeholders) · [Updating catalogs](#-updating-catalogs) ·
+[Caching labels](#-caching-labels) · [Lua lookups](#-looking-up-messages-in-lua) · [Events](wiki-events.md)
 
 Place one UTF-8 JSON file per language in `src/main/resources/lang/`. Name each file after its Project Zomboid language code. For example:
 
@@ -35,6 +35,19 @@ Use `%1`–`%9` for arguments and `%%` for a literal percent sign. Missing messa
 game's base languages and then its default language. If no translation exists, `get` returns the full game
 key (possibly prefixed in debug mode). Use `messages.get(...)` in render code: during a reload it reads the
 previous complete snapshot until the new one is ready. You do not need to call `load` again when the game reloads.
+
+### 🧩 Named placeholders
+
+Rendered text may mix named tokens such as `%player_name%` with `%1`–`%9`. Include the player in the context and
+call `getResolved`:
+
+```java
+String line = messages.getResolved("welcome", PlaceholderContext.of(player), 3);
+```
+
+For `{"welcome": "Welcome, %player_name%! You have %1 new reports."}` the result is
+`Welcome, Alex! You have 3 new reports.` Named values are read from the context first, then from registered
+[placeholders](wiki-placeholders.md); `%1`–`%9`, `%%` and single-pass replacement behave exactly as in `get`.
 
 ### 📂 Updating catalogs
 

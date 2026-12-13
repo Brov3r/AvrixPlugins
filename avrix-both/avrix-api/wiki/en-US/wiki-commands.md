@@ -4,7 +4,9 @@
 
 - [Add a server command](#add-command)
 - [Find a command or diagnose a conflict](#find-command)
+- [Browse /help pages](#help-pages)
 - [Choose where access is checked](#check-access)
+- [Reset command cooldowns](#reset-cooldown)
 - [Follow commands and routed chat](#watch-chat)
 - [Format a server announcement](#format-chat)
 
@@ -67,18 +69,33 @@ error. Native input such as `servermsg Don't restart` goes to the game's parser.
 ## 🔎 Find a command or diagnose a conflict
 
 - **Show one command:** try `/help !hi` or `/help !greet`. Both resolve to `!greet` and show its description and usage.
-  Include the prefix when the same alias is used with several prefixes. `/help` lists the server commands available
-  to the requester.
+  Include the prefix when the same alias is used with several prefixes. For the paged command list, see
+  [Browse /help pages](#help-pages).
 - **See what was registered:** inspect `CommandManager.getDescriptor("!hi")` or
   `CommandManager.getCommands().keySet()`. If an alias is missing, look for a collision in the registration log.
   The first registration keeps the contested trigger, even when both implementations use the same Java class.
+  When a default-prefix command's name equals another command's custom trigger, both are listed, for example
+  `/@foo` and `@foo`; address either one by its full trigger.
 - **Replace or remove a command:** register the same primary trigger and class with the same owner to replace it.
-  `CommandManager.unregister("!greet")` removes that command and its aliases. `unregisterAll(owner)` removes the
-  owner's entire set before unregistration listeners are called.
+  Prefer a full trigger, for example `CommandManager.unregister("!greet")` or `/@foo`, so a name shared across
+  prefixes is unambiguous; it removes that command and its aliases. For bulk removal, use `unregisterAll(owner)`
+  instead of unregistering triggers one by one; it removes the owner's entire set before unregistration listeners
+  are called.
 - **Keep the native command:** use a custom prefix for a command that shares a name with a game command.
   Replacing a slash command intentionally requires `overrideVanilla = true`.
 - **Translate help:** give `description` or `usage` a [loaded `UI_` translation key](wiki-localization.md).
   Obtain a fresh descriptor after a language change to see the translated text.
+
+<a name="help-pages"></a>
+
+## 📖 Browse /help pages
+
+`/help` and `/help 1` show the first 10 entries of one combined list: accessible native commands first, then
+accessible Avrix commands, filtered by scope, permissions and capabilities. `/help 2` shows the next 10 entries of
+that list.
+`/help <name>` keeps the targeted help for one command and accepts aliases, for example `/help !hi`. To target an
+Avrix command with a numeric name, prefix the name with a slash: `/help /2` targets command `2`, while `/help 2`
+requests page 2. A page below 1 or above the last page is rejected with an invalid-page notice.
 
 <a name="check-access"></a>
 
@@ -97,6 +114,31 @@ custom-prefixed line stays ordinary chat; slash commands unknown to Avrix contin
 
 `CHAT` allows player and local client origins, `CONSOLE` allows the terminal and RCON, and `BOTH` allows both groups.
 The terminal and RCON skip the permission, capability and cooldown checks but still obey the scope.
+
+<a name="reset-cooldown"></a>
+
+## ⏱ Reset command cooldowns
+
+`CommandManager.resetCooldown(...)` and `resetCooldowns(...)` remove active cooldown timers in the current JVM and
+return how many were removed. Timers of other processes and clients are untouched.
+
+```java
+import com.avrix.api.commands.CommandManager;
+
+int forUser = CommandManager.resetCooldown("!shop buy", "Brov3r");
+int forPlayer = CommandManager.resetCooldown("!shop buy", player);
+int forEveryone = CommandManager.resetCooldown("!shop buy");
+int userAllPaths = CommandManager.resetCooldowns("Brov3r");
+int playerAllPaths = CommandManager.resetCooldowns(player);
+int everyoneAllPaths = CommandManager.resetCooldowns();
+```
+
+A command path uses the registered name or an alias with an optional prefix, matched case-insensitively. The bare
+root `!shop` targets only the root command; `!shop buy` targets only the `buy` subcommand. Usernames are compared
+case-insensitively. The configured cooldown duration is unchanged: the next use starts a fresh timer.
+
+The result is `0` when nothing is removed: a repeated reset after the timer is gone, a blank or invalid path, an
+unknown or ambiguous command path, extra arguments, or an unknown user.
 
 <a name="watch-chat"></a>
 

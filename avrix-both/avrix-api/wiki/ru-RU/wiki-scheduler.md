@@ -149,3 +149,121 @@ public synchronized void onShutdown() {
   может поставить новые задачи от имени владельца, и отмените оставшиеся в `onShutdown` или при отдельной
   остановке плагина. При остановке Avrix API отменяет все оставшиеся задачи и больше не принимает новые,
   выбрасывая `RejectedExecutionException`.
+
+### 💾 Задачи, которые переживают перезапуск
+
+`PersistentScheduler` (Avrix API `1.7.0+`, Avrix Loader `2.7.0+`) хранит задачи в `avrix-storage.db` плагина
+и вызывает обработчик в игровом тике, когда подходит срок. Экземпляр создаётся для плагина:
+`Scheduler.get().persistent(pluginData)`. Зарегистрируйте обработчики и дождитесь `readyAsync()`, прежде чем
+ставить задачи или читать их. Если `readyAsync()` завершился ошибкой, этот экземпляр непригоден: повторный
+вызов `Scheduler.get().persistent(pluginData)` вернёт новый планировщик, а обработчики нужно зарегистрировать
+заново. Планировщики других плагинов при этом не затрагиваются.
+Серверный плагин ниже (`environment: "server"`) предлагает одну и ту же
+повторяющуюся задачу при каждом запуске, а `scheduleAsync` вставляет её только один раз.
+`PersistentTask.once(id, handlerId, payload, scheduledAt)` создаёт разовый запуск, а
+`PersistentTask.repeating(id, handlerId, payload, scheduledAt, interval, policy)` повторяет его до отмены.
+
+```java
+package com.example.reminder;
+
+import com.avrix.api.database.Databases;
+import com.avrix.api.scheduler.MissedRunPolicy;
+import com.avrix.api.scheduler.PersistentScheduler;
+import com.avrix.api.scheduler.PersistentTask;
+import com.avrix.api.scheduler.Scheduler;
+import com.avrix.api.utils.ChatMessageUtils;
+import com.avrix.plugins.Plugin;
+import com.avrix.plugins.PluginData;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.time.Duration;
+import java.time.Instant;
+
+public final class ReminderPlugin implements Plugin {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReminderPlugin.class);
+
+    private PluginData pluginData;
+
+    @Override
+    public void onInitialize(PluginData data) {
+        pluginData = data;
+        PersistentScheduler scheduler = Scheduler.get().persistent(data);
+        scheduler.register("announce", task -> {
+            if (!ChatMessageUtils.broadcast(task.payload())) {
+                LOGGER.warn("Task {} was empty or server chat was unavailable", task.id());
+            }
+        });
+        scheduler.readyAsync()
+                .thenCompose(ready -> scheduler.scheduleAsync(PersistentTask.repeating(
+                        "daily-reward-reminder", "announce", "Claim your daily reward with /reward",
+                        Instant.now(), Duration.ofHours(1), MissedRunPolicy.RUN_ONCE)))
+                .exceptionally(failure -> {
+                    LOGGER.warn("Could not store the daily reward reminder", failure);
+                    return null;
+                });
+    }
+
+    @Override
+    public void onShutdown() {
+        // Stop producers (commands, events, tick tasks) before closing the shared storage file.
+        Scheduler.get().cancelAll(this);
+        Databases.closeAll(pluginData);
+    }
+}
+```
+
+| Метод | Возвращает | Описание |
+|:------|:-----------|:---------|
+| `register(handlerId, handler)` | `void` | Связывает идентификатор с обработчиком, который получает задачу к сроку. |
+| `unregister(handlerId)` | `boolean` | Убирает связь и сообщает, была ли она зарегистрирована; задачи ждут повторной регистрации. |
+| `scheduleAsync(task)` | `CompletableFuture<Boolean>` | Вставляет задачу, если такого `id` нет; `false`, если задача уже есть. |
+| `cancelAsync(id)` | `CompletableFuture<Boolean>` | Удаляет ожидающую задачу; `true`, если удалена, `false`, если такой задачи нет. |
+| `rescheduleAsync(id, instant)` | `CompletableFuture<Boolean>` | Переносит ожидающую задачу на новое время и сообщает, применён ли перенос. |
+| `findAsync(id)` | `CompletableFuture<Optional<PersistentTask>>` | Читает сохранённую задачу, в том числе ожидающий повтор. |
+| `scheduleAllAsync(tasks)` | `CompletableFuture<Integer>` | Вставляет пакет не более чем из 4096 задач; возвращает число вставленных. |
+
+- **Доставка не менее одного раза.** Ключ идемпотентности — `id` + `scheduledAt`. Падение между выполнением
+  обработчика и удалением задачи или исключение в обработчике повторяют запуск, поэтому обработчик должен
+  безопасно переживать повторный вызов с тем же ключом. Ошибка обработчика записывается в журнал; срок задачи
+  сохраняется, а запуск снова становится готовым примерно через 5 секунд.
+- **Отклонённые публичные вызовы завершаются ошибкой, а не ждут.** Если очередь записи общего хранилища
+  заполнена, `scheduleAsync`, `scheduleAllAsync`, `cancelAsync`, `rescheduleAsync` и `findAsync` завершаются
+  исключением `DatabaseException` (`DatabaseError.QUEUE_FULL`). Планировщик такие вызовы не повторяет:
+  повторите их после разгрузки очереди или сохраняйте данные меньшими пакетами.
+- **Служебные операции повторяются сами.** Подтверждение, встретившее полную очередь или не сумевшее
+  отправиться, сохраняется и повторяется примерно через 250 мс, пока планировщик работает; обработчик для
+  этого повтора заново не вызывается. Неудачный поиск задач повторяется примерно через секунду. Если хранилище
+  закроется раньше, неотправленные подтверждения отбрасываются с записью в журнале.
+- **Обработчики выполняются в игровом тике.** В них нельзя обращаться к SQLite и блокировать поток. Future
+  может завершиться в фоновом потоке или, если результат уже готов либо вызов отклонён, в вызывающем потоке.
+  Не вызывайте `get()` или `join()`; игровую работу передавайте в `Scheduler.get().runNextTick(...)`.
+  Не храните в задаче игровые объекты: после перезапуска остаётся только строковый `payload`.
+- **Отмена не гарантирует остановку.** `cancelAsync(id)` убирает ожидающую задачу, но обработчик, уже взятый
+  на выполнение, может закончить работу; `unregister(handlerId)` не прерывает текущий запуск.
+- **Неизвестный обработчик не теряет задачу.** Задача с незарегистрированным `handlerId` остаётся в базе
+  и выполнится, когда обработчик зарегистрируют.
+- **`id` устраняет дубликаты только среди ожидающих задач.** После выполнения или отмены `id` снова свободен.
+  Не добавляйте завершённую разовую задачу при каждом запуске и не считайте `findAsync` доказательством:
+  пустой результат означает также отмену или отсутствие задачи. Если нужно знать, состоялся ли запуск,
+  храните надёжную запись идемпотентности, например в [Data API](wiki-data.md).
+- **Пропущенные запуски** определяет `MissedRunPolicy`: `SKIP` отбрасывает сохранённый запуск, срок которого
+  раньше запуска планировщика, а запуск, который лишь опоздал в текущем сеансе, всё равно выполняется; `RUN_ONCE`
+  делает один догоняющий запуск и продолжает с ближайшего выровненного момента; `CATCH_UP` выполняет по одному
+  запуску на каждый пропущенный, не более одного за тик, сохраняя исходный `scheduledAt` запуска и сдвигаясь
+  ровно на один интервал, пока не догонит график.
+- **Бюджет на тик.** За один тик выбирается не более 16 постоянных задач на владельца и 64 на все плагины
+  независимо от политики; задачи, пропущенные по политике, тоже считаются, остальное ждёт следующих тиков.
+  Владельцы обходятся по кругу, поэтому занятый плагин не задерживает остальные, даже если готовых задач больше
+  64. Страница поиска содержит не более 64 задач. Сначала она резервирует по одной готовой задаче на каждый
+  обработчик, затем заполняет оставшиеся места по ближайшему сроку и меняет начальный обработчик от страницы к
+  странице, поэтому занятый обработчик не скрывает остальные, а обработчики после 64-го не пропускаются постоянно.
+  Если полная страница содержит готовые задачи, задачи с более поздним сроком отбрасываются и загружаются позже,
+  освобождая место готовым.
+- **Время в UTC.** `Instant` хранится и сравнивается с точностью до миллисекунд; более мелкая разница
+  отбрасывается, поэтому задавайте время целыми миллисекундами, если важен точный ключ.
+- **Постоянные и обычные задачи независимы.** `cancelAll(owner)` отменяет только задачи игрового тика
+  и отрисовки. Постоянные задачи удаляет `cancelAsync(id)`, а `unregister(handlerId)` убирает только обработчик.
+- **Один файл хранилища.** Задачи лежат в том же `avrix-storage.db`, что и записи [Data API](wiki-data.md).
+  Не открывайте его через SQL и не закрывайте сами: остановите источники работы, затем вызовите
+  `Databases.closeAll(pluginData)`.
