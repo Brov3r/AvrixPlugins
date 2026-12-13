@@ -1,5 +1,7 @@
 package io.github.brov3r.protegon.modules;
 
+import com.avrix.api.events.AvrixEvents;
+import com.avrix.api.events.EventManager;
 import com.avrix.api.events.SubscribeEvent;
 import org.junit.jupiter.api.Test;
 import zombie.core.raknet.UdpConnection;
@@ -13,7 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies metadata snapshot caching, resync short-circuiting, and disconnect cleanup.
+ * Verifies metadata snapshot caching, resync short-circuiting, disconnect cleanup, and the
+ * event registration wiring.
  */
 class SafehousePrivacyModuleTest {
 
@@ -62,5 +65,25 @@ class SafehousePrivacyModuleTest {
                 .getAnnotation(SubscribeEvent.class);
         assertThat(annotation).as("client disconnect handler annotation").isNotNull();
         assertThat(annotation.value()).isEqualTo("Avrix_ClientDisconnect");
+    }
+
+    @Test
+    void registrationSkipsPlayerDisconnectAndBindsClientDisconnect() {
+        int playerDisconnects = EventManager.getSubscriberCount(AvrixEvents.PLAYER_DISCONNECT);
+        int clientDisconnects = EventManager.getSubscriberCount(AvrixEvents.CLIENT_DISCONNECT);
+
+        Object owner = new Object();
+        try {
+            EventManager.register(owner, new SafehousePrivacyModule());
+
+            assertThat(EventManager.getSubscriberCount(AvrixEvents.PLAYER_DISCONNECT))
+                    .as("player disconnect subscribers added by the module")
+                    .isEqualTo(playerDisconnects);
+            assertThat(EventManager.getSubscriberCount(AvrixEvents.CLIENT_DISCONNECT))
+                    .as("client disconnect subscribers added by the module")
+                    .isEqualTo(clientDisconnects + 1);
+        } finally {
+            EventManager.unregisterAll(owner);
+        }
     }
 }

@@ -1,8 +1,8 @@
 package io.github.brov3r.protegon.modules;
 
 import com.avrix.api.events.AvrixEvents;
-import com.avrix.api.events.PzEventBridge;
 import com.avrix.api.events.SubscribeEvent;
+import com.avrix.api.scheduler.Scheduler;
 import com.avrix.api.utils.PlayerLookupUtils;
 import io.github.brov3r.protegon.Main;
 import io.github.brov3r.protegon.utils.ConfigUtils;
@@ -11,7 +11,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import zombie.characters.IsoPlayer;
 import zombie.core.raknet.UdpConnection;
-import zombie.network.GameServer;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -43,8 +42,8 @@ public class VpnModule extends Module {
     private static final Pattern BLOCK_PATTERN = Pattern.compile("\"block\"\\s*:\\s*(\\d+)");
     private static final Pattern COUNTRY_CODE_PATTERN = Pattern.compile("\"countryCode\"\\s*:\\s*\"([^\"]*)\"");
     private static final Pattern COUNTRY_NAME_PATTERN = Pattern.compile("\"countryName\"\\s*:\\s*\"([^\"]*)\"");
-    private static final String THREAD_HANDOFF_EVENT = "Protegon_VpnThreadHandoff";
-    private static final ConnectionCheckRegistry CHECKED_CONNECTIONS = new ConnectionCheckRegistry();
+    private final ConnectionCheckRegistry checkedConnections = new ConnectionCheckRegistry();
+    private volatile boolean active;
 
     /**
      * Creates the VPN policy.
@@ -64,6 +63,9 @@ public class VpnModule extends Module {
      */
     @SubscribeEvent(AvrixEvents.PLAYER_CONNECTED)
     public void onPlayerConnected(IsoPlayer player, UdpConnection connection) {
+        if (!active) {
+            return;
+        }
         if (player == null || connection == null || !connection.isFullyConnected()) {
             return;
         }
@@ -83,6 +85,7 @@ public class VpnModule extends Module {
 
         String username = player.getUsername();
         long steamId = connection.getSteamId();
+        String averagePing = String.valueOf(connection.getAveragePing());
         int timeoutMs = Math.max(1000, Main.getConfig()
                 .node(getConfigName(), "requestTimeoutMs")
                 .getInt(DEFAULT_TIMEOUT_MS));
@@ -92,7 +95,7 @@ public class VpnModule extends Module {
             uri = URI.create("https://v2.api.iphub.info/ip/"
                     + URLEncoder.encode(ip.trim(), StandardCharsets.UTF_8));
         } catch (IllegalArgumentException exception) {
-            LOGGER.warn("Cannot build VPN lookup URL for '{}': {}", username, exception.getMessage());
+            LOGGER.warn("Cannot build VPN lookup URL for '{}'", username, exception);
             return;
         }
 
@@ -104,15 +107,21 @@ public class VpnModule extends Module {
                 .build();
 
         IsoPlayer origin = player;
-        if (!CHECKED_CONNECTIONS.tryBegin(connection, origin)) {
-            LOGGER.debug("Skipping VPN check for '{}': connection was already checked", username);
-            return;
+        synchronized (this) {
+            if (!active) {
+                return;
+            }
+            if (!checkedConnections.tryBegin(connection, origin)) {
+                LOGGER.debug("Skipping VPN check for '{}': connection was already checked", username);
+                return;
+            }
         }
 
         CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                .thenAccept(response -> handleResponse(response, connection, origin, ip, username, steamId))
+                .thenAccept(response -> handleResponse(
+                        response, connection, origin, ip, username, steamId, averagePing))
                 .exceptionally(error -> {
-                    LOGGER.warn("VPN lookup failed for '{}': {}", username, error.getMessage());
+                    LOGGER.warn("VPN lookup failed for '{}'", username, error);
                     return null;
                 });
     }
@@ -128,15 +137,25 @@ public class VpnModule extends Module {
      */
     @SubscribeEvent(AvrixEvents.CLIENT_DISCONNECT)
     public void onClientDisconnect(UdpConnection connection, String reason) {
-        CHECKED_CONNECTIONS.forget(connection);
+        checkedConnections.forget(connection);
     }
 
     /**
-     * Clears remembered connections when the module is disabled or the plugin shuts down.
+     * Activates the module so newly connected players can start a VPN lookup.
      */
     @Override
-    public void onDisable() {
-        CHECKED_CONNECTIONS.clear();
+    public synchronized void onEnable() {
+        active = true;
+    }
+
+    /**
+     * Deactivates the module, clears remembered connections and cancels queued punishments.
+     */
+    @Override
+    public synchronized void onDisable() {
+        active = false;
+        checkedConnections.clear();
+        Scheduler.get().cancelAll(this);
     }
 
     private void handleResponse(
@@ -145,7 +164,8 @@ public class VpnModule extends Module {
             IsoPlayer origin,
             String ip,
             String username,
-            long steamId
+            long steamId,
+            String averagePing
     ) {
         if (response.statusCode() != 200) {
             LOGGER.warn("VPN lookup for '{}' returned HTTP {}", username, response.statusCode());
@@ -170,7 +190,7 @@ public class VpnModule extends Module {
         String country = countryCode.isBlank() ? "unknown" : countryCode + " - " + countryName;
 
         LOGGER.debug("VPN check for player '{}' (IP: {}, country: {}, ping: {})",
-                username, ip.trim(), country, connection.getAveragePing());
+                username, ip.trim(), country, averagePing);
 
         if (block != 1) {
             return;
@@ -192,7 +212,7 @@ public class VpnModule extends Module {
 
         if (current == null || current != origin || currentConnection != connection
                 || !connection.isFullyConnected()
-                || !CHECKED_CONNECTIONS.isOrigin(connection, current)) {
+                || !checkedConnections.isOrigin(connection, current)) {
             LOGGER.debug("Skipping VPN punishment for '{}': session is no longer active", username);
             return;
         }
@@ -226,35 +246,26 @@ public class VpnModule extends Module {
     }
 
     /**
-     * Executes a queued VPN action on the server main thread.
+     * Queues a VPN action for the next server game tick.
      *
-     * <p>The action is published through the Avrix event bridge, which queues events from
-     * background threads and drains them from the server main loop. The thread is checked
-     * again before execution so a misdetected dispatch can never apply a punishment off
-     * the game thread.</p>
+     * <p>The scheduler runs the action on the server main thread. The active flag is checked
+     * before scheduling. The queued runnable rechecks it and runs the action under the module
+     * monitor, so {@link #onDisable()} cannot finish until already running VPN work completes.</p>
      *
-     * @param action action to execute
+     * @param action action to execute on the game thread
      */
-    @SubscribeEvent(THREAD_HANDOFF_EVENT)
-    public void onThreadHandoff(Runnable action) {
-        if (action == null) {
+    synchronized void runOnGameThread(Runnable action) {
+        if (!active) {
             return;
         }
 
-        if (Thread.currentThread() != GameServer.mainThread) {
-            LOGGER.warn("Dropping VPN action received outside the server main thread");
-            return;
-        }
-
-        action.run();
-    }
-
-    private static void runOnGameThread(Runnable action) {
-        if (Thread.currentThread() == GameServer.mainThread) {
-            action.run();
-            return;
-        }
-
-        PzEventBridge.dispatch(THREAD_HANDOFF_EVENT, action);
+        Scheduler.get().runNextTick(this, () -> {
+            synchronized (this) {
+                if (!active) {
+                    return;
+                }
+                action.run();
+            }
+        });
     }
 }

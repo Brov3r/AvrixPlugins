@@ -75,8 +75,10 @@ public class SafehousePrivacyModule extends Module {
     /**
      * Forgets per-connection safehouse knowledge when the network session is closed.
      *
-     * <p>A connection that never spawned a player only produces this socket-level event,
-     * so the character disconnect handler alone would leak its known set.</p>
+     * <p>This socket-level event is the only point where knowledge is invalidated. A
+     * character leaving its player slot and an incomplete connection handshake are not
+     * socket cleanup, so the known set is retained for them: the periodic resync still
+     * has to release the previously delivered entries instead of leaking them.</p>
      *
      * @param connection disconnected connection
      * @param reason     disconnect reason
@@ -125,20 +127,6 @@ public class SafehousePrivacyModule extends Module {
         resyncTicker = 0;
 
         resync();
-    }
-
-    /**
-     * Forgets per-connection safehouse knowledge when a player disconnects.
-     *
-     * @param player     disconnecting player
-     * @param connection disconnecting connection
-     */
-    @SubscribeEvent(AvrixEvents.PLAYER_DISCONNECT)
-    public void onPlayerDisconnect(IsoPlayer player, IConnection connection) {
-        SafehousePrivacyPolicy current = policy;
-        if (current != null && connection != null) {
-            current.forgetConnection(connection);
-        }
     }
 
     /**
@@ -368,7 +356,6 @@ public class SafehousePrivacyModule extends Module {
 
             try {
                 if (!connection.isFullyConnected()) {
-                    current.forgetConnection(connection);
                     continue;
                 }
 
