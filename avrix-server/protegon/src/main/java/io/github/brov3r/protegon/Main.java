@@ -21,7 +21,7 @@ public final class Main implements Plugin {
 
     private static Main instance;
     private static PluginData pluginData;
-    private static Config<CommentedConfigurationNode> config;
+    private static volatile Config<CommentedConfigurationNode> config;
 
     /**
      * Loads the plugin configuration and registers the enabled modules.
@@ -77,6 +77,7 @@ public final class Main implements Plugin {
      * @return root configuration node, or an empty root node before initialization
      */
     public static CommentedConfigurationNode getConfig() {
-        return config == null ? CommentedConfigurationNode.root() : config.node();
+        Config<CommentedConfigurationNode> snapshot = config;
+        return snapshot == null ? CommentedConfigurationNode.root() : snapshot.node();
     }
 }

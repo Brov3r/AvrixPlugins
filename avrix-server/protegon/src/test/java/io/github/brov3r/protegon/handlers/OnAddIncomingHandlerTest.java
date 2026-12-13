@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies the ignored-packet-type cache used by packet logging.
+ * Verifies the helpers used by the incoming packet logging handler.
  */
 class OnAddIncomingHandlerTest {
 
@@ -49,5 +49,33 @@ class OnAddIncomingHandlerTest {
             return Set.of("NewPacket");
         })).as("a reloaded config tree rebuilds the set").containsExactly("NewPacket");
         assertThat(resolutions).hasValue(2);
+    }
+
+    @Test
+    void throttleStateIsIndependentPerConnectionAndPacketName() {
+        OnAddIncomingHandler handler = new OnAddIncomingHandler();
+        Object firstConnection = new Object();
+        Object secondConnection = new Object();
+
+        assertThat(handler.shouldLogAtInfo(firstConnection, "FirstPacket", 0L))
+                .as("first packet from the first connection is emitted").isTrue();
+        assertThat(handler.shouldLogAtInfo(secondConnection, "SecondPacket", 0L))
+                .as("first packet from the second connection is emitted").isTrue();
+        assertThat(handler.shouldLogAtInfo(firstConnection, "SecondPacket", 0L))
+                .as("the same connection is throttled independently per packet name").isTrue();
+        assertThat(handler.shouldLogAtInfo(secondConnection, "FirstPacket", 0L))
+                .as("the same packet name is throttled independently per connection").isTrue();
+
+        assertThat(handler.shouldLogAtInfo(firstConnection, "FirstPacket", 999L))
+                .as("a repeat before the interval is suppressed").isFalse();
+        assertThat(handler.shouldLogAtInfo(secondConnection, "SecondPacket", 999L)).isFalse();
+        assertThat(handler.shouldLogAtInfo(firstConnection, "SecondPacket", 999L)).isFalse();
+        assertThat(handler.shouldLogAtInfo(secondConnection, "FirstPacket", 999L)).isFalse();
+
+        assertThat(handler.shouldLogAtInfo(firstConnection, "FirstPacket", 1_000L))
+                .as("a repeat exactly at the interval boundary is accepted").isTrue();
+        assertThat(handler.shouldLogAtInfo(secondConnection, "SecondPacket", 1_000L)).isTrue();
+        assertThat(handler.shouldLogAtInfo(firstConnection, "SecondPacket", 1_000L)).isTrue();
+        assertThat(handler.shouldLogAtInfo(secondConnection, "FirstPacket", 1_000L)).isTrue();
     }
 }

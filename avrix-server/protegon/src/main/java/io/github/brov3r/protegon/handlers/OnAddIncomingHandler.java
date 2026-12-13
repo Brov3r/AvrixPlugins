@@ -13,7 +13,9 @@ import org.spongepowered.configurate.ConfigurationNode;
 import zombie.core.network.ByteBufferReader;
 import zombie.core.raknet.UdpConnection;
 
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 /**
@@ -28,7 +30,7 @@ public final class OnAddIncomingHandler {
     private static final long LOG_THROTTLE_MILLIS = 1_000L;
 
     private final PacketTypeCache packetTypeCache = new PacketTypeCache();
-    private final LogThrottle logThrottle = new LogThrottle(LOG_THROTTLE_MILLIS);
+    private final Map<String, LogThrottle> logThrottles = new ConcurrentHashMap<>();
 
     /**
      * Logs a packet received by the server unless its type is in the ignore list.
@@ -58,11 +60,28 @@ public final class OnAddIncomingHandler {
         }
 
         String username = connection.getUserName();
-        if (logThrottle.allow(new PacketLogKey(connection, packetName))) {
+        if (shouldLogAtInfo(connection, packetName, System.currentTimeMillis())) {
             LOGGER.info("Received packet '{}' from player '{}'", packetName, username);
         } else {
             LOGGER.debug("Received packet '{}' from player '{}'", packetName, username);
         }
+    }
+
+    /**
+     * Checks whether a packet log line may be emitted at INFO level.
+     *
+     * <p>Throttle state is kept per packet name, so only the connection object is weakly
+     * referenced. A connection that stays active therefore keeps its own throttle state
+     * even when a temporary key object would otherwise be collected.</p>
+     *
+     * @param connection connection that sent the packet
+     * @param packetName name of the packet type
+     * @param nowMillis  current time in milliseconds
+     * @return {@code true} for the first packet and after the throttle interval elapsed
+     */
+    boolean shouldLogAtInfo(Object connection, String packetName, long nowMillis) {
+        return logThrottles.computeIfAbsent(packetName, ignored -> new LogThrottle(LOG_THROTTLE_MILLIS))
+                .allow(connection, nowMillis);
     }
 
     /**
@@ -86,9 +105,6 @@ public final class OnAddIncomingHandler {
                 root.node("general"), "ignoredPacketTypes", "ignorePacketType"));
     }
 
-    private record PacketLogKey(UdpConnection connection, String packetName) {
-    }
-
     /**
      * Caches the ignored packet type set for the active configuration tree.
      *
@@ -100,10 +116,11 @@ public final class OnAddIncomingHandler {
         private ConfigurationNode source;
         private Set<String> ignored = Set.of();
 
-        Set<String> get(ConfigurationNode root, Function<ConfigurationNode, Set<String>> resolver) {
+        synchronized Set<String> get(ConfigurationNode root, Function<ConfigurationNode, Set<String>> resolver) {
             if (root != source) {
+                Set<String> resolved = resolver.apply(root);
                 source = root;
-                ignored = resolver.apply(root);
+                ignored = resolved;
             }
             return ignored;
         }
