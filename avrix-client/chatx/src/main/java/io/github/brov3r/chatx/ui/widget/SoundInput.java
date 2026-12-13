@@ -10,6 +10,8 @@ import com.lixui.widget.control.Input;
  */
 public final class SoundInput extends Input {
     private Runnable escapeAction;
+    private Runnable previousAction;
+    private Runnable nextAction;
 
     /**
      * Creates an empty input with a click sound.
@@ -28,7 +30,18 @@ public final class SoundInput extends Input {
     }
 
     /**
-     * Closes the chat window on Escape.
+     * Assigns the actions invoked by unmodified Up and Down key presses.
+     *
+     * @param previous action for the Up key, or null to disable it
+     * @param next     action for the Down key, or null to disable it
+     */
+    public void setHistoryActions(Runnable previous, Runnable next) {
+        this.previousAction = previous;
+        this.nextAction = next;
+    }
+
+    /**
+     * Navigates the composer history and closes the chat window on Escape.
      *
      * @param key       pressed key
      * @param modifiers active modifiers
@@ -37,8 +50,20 @@ public final class SoundInput extends Input {
      */
     @Override
     protected boolean onKeyPressed(Key key, Modifiers modifiers, boolean repeat) {
+        if (isEnabled() && Modifiers.NONE.equals(modifiers)) {
+            if (key == Key.UP && previousAction != null) {
+                previousAction.run();
+                return true;
+            }
+            if (key == Key.DOWN && nextAction != null) {
+                nextAction.run();
+                return true;
+            }
+        }
         if (key == Key.ESCAPE && escapeAction != null) {
-            escapeAction.run();
+            if (!repeat) {
+                escapeAction.run();
+            }
             return true;
         }
         return super.onKeyPressed(key, modifiers, repeat);
