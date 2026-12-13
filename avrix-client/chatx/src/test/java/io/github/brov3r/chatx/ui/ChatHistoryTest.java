@@ -9,6 +9,7 @@ import com.avrix.api.config.Config;
 import com.lixui.geometry.Rect;
 import com.lixui.widget.FrameInfo;
 import com.lixui.widget.Widget;
+import com.lixui.widget.container.ScrollPanel;
 import io.github.brov3r.chatx.config.ChatXConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -117,6 +118,51 @@ class ChatHistoryTest {
     }
 
     @Test
+    void logKeepsHiddenRadioRowsWithinHistoryLimit(@TempDir Path temp) {
+        ChatDisplaySettings settings = settings(temp);
+        settings.setHistoryLimit(3);
+        ChatLogPanel log = new ChatLogPanel(List.of(radio("first"), message("second")), settings);
+
+        settings.setShowRadio(false);
+        log.addMessage(radio("third"));
+
+        List<Widget> stored = rows(log);
+        assertThat(stored).hasSize(3);
+        assertThat(log.messages()).hasSize(3);
+        assertThat(stored.get(0).isVisible()).isFalse();
+        assertThat(stored.get(1).isVisible()).isTrue();
+        assertThat(stored.get(2).isVisible()).isFalse();
+
+        settings.setShowRadio(true);
+        assertThat(rows(log)).containsExactlyElementsOf(stored);
+        assertThat(rows(log)).allMatch(Widget::isVisible);
+    }
+
+    @Test
+    void overlayKeepsHiddenRadioRowsWithinHistoryLimit(@TempDir Path temp) {
+        ChatDisplaySettings settings = settings(temp);
+        settings.setHistoryLimit(3);
+        ChatHistoryOverlay overlay = new ChatHistoryOverlay(settings);
+        ChatEntry first = radio("first");
+        ChatEntry second = message("second");
+        ChatEntry third = radio("third");
+
+        overlay.showMessages(List.of(first, second), area, 5);
+        settings.setShowRadio(false);
+        overlay.showMessages(List.of(first, second, third), area, 5);
+
+        List<Widget> stored = rows(overlay);
+        assertThat(stored).hasSize(3);
+        assertThat(stored.get(0).isVisible()).isFalse();
+        assertThat(stored.get(1).isVisible()).isTrue();
+        assertThat(stored.get(2).isVisible()).isFalse();
+
+        settings.setShowRadio(true);
+        assertThat(rows(overlay)).containsExactlyElementsOf(stored);
+        assertThat(rows(overlay)).allMatch(Widget::isVisible);
+    }
+
+    @Test
     void hiddenOverlaySkipsRowReflow(@TempDir Path temp) {
         ChatHistoryOverlay overlay = new ChatHistoryOverlay(settings(temp));
         overlay.showMessages(List.of(message("one")), area, 5);
@@ -131,8 +177,12 @@ class ChatHistoryTest {
         return new ChatEntry(ChatEntry.Role.SERVER, "12:00", ChatEntry.Level.ALL, "", "", "", text);
     }
 
-    private static List<Widget> rows(ChatHistoryOverlay overlay) {
-        List<Widget> children = overlay.content().children();
+    private static ChatEntry radio(String text) {
+        return new ChatEntry(ChatEntry.Role.RADIO, "12:00", ChatEntry.Level.ALL, "", "", "", text);
+    }
+
+    private static List<Widget> rows(ScrollPanel panel) {
+        List<Widget> children = panel.content().children();
         return List.copyOf(children.subList(1, children.size()));
     }
 

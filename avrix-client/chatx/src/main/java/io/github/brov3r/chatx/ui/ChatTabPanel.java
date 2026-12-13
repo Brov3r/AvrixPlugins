@@ -4,6 +4,7 @@ import io.github.brov3r.chatx.ui.widget.GameSounds;
 
 import com.lixui.widget.IconSet;
 import com.lixui.geometry.Rect;
+import com.lixui.theme.WidgetStyle;
 import com.lixui.widget.UiContext;
 import com.lixui.widget.Widget;
 import com.lixui.widget.container.TabPanel;
@@ -53,10 +54,21 @@ final class ChatTabPanel extends TabPanel {
     }
 
     /**
+     * Leaves the window surface visible behind the room content.
+     *
+     * @return null to omit the panel surface and border
+     */
+    @Override
+    protected WidgetStyle surfaceStyle() {
+        return null;
+    }
+
+    /**
      * Appends a tab and assigns the next bundled icon.
      *
      * @param title   tab title
      * @param content tab content
+     * @param roomId  zero-based room identifier used to select the tab icon; the main room is 0
      * @return created tab
      */
     Tab addIconTab(String title, Widget content, int roomId) {

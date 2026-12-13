@@ -14,12 +14,20 @@ public final class ChatXConfig {
     public boolean showPrefixes = false;
     public boolean showSuffixes = false;
     public boolean showRadio = true;
+    public boolean showTitleBar = true;
+    public boolean groupMessages = false;
+    public boolean mentionSound = true;
     public String fontSize = "MEDIUM";
     public int opacity = 100;
     public int shadowOpacity = 85;
     public int historyOpacity = 100;
     public int historyLimit = 500;
     public int fadeSeconds = 10;
+    public int messageSpacing = 3;
+    public int windowX = 0;
+    public int windowY = 0;
+    public int windowWidth = 0;
+    public int windowHeight = 0;
     public Colors colors = new Colors();
 
     /**

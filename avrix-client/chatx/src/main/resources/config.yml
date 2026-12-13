@@ -5,12 +5,20 @@ showServerAuthor: false
 showPrefixes: false
 showSuffixes: false
 showRadio: true
+showTitleBar: true
+groupMessages: false
+mentionSound: true
 fontSize: MEDIUM
 opacity: 100
 shadowOpacity: 85
 historyOpacity: 100
 historyLimit: 500
 fadeSeconds: 10
+messageSpacing: 3
+windowX: 0
+windowY: 0
+windowWidth: 0
+windowHeight: 0
 colors:
   player: '#7EA6F5'
   admin: '#E7B75F'

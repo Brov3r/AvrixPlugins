@@ -1,6 +1,7 @@
 package io.github.brov3r.chatx.settings;
 
 import com.avrix.api.config.Config;
+import com.lixui.geometry.Rect;
 import com.lixui.graphics.Color;
 import io.github.brov3r.chatx.config.ChatXConfig;
 import io.github.brov3r.chatx.ui.message.ChatEntry;
@@ -24,12 +25,17 @@ public final class ChatDisplaySettings {
     public static final boolean DEFAULT_SHOW_PREFIXES = false;
     public static final boolean DEFAULT_SHOW_SUFFIXES = false;
     public static final boolean DEFAULT_SHOW_RADIO = true;
+    public static final boolean DEFAULT_SHOW_TITLE_BAR = true;
+    public static final boolean DEFAULT_GROUP_MESSAGES = false;
+    public static final boolean DEFAULT_MENTION_SOUND = true;
     public static final ChatFontSize DEFAULT_FONT_SIZE = ChatFontSize.MEDIUM;
     public static final float DEFAULT_OPACITY = 1f;
     public static final float DEFAULT_SHADOW_OPACITY = 0.85f;
     public static final float DEFAULT_HISTORY_OPACITY = 1f;
     public static final int DEFAULT_HISTORY_LIMIT = 500;
     public static final int MAX_HISTORY_LIMIT = 2000;
+    public static final int DEFAULT_MESSAGE_SPACING = 3;
+    public static final int MAX_MESSAGE_SPACING = 16;
     public static final int MIN_OPACITY_PERCENT = 10;
     public static final int MIN_HISTORY_OPACITY_PERCENT = 10;
     public static final float DEFAULT_FADE_SECONDS = 10f;
@@ -60,12 +66,20 @@ public final class ChatDisplaySettings {
     private boolean showPrefixes;
     private boolean showSuffixes;
     private boolean showRadio;
+    private boolean showTitleBar;
+    private boolean groupMessages;
+    private volatile boolean mentionSound;
     private ChatFontSize fontSize;
     private float opacity;
     private float shadowOpacity;
     private float historyOpacity;
     private int historyLimit;
     private float fadeSeconds;
+    private int messageSpacing;
+    private int windowX;
+    private int windowY;
+    private int windowWidth;
+    private int windowHeight;
     private Color playerColor;
     private Color adminColor;
     private Color serverColor;
@@ -96,12 +110,20 @@ public final class ChatDisplaySettings {
         showPrefixes = value.showPrefixes;
         showSuffixes = value.showSuffixes;
         showRadio = value.showRadio;
+        showTitleBar = value.showTitleBar;
+        groupMessages = value.groupMessages;
+        mentionSound = value.mentionSound;
         fontSize = parseFontSize(value.fontSize);
         opacity = Math.clamp(value.opacity / 100f, MIN_OPACITY_PERCENT / 100f, 1);
         shadowOpacity = Math.clamp(value.shadowOpacity / 100f, 0, 1);
         historyOpacity = Math.clamp(value.historyOpacity / 100f, MIN_HISTORY_OPACITY_PERCENT / 100f, 1);
         historyLimit = Math.clamp(value.historyLimit, 1, MAX_HISTORY_LIMIT);
         fadeSeconds = Math.max(0.1f, value.fadeSeconds);
+        messageSpacing = Math.clamp(value.messageSpacing, 0, MAX_MESSAGE_SPACING);
+        windowX = value.windowX;
+        windowY = value.windowY;
+        windowWidth = Math.max(0, value.windowWidth);
+        windowHeight = Math.max(0, value.windowHeight);
         ChatXConfig.Colors colors = value.colors == null ? new ChatXConfig.Colors() : value.colors;
         playerColor = parseColor(colors.player, DEFAULT_COLOR_PLAYER);
         adminColor = parseColor(colors.admin, DEFAULT_COLOR_ADMIN);
@@ -285,6 +307,69 @@ public final class ChatDisplaySettings {
     }
 
     /**
+     * Reports whether the chat window title bar is visible.
+     *
+     * @return true when the title bar is shown
+     */
+    public boolean showTitleBar() {
+        return showTitleBar;
+    }
+
+    /**
+     * Updates title bar visibility.
+     *
+     * @param showTitleBar true to show the title bar
+     */
+    public void setShowTitleBar(boolean showTitleBar) {
+        if (this.showTitleBar != showTitleBar) {
+            this.showTitleBar = showTitleBar;
+            persist(value -> value.showTitleBar = showTitleBar);
+        }
+    }
+
+    /**
+     * Reports whether consecutive messages from the same author are grouped.
+     *
+     * @return true when messages are grouped
+     */
+    public boolean groupMessages() {
+        return groupMessages;
+    }
+
+    /**
+     * Updates message grouping.
+     *
+     * @param groupMessages true to group consecutive messages
+     */
+    public void setGroupMessages(boolean groupMessages) {
+        if (this.groupMessages != groupMessages) {
+            this.groupMessages = groupMessages;
+            persist(value -> value.groupMessages = groupMessages);
+        }
+    }
+
+    /**
+     * Reports whether a sound is played for mentions.
+     *
+     * @return true when mention sounds are enabled
+     */
+    public boolean mentionSound() {
+        return mentionSound;
+    }
+
+    /**
+     * Updates mention sound playback.
+     *
+     * @param mentionSound true to play a sound for mentions
+     */
+    public void setMentionSound(boolean mentionSound) {
+        if (this.mentionSound != mentionSound) {
+            this.mentionSound = mentionSound;
+            persist(value -> value.mentionSound = mentionSound);
+        }
+    }
+
+    /**
      * Returns the selected chat font size.
      *
      * @return font size preset
@@ -412,6 +497,78 @@ public final class ChatDisplaySettings {
         if (this.fadeSeconds != next) {
             this.fadeSeconds = next;
             persist(value -> value.fadeSeconds = Math.round(next));
+        }
+    }
+
+    /**
+     * Returns the vertical spacing between messages.
+     *
+     * @return spacing in logical pixels
+     */
+    public int messageSpacing() {
+        return messageSpacing;
+    }
+
+    /**
+     * Updates the vertical spacing between messages.
+     *
+     * @param messageSpacing spacing in logical pixels, clamped to the supported range
+     */
+    public void setMessageSpacing(int messageSpacing) {
+        int next = Math.clamp(messageSpacing, 0, MAX_MESSAGE_SPACING);
+        if (this.messageSpacing != next) {
+            this.messageSpacing = next;
+            persist(value -> value.messageSpacing = next);
+        }
+    }
+
+    /**
+     * Returns the preferred chat window bounds.
+     *
+     * @return stored bounds in logical units, or {@link Rect#EMPTY} when no usable size is stored
+     */
+    public synchronized Rect windowBounds() {
+        if (windowWidth <= 0 || windowHeight <= 0) {
+            return Rect.EMPTY;
+        }
+        return new Rect(windowX, windowY, windowWidth, windowHeight);
+    }
+
+    /**
+     * Stores the preferred chat window bounds without notifying display listeners or saving immediately.
+     * Empty bounds and bounds that round to the current value are ignored.
+     *
+     * @param bounds preferred bounds in logical units
+     * @throws NullPointerException if bounds is null
+     */
+    public synchronized void setWindowBounds(Rect bounds) {
+        Objects.requireNonNull(bounds, "bounds");
+        if (bounds.isEmpty()) {
+            return;
+        }
+        int x = Math.round(bounds.x());
+        int y = Math.round(bounds.y());
+        int width = Math.round(bounds.width());
+        int height = Math.round(bounds.height());
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        if (windowX == x && windowY == y && windowWidth == width && windowHeight == height) {
+            return;
+        }
+        windowX = x;
+        windowY = y;
+        windowWidth = width;
+        windowHeight = height;
+        try {
+            ChatXConfig value = config.get();
+            value.windowX = x;
+            value.windowY = y;
+            value.windowWidth = width;
+            value.windowHeight = height;
+            dirty = true;
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Failed to update ChatX settings", exception);
         }
     }
 
@@ -609,7 +766,7 @@ public final class ChatDisplaySettings {
     /**
      * Writes pending preference changes to disk once, if any changed since the last save.
      */
-    public void save() {
+    public synchronized void save() {
         if (!dirty) {
             return;
         }

@@ -11,7 +11,7 @@ import java.util.Objects;
  *
  * @param role   author role that selects the leading icon and accent color
  * @param time   display time of the message
- * @param level  chat level such as {@code ALL}, {@code Say} or {@code Admin}
+ * @param level  chat level such as {@code All}, {@code Say} or {@code Admin}
  * @param prefix optional text placed before the author
  * @param suffix optional text placed after the author
  * @param author    display name of the author

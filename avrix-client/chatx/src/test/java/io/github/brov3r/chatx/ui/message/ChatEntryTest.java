@@ -69,7 +69,7 @@ class ChatEntryTest {
 
     private static void assertEnglishLabels() {
         assertThat(ChatEntry.Level.values()).hasSize(7);
-        assertThat(ChatEntry.Level.ALL.label()).isEqualTo("ALL");
+        assertThat(ChatEntry.Level.ALL.label()).isEqualTo("All");
         assertThat(ChatEntry.Level.SAY.label()).isEqualTo("Say");
         assertThat(ChatEntry.Level.ADMIN.label()).isEqualTo("Admin");
         assertThat(ChatEntry.Level.SAFEHOUSE.label()).isEqualTo("Safehouse");

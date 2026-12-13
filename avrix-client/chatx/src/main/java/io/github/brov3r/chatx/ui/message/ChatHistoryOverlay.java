@@ -13,13 +13,13 @@ import com.lixui.widget.layout.VBox;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Background-free copy of the chat history that stays readable and fades out after the window closes.
  */
 public final class ChatHistoryOverlay extends ScrollPanel {
     private static final float PAGE_PADDING = 4;
-    private static final float ROW_GAP = 3;
     private static final float MAX_FADE_SECONDS = 1.2f;
 
     private final ChatDisplaySettings settings;
@@ -30,9 +30,12 @@ public final class ChatHistoryOverlay extends ScrollPanel {
     private final Runnable settingsListener = this::onSettingsChanged;
     private float remainingSeconds;
     private float fadeSeconds;
+    private float opacity;
     private float cachedNaturalHeight = -1;
     private float cachedNaturalWidth = -1;
     private boolean naturalHeightDirty = true;
+    private ChatLogPanel sourceLog;
+    private long sourceEnd;
 
     /**
      * Leaves the game visible behind the fading message rows.
@@ -56,7 +59,7 @@ public final class ChatHistoryOverlay extends ScrollPanel {
         setAlwaysOnTop(true);
         setVisible(false);
         body.setPadding(PAGE_PADDING);
-        body.setGap(ROW_GAP);
+        body.setGap(settings.messageSpacing());
         body.add(bottomSpacer);
         setContent(body);
         settings.addListener(settingsListener);
@@ -71,6 +74,9 @@ public final class ChatHistoryOverlay extends ScrollPanel {
      * @param visibleSeconds time in seconds before the overlay disappears
      */
     public void showMessages(List<ChatEntry> messages, Rect area, float visibleSeconds) {
+        if (sourceLog != null) {
+            clear();
+        }
         if (messages.isEmpty()) {
             hide();
             return;
@@ -78,12 +84,12 @@ public final class ChatHistoryOverlay extends ScrollPanel {
         int dropped = droppedPrefixCount(messages);
         if (dropped >= 0) {
             int overlap = shownMessages.size() - dropped;
-            for (int i = 0; i < dropped; i++) {
+            for (int index = 0; index < dropped; index++) {
                 removeOldestRow();
             }
-            for (int i = overlap; i < messages.size(); i++) {
-                addRow(messages.get(i));
-                shownMessages.add(messages.get(i));
+            for (int index = overlap; index < messages.size(); index++) {
+                addRow(messages.get(index), ChatMentions.EXPLICIT);
+                shownMessages.add(messages.get(index));
             }
             if (dropped > 0 || messages.size() > overlap) {
                 invalidateHeight();
@@ -92,6 +98,47 @@ public final class ChatHistoryOverlay extends ScrollPanel {
         } else {
             rebuild(messages);
         }
+        show(area, visibleSeconds);
+    }
+
+    /**
+     * Rebuilds the overlay from a live chat log and restarts the fade timer.
+     *
+     * <p>Only the messages that appeared since the previous call are rendered, while the rows of
+     * messages that are still present keep their stored mention snapshot. The log content is read
+     * by index, so the channel never copies the whole history to update the overlay.
+     *
+     * @param log            log whose messages and mention snapshots are shown
+     * @param area           screen area occupied by the overlay
+     * @param visibleSeconds time in seconds before the overlay disappears
+     * @throws NullPointerException if {@code log} is null
+     */
+    public void showLog(ChatLogPanel log, Rect area, float visibleSeconds) {
+        Objects.requireNonNull(log, "log");
+        int count = log.messageCount();
+        if (count == 0) {
+            clear();
+            hide();
+            return;
+        }
+        if (log != sourceLog) {
+            sourceLog = log;
+            rebuildFromLog(log);
+        } else {
+            long retained = count - (log.appendedCount() - sourceEnd);
+            if (retained < 0 || retained > rows.size()) {
+                rebuildFromLog(log);
+            } else {
+                while (rows.size() > retained) {
+                    removeOldestRow();
+                }
+                for (int index = (int) retained; index < count; index++) {
+                    appendLogRow(log, index);
+                }
+            }
+        }
+        sourceEnd = log.appendedCount();
+        applyHistoryLimit();
         show(area, visibleSeconds);
     }
 
@@ -123,14 +170,12 @@ public final class ChatHistoryOverlay extends ScrollPanel {
     }
 
     /**
-     * Removes every rendered history row.
+     * Removes every rendered history row and releases the synchronized log.
      */
     public void clear() {
-        for (ChatMessageRow row : rows) {
-            body.remove(row.widget());
-        }
-        rows.clear();
-        shownMessages.clear();
+        removeAllRows();
+        sourceLog = null;
+        sourceEnd = 0;
         invalidateHeight();
     }
 
@@ -210,6 +255,7 @@ public final class ChatHistoryOverlay extends ScrollPanel {
         }
         remainingSeconds -= frame.deltaSeconds();
         if (remainingSeconds <= 0) {
+            setOpacity(0);
             setVisible(false);
             return;
         }
@@ -217,6 +263,15 @@ public final class ChatHistoryOverlay extends ScrollPanel {
                 ? 1
                 : Math.clamp(remainingSeconds / fadeSeconds, 0, 1);
         setOpacity(opacity);
+    }
+
+    /**
+     * Returns the opacity applied to the currently visible history rows.
+     *
+     * @return fade progress multiplied by the configured history opacity
+     */
+    float rowOpacity() {
+        return opacity * settings.historyOpacity();
     }
 
     private void applyHistoryLimit() {
@@ -230,7 +285,18 @@ public final class ChatHistoryOverlay extends ScrollPanel {
         ChatMessageRow oldest = rows.remove(0);
         shownMessages.remove(0);
         body.remove(oldest.widget());
+        if (!rows.isEmpty()) {
+            rows.get(0).setGrouped(false);
+        }
         invalidateHeight();
+    }
+
+    private void removeAllRows() {
+        for (ChatMessageRow row : rows) {
+            body.remove(row.widget());
+        }
+        rows.clear();
+        shownMessages.clear();
     }
 
     private int droppedPrefixCount(List<ChatEntry> messages) {
@@ -245,28 +311,44 @@ public final class ChatHistoryOverlay extends ScrollPanel {
         return -1;
     }
 
-    private void rebuild(List<ChatEntry> messages) {
-        for (ChatMessageRow row : rows) {
-            body.remove(row.widget());
+    private void rebuildFromLog(ChatLogPanel log) {
+        removeAllRows();
+        int count = log.messageCount();
+        for (int index = 0; index < count; index++) {
+            appendLogRow(log, index);
         }
-        rows.clear();
-        shownMessages.clear();
+        invalidateHeight();
+    }
+
+    private void appendLogRow(ChatLogPanel log, int index) {
+        ChatEntry message = log.messageAt(index);
+        addRow(message, log.mentionsAt(index));
+        shownMessages.add(message);
+    }
+
+    private void rebuild(List<ChatEntry> messages) {
+        removeAllRows();
         for (ChatEntry message : messages) {
-            addRow(message);
+            addRow(message, ChatMentions.EXPLICIT);
             shownMessages.add(message);
         }
         applyHistoryLimit();
         invalidateHeight();
     }
 
-    private void addRow(ChatEntry message) {
-        ChatMessageRow row = new ChatMessageRow(message, settings);
+    private void addRow(ChatEntry message, ChatMentions mentions) {
+        ChatEntry previous = shownMessages.isEmpty() ? null : shownMessages.getLast();
+        ChatMessageRow row = new ChatMessageRow(message, settings, mentions, this);
+        row.setGrouped(previous != null && settings.groupMessages()
+                && ChatMessageRow.canGroup(previous, message));
         rows.add(row);
         body.add(row.widget());
         invalidateHeight();
     }
 
     private void onSettingsChanged() {
+        body.setGap(settings.messageSpacing());
+        ChatMessageRow.refreshRows(shownMessages, rows);
         applyHistoryLimit();
         invalidateHeight();
     }
@@ -276,9 +358,6 @@ public final class ChatHistoryOverlay extends ScrollPanel {
     }
 
     private void setOpacity(float opacity) {
-        float scaled = opacity * settings.historyOpacity();
-        for (ChatMessageRow row : rows) {
-            row.setOpacity(scaled);
-        }
+        this.opacity = opacity;
     }
 }
