@@ -1,0 +1,30 @@
+schema: 2
+id: "survivex"
+name: "SurviveX"
+version: "%PLUGIN_VERSION%"
+description: "Server-side command suite for travel, moderation, kits, rewards, vehicles, backups and world maintenance."
+environment: "server"
+license: "MIT"
+authors:
+  - "Brov3r"
+contacts:
+  - "https://github.com/Brov3r"
+dependencies:
+  avrix-loader: ">=2.7.0"
+  project-zomboid: ">=42.22"
+  avrix-api: ">=1.7.0"
+entrypoints:
+  main:
+    - "io.github.brov3r.survivex.SurviveXPlugin"
+mixins:
+  server:
+    - "io.github.brov3r.survivex.mixins.GameServerMixin"
+    - "io.github.brov3r.survivex.mixins.ChatServerMixin"
+    - "io.github.brov3r.survivex.mixins.WorldMessagePacketMixin"
+    - "io.github.brov3r.survivex.mixins.SafehouseCommandMixin"
+    - "io.github.brov3r.survivex.mixins.ZombieKillMixin"
+    - "io.github.brov3r.survivex.mixins.IsoDeadBodyMixin"
+    - "io.github.brov3r.survivex.mixins.ServerMapSaveMixin"
+    - "io.github.brov3r.survivex.mixins.ZipBackupMixin"
+    - "io.github.brov3r.survivex.mixins.TimeSaveMixin"
+    - "io.github.brov3r.survivex.mixins.PlayerSaveCycleMixin"

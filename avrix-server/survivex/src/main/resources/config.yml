@@ -1,0 +1,1834 @@
+# SurviveX configuration.
+#
+# Command settings live under commands.<name>. Every entry is generated with defaults
+# and can be edited freely:
+#   enabled           - false unregisters the command and its aliases, keeping its settings.
+#   aliases           - extra command names as a YAML list.
+#   help              - one-sentence description shown by /help <name>.
+#   usage             - syntax returned by /<name> help and by argument errors.
+#   permission        - permission node required by the command; leave '' for public.
+#   cooldown-seconds  - per-player cooldown in seconds; 0 disables it.
+#
+# Example: set commands.tpr.enabled to false, then run /sx reload. This disables
+# /tpr, /tprandom, /rtp and /wild together. Use a YAML boolean, not a quoted string.
+# Disabling a vanilla override restores the original game command. Disabling a
+# command does not cancel scheduled work, remove sanctions or discard saved data.
+# /sx reload applies commands, custom-commands and messages. Restart the server
+# for changes to other sections. Grant survivex.sx.reload only to trusted staff.
+#
+# Staff and polls:
+#   survivex.staff.receive lists visible staff and delivers /helpop requests.
+#   survivex.poll.manage allows /poll start and /poll cancel in addition to
+#   the command permission. Players vote once per account with /vote yes or no.
+#   survivex.rank.others and survivex.session.others allow inspecting another account.
+#
+# World maintenance:
+#   In game, /backup and chunk changes also require SaveWorld; /wipe requires
+#   QuitWorld. /wipeinfo only checks its configured permission.
+#   /backup requests a game save and a background vanilla ZIP plus a separate
+#   SurviveX database snapshot. Live files may represent slightly different times.
+#   /backup status reports progress. Run /backup list in the server console
+#   to see recent IDs. Use a completed backup ID with /restorechunk.
+#   Completed copies live under <cachedir>/backups/survivex/<id>/.
+#   /resetchunk 100 200 queues regeneration of the map in one 8x8 chunk.
+#   /restorechunk period:1 100 200 101 201 restores four chunks (inclusive).
+#   A source can be a SurviveX backup ID or period:N, startup:N or version:N.
+#   Chunk coordinates are floor(tile / 8), not tile coordinates. Changes apply
+#   at next startup before world load. Only map files are replaced, not player,
+#   vehicle, population or region data. Original map files are kept for recovery.
+#   Check /restorechunk status before restarting: wait for the pending state.
+#   A completed job keeps originals under Saves/SurviveX/servers/<namespace>/
+#   chunks/completed-<job-id>/original. A pending job blocks wipe scheduling.
+#   /wipe schedule 2027-01-15T18:00:00Z schedules a graceful shutdown in UTC.
+#   Restart the server manually or via a supervisor. Before loading the next
+#   world the old save is archived, including characters. Seasonal SurviveX
+#   progress resets after a database backup. Moderation, accounts, permissions,
+#   kit and promo definitions survive. Use /wipe cancel to cancel a pending wipe.
+#   Archived saves: <cachedir>/Saves/SurviveX/backups/<server>-backup-<id>.
+#   Archived progress: survivex-backup-<id>-*.sqlite in the plugin data folder.
+#
+# Message templates replace {0}, {1}, ... with the positional command arguments.
+# Placeholders are substituted once, so inserted text is never expanded again.
+# Edit #RRGGBB in any message or wrap a word or placeholder in Avrix color tags.
+# Each </color> restores the previous color. Remove a pair of tags to inherit it.
+# Example: '<color:#79CBFF>Welcome <color:#FFD479>{0}</color>!</color><line>Enjoy!'
+# Use /sx reload after editing messages.
+# Color tags are rendered by Avrix in chat and omitted from console and RCON replies.
+# A literal \n also starts a new line.
+#
+# Kits live under kits.<id>. Copy an existing kit block and change its key to add
+# one; the key is the lowercase kit id. Each items entry maps a full item type to
+# a count of 1..100, and one kit may hold at most 100 items in total.
+# cooldown-seconds waits between claims, max-uses caps lifetime claims (0 means
+# unlimited), and an empty kit permission means no extra node beyond /kit.
+# Optional availability bounds must stay quoted so YAML keeps them as text:
+#   available-from: '2026-01-01T00:00:00Z'
+#   available-until: '2027-01-01T00:00:00Z'
+# The end is exclusive; omit either bound to leave that side open.
+
+# SurviveX short alias migration marker; keep this key so manual alias lists stay untouched.
+alias-version: 1
+
+# Keep this marker to preserve plain messages when removing their default colors.
+message-color-version: 1
+
+messages:
+    travel-homes-none: '<color:#FFD479>You have no homes set. Your limit is <color:#79CBFF>{0}</color>.</color>'
+    travel-tpa-disabled: '<color:#FF8585>Teleport requests are disabled on this server.</color>'
+    travel-tpa-no-here-request: '<color:#FF8585>You have no pending /tpahere request to cancel.</color>'
+    travel-homes: '<color:#79CBFF>Your homes (<color:#FFD479>{0}</color>/<color:#FFD479>{1}</color>): <color:#FFD479>{2}</color></color>'
+    travel-tpahere-sent: '<color:#83E6A3>Request sent to <color:#FFD479>{0}</color>. They will teleport to you when they accept.</color>'
+    travel-tpa-target-denied: '<color:#FF8585><color:#FFD479>{0}</color> cannot accept teleport requests.</color>'
+    travel-tphere-success: '<color:#83E6A3>Brought <color:#FFD479>{0}</color> to your position.</color>'
+    travel-tphere-pending: '<color:#FFD479>Preparing to bring <color:#79CBFF>{0}</color> to your position.</color>'
+    travel-shome-none: '<color:#FF8585>You are not a member of any safehouse.</color>'
+    travel-home-removed-named: '<color:#83E6A3>Home "<color:#FFD479>{0}</color>" has been removed.</color>'
+    travel-home-set-named: '<color:#83E6A3>Home "<color:#FFD479>{0}</color>" has been set.</color>'
+    travel-home-limit: '<color:#FFD479>You have reached your home limit of <color:#79CBFF>{0}</color>.</color>'
+    travel-tphere-failed: '<color:#FF8585><color:#FFD479>{0}</color> could not be moved to your position.</color>'
+    travel-home-not-found: '<color:#FF8585>Home "<color:#FFD479>{0}</color>" was not found.</color>'
+    travel-tpahere-received: '<color:#FFD479><color:#79CBFF>{0}</color> wants you to teleport to them. Use /tpa accept here or /tpa deny within <color:#79CBFF>{1}</color> seconds.</color>'
+    travel-tpa-accept-normal-hint: '<color:#FFD479>This is a normal teleport request. Use /tpa accept to accept it.</color>'
+    travel-tpa-accept-here-hint: '<color:#FFD479>This is a /tpahere request. Use /tpa accept here to accept it.</color>'
+    travel-tpahere-accepted-target: '<color:#83E6A3>You accepted <color:#FFD479>{0}</color>''s request to teleport to them.</color>'
+    travel-tphere-self: '<color:#FF8585>You cannot bring yourself to your own position.</color>'
+    mod-jail-set: '<color:#83E6A3>Jail location set to <color:#FFD479>{0}</color>, <color:#FFD479>{1}</color>, <color:#FFD479>{2}</color> with radius <color:#FFD479>{3}</color>.</color>'
+    mod-unwarn-none: '<color:#FF8585>Warning #<color:#FFD479>{0}</color> does not exist.</color>'
+    mod-jail-notice: '<color:#FF8585>You have been jailed by a moderator.</color>'
+    mod-freeze-none: '<color:#D6E6F5><color:#FFD479>{0}</color> is not frozen.</color>'
+    mod-freeze-notice: '<color:#FF8585>You have been frozen by a moderator.</color>'
+    mod-warn-list-line: '<color:#D6E6F5>#<color:#FFD479>{0}</color> [<color:#FFD479>{1}</color>] <color:#FFD479>{2}</color> (by <color:#FFD479>{3}</color>)</color>'
+    mod-freeze-timed: '<color:#83E6A3>Froze <color:#FFD479>{0}</color> for <color:#FFD479>{1}</color>.</color>'
+    mod-warn-list-page-missing: '<color:#FF8585>Page <color:#FFD479>{0}</color> does not exist; <color:#FFD479>{1}</color> has <color:#FFD479>{2}</color> page(s) of warnings.</color>'
+    mod-jail-expired: '<color:#83E6A3>Your jail sentence has expired.</color>'
+    mod-jail-missing: '<color:#FF8585>The jail location is not set. Use /setjail first.</color>'
+    mod-jail-release: '<color:#83E6A3>You have been released from jail.</color>'
+    mod-unwarn-success: '<color:#83E6A3>Removed warning #<color:#FFD479>{0}</color> from <color:#FFD479>{1}</color>: <color:#FFD479>{2}</color></color>'
+    mod-freeze-off: '<color:#83E6A3>Unfroze <color:#FFD479>{0}</color>.</color>'
+    mod-jail-released: '<color:#83E6A3>Released <color:#FFD479>{0}</color> from jail.</color>'
+    mod-jail-permanent: '<color:#83E6A3>Jailed <color:#FFD479>{0}</color> permanently.</color>'
+    mod-jail-timed: '<color:#83E6A3>Jailed <color:#FFD479>{0}</color> for <color:#FFD479>{1}</color>.</color>'
+    mod-freeze-lifted: '<color:#83E6A3>Your freeze has been lifted.</color>'
+    mod-warn-list-empty: '<color:#D6E6F5><color:#FFD479>{0}</color> has no warnings.</color>'
+    mod-warn-list-header: '<color:#79CBFF>Warnings for <color:#FFD479>{0}</color>: <color:#FFD479>{1}</color> total (page <color:#FFD479>{2}</color>/<color:#FFD479>{3}</color>).</color>'
+    mod-jail-freeze-lifted: '<color:#83E6A3> The active freeze was lifted.</color>'
+    mod-freeze-permanent: '<color:#83E6A3>Froze <color:#FFD479>{0}</color> permanently.</color>'
+    mod-freeze-jailed: '<color:#D6E6F5><color:#FFD479>{0}</color> is jailed; release the player before freezing.</color>'
+    mod-warn-success: '<color:#83E6A3>Warned <color:#FFD479>{0}</color>: <color:#FFD479>{1}</color> (warning #<color:#FFD479>{2}</color>).</color>'
+    mod-jail-none: '<color:#D6E6F5><color:#FFD479>{0}</color> is not jailed.</color>'
+    mod-freeze-expired: '<color:#83E6A3>Your freeze has expired.</color>'
+    createkit-item-limit: '<color:#FFD479>Kit item <color:#79CBFF>{0}</color> exceeds the <color:#79CBFF>{1}</color>-unit limit for one item type.</color>'
+    createkit-created: '<color:#83E6A3>Created kit <color:#FFD479>{0}</color> with <color:#FFD479>{1}</color> item type(s) and <color:#FFD479>{2}</color> item(s).</color>'
+    createkit-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    delkit-disabled: '<color:#FF8585>Disabled kit <color:#FFD479>{0}</color> for this world.</color>'
+    resetkit-none: '<color:#D6E6F5>No use record of kit <color:#FFD479>{0}</color> was found for <color:#FFD479>{1}</color>.</color>'
+    delkit-removed: '<color:#83E6A3>Deleted kit <color:#FFD479>{0}</color>.</color>'
+    createkit-total-limit: '<color:#FFD479>The kit would exceed the <color:#79CBFF>{0}</color>-item limit. Remove items first.</color>'
+    resetkit-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    createkit-invalid-item: '<color:#FF8585>Inventory item ''<color:#FFD479>{0}</color>'' cannot be used in a kit.</color>'
+    createkit-duplicate: '<color:#FF8585>Kit <color:#FFD479>{0}</color> already exists.</color>'
+    delkit-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    createkit-invalid-name: '<color:#FF8585>Invalid kit name ''<color:#FFD479>{0}</color>''. Use 1-32 lowercase letters, digits, underscores or dashes.</color>'
+    createkit-empty: '<color:#FF8585>Your inventory has no items to build a kit from.</color>'
+    resetkit-cleared: '<color:#83E6A3>Cleared <color:#FFD479>{0}</color> use record(s) of kit <color:#FFD479>{1}</color> for <color:#FFD479>{2}</color>.</color>'
+    promo-status-expired: '<color:#FFD479>expired</color>'
+    promo-reward-permission-duration: '<color:#D6E6F5>permission <color:#FFD479>{0}</color> for <color:#FFD479>{1}</color> seconds</color>'
+    promo-info-dates: '<color:#D6E6F5>Available from <color:#FFD479>{0}</color> until <color:#FFD479>{1}</color>; last redemption <color:#FFD479>{2}</color>.</color>'
+    promo-delete-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    promo-log-entry: '<color:#D6E6F5><color:#FFD479>{0}</color> at <color:#FFD479>{1}</color></color>'
+    promo-log-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    promo-log-empty: '<color:#D6E6F5>No successful redemptions are recorded.</color>'
+    promo-reward-event: '<color:#D6E6F5>event <color:#FFD479>{0}</color></color>'
+    promo-delete-already: '<color:#FF8585>Promo code <color:#FFD479>{0}</color> is already disabled.</color>'
+    promo-delete-disabled: '<color:#83E6A3>Promo code <color:#FFD479>{0}</color> was disabled; its history is kept.</color>'
+    promo-info-unknown: '<color:#FF8585>Promo code ''<color:#FFD479>{0}</color>'' was not found.</color>'
+    promo-log-page-out: '<color:#FF8585>Page <color:#FFD479>{0}</color> is out of range; the last page is <color:#FFD479>{1}</color>.</color>'
+    promo-none: '<color:#D6E6F5>none</color>'
+    promos-page-out: '<color:#FF8585>Page <color:#FFD479>{0}</color> is out of range; the last page is <color:#FFD479>{1}</color>.</color>'
+    promo-info-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    promo-delete-unknown: '<color:#FF8585>Promo code ''<color:#FFD479>{0}</color>'' was not found.</color>'
+    promo-status-disabled: '<color:#FF8585>disabled</color>'
+    promo-log-unknown: '<color:#FF8585>Promo code ''<color:#FFD479>{0}</color>'' has no recorded history.</color>'
+    promo-status-exhausted: '<color:#FF8585>exhausted</color>'
+    promos-header: '<color:#79CBFF>Promotional codes (page <color:#FFD479>{0}</color>/<color:#FFD479>{1}</color>):</color>'
+    promo-reward-kit: '<color:#D6E6F5>kit <color:#FFD479>{0}</color></color>'
+    promos-entry: '<color:#D6E6F5><color:#FFD479>{0}</color> [<color:#FFD479>{1}</color>] uses <color:#FFD479>{2}</color>/<color:#FFD479>{3}</color></color>'
+    promo-info-limits: '<color:#FFD479>Uses: <color:#79CBFF>{0}</color>/<color:#79CBFF>{1}</color>; per account: <color:#79CBFF>{2}</color>; accounts: <color:#79CBFF>{3}</color>.</color>'
+    promos-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    promo-reward-permission: '<color:#D6E6F5>permission <color:#FFD479>{0}</color></color>'
+    promo-status-scheduled: '<color:#FFD479>scheduled</color>'
+    promos-empty: '<color:#D6E6F5>No promotional codes are defined.</color>'
+    promo-disabled: '<color:#FFD479>Promo code <color:#79CBFF>{0}</color> has been disabled by staff.</color>'
+    promo-info-header: '<color:#79CBFF>Promo code <color:#FFD479>{0}</color> [<color:#FFD479>{1}</color>]</color>'
+    promo-status-active: '<color:#FFD479>active</color>'
+    promo-info-reward: '<color:#D6E6F5>Reward: <color:#FFD479>{0}</color></color>'
+    promo-log-page: '<color:#FFD479>Page <color:#79CBFF>{0}</color>/<color:#79CBFF>{1}</color>.</color>'
+    promo-unlimited: '<color:#D6E6F5>unlimited</color>'
+    promo-log-header: '<color:#79CBFF>Redemption log for <color:#FFD479>{0}</color>: uses <color:#FFD479>{1}</color>, accounts <color:#FFD479>{2}</color>, entries <color:#FFD479>{3}</color>.</color>'
+    stats-usage-rank: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    stats-rank-self-header: '<color:#79CBFF>Your ranks:</color>'
+    stats-rank-header: '<color:#79CBFF><color:#FFD479>{0}</color> ranks:</color>'
+    stats-rank-entry: '<color:#D6E6F5><color:#FFD479>{0}</color>: #<color:#FFD479>{1}</color> (<color:#FFD479>{2}</color>)</color>'
+    stats-rank-unranked: '<color:#FFD479><color:#79CBFF>{0}</color>: unranked</color>'
+    stats-usage-session: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    stats-session-self: '<color:#D6E6F5>Your session: <color:#FFD479>{0}</color> online, <color:#FFD479>{1}</color> zombie kills, <color:#FFD479>{2}</color> player kills, <color:#FFD479>{3}</color> deaths.</color>'
+    stats-session-other: '<color:#D6E6F5><color:#FFD479>{0}</color> session: <color:#FFD479>{1}</color> online, <color:#FFD479>{2}</color> zombie kills, <color:#FFD479>{3}</color> player kills, <color:#FFD479>{4}</color> deaths.</color>'
+    stats-session-none-self: '<color:#FF8585>You have no active session.</color>'
+    stats-session-none: '<color:#D6E6F5><color:#FFD479>{0}</color> has no active session.</color>'
+    vehicle-world-unavailable: '<color:#FF8585>The world is not loaded yet.</color>'
+    vehicle-list-header: '<color:#79CBFF>Loaded vehicles (<color:#FFD479>{0}</color>): page <color:#FFD479>{1}</color>/<color:#FFD479>{2}</color>.</color>'
+    vehicle-list-entry: '<color:#D6E6F5><color:#FFD479>{0}</color>, <color:#FFD479>{1}</color>, <color:#FFD479>{2}</color>, <color:#FFD479>{3}</color>, <color:#FFD479>{4}</color></color>'
+    vehicle-list-empty: '<color:#D6E6F5>No loaded vehicles were found.</color>'
+    vehicle-models-header: '<color:#79CBFF>Vehicle models (<color:#FFD479>{0}</color>): page <color:#FFD479>{1}</color>/<color:#FFD479>{2}</color>.</color>'
+    vehicle-models-entry: '<color:#D6E6F5><color:#FFD479>{0}</color></color>'
+    vehicle-models-empty: '<color:#D6E6F5>No vehicle models were found.</color>'
+    vehicle-models-none: '<color:#D6E6F5>No vehicle models match "<color:#FFD479>{0}</color>".</color>'
+    vehicle-page-missing: '<color:#FF8585>Page <color:#FFD479>{0}</color> does not exist; <color:#FFD479>{1}</color> page(s) are available.</color>'
+    vehicle-invalid-id: '<color:#FF8585>Vehicle ID must be a positive decimal number.</color>'
+    vehicle-not-found: '<color:#FF8585>No loaded vehicle has ID <color:#FFD479>{0}</color>.</color>'
+    vehicle-console-id: '<color:#FF8585>Pass a vehicle ID when running this command from the console.</color>'
+    vehicle-none-nearby: '<color:#FFD479>You are not in a vehicle and no vehicle is within <color:#79CBFF>{0}</color> tiles on this floor.</color>'
+    vehicle-current-unavailable: '<color:#FF8585>Your current vehicle is not available as a loaded vehicle.</color>'
+    vehicle-spawn-console: '<color:#FF8585>Pass a player name when running this command from the console.</color>'
+    vehicle-model-missing: '<color:#FF8585>Vehicle model "<color:#FFD479>{0}</color>" was not found.</color>'
+    vehicle-model-ambiguous: '<color:#FF8585>Vehicle model "<color:#FFD479>{0}</color>" is ambiguous: <color:#FFD479>{1}</color></color>'
+    vehicle-unknown: '<color:#FF8585>unknown</color>'
+    vehicle-state-running: '<color:#FFD479>running</color>'
+    vehicle-state-stopped: '<color:#D6E6F5>stopped</color>'
+    vehicle-info-unavailable: '<color:#FF8585>n/a</color>'
+    vehicle-info-percent: '<color:#D6E6F5><color:#FFD479>{0}</color>%</color>'
+    vehicle-info-no-driver: '<color:#D6E6F5>none</color>'
+    vehicle-info-header: '<color:#79CBFF>Vehicle <color:#FFD479>{0}</color>: <color:#FFD479>{1}</color></color>'
+    vehicle-info-position: '<color:#D6E6F5>Position: <color:#FFD479>{0}</color>, <color:#FFD479>{1}</color>, <color:#FFD479>{2}</color> (floor <color:#FFD479>{3}</color>)</color>'
+    vehicle-info-engine: '<color:#D6E6F5>Engine: <color:#FFD479>{0}</color>, condition <color:#FFD479>{1}</color>%, fuel <color:#FFD479>{2}</color>, battery <color:#FFD479>{3}</color></color>'
+    vehicle-info-occupancy: '<color:#D6E6F5>Occupancy: <color:#FFD479>{0}</color>/<color:#FFD479>{1}</color>, driver: <color:#FFD479>{2}</color></color>'
+    world-uptime-report: '<color:#D6E6F5>Server uptime: <color:#FFD479>{0}</color>.</color>'
+    world-uptime-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    vehicle-action-unavailable: '<color:#FF8585>The vehicle is no longer available.</color>'
+    vehicle-action-spawn-player: '<color:#FF8585>A living player is required to spawn a vehicle.</color>'
+    vehicle-action-spawn-model: '<color:#FF8585>The selected vehicle script is not available.</color>'
+    vehicle-action-spawn-success: '<color:#83E6A3>Vehicle <color:#FFD479>{0}</color> spawned with SQL ID <color:#FFD479>{1}</color> at <color:#FFD479>{2}</color>, <color:#FFD479>{3}</color>, <color:#FFD479>{4}</color>.</color>'
+    vehicle-action-spawn-failed: '<color:#FF8585>No free loaded position was found near <color:#FFD479>{0}</color>. Try again in an open area.</color>'
+    vehicle-action-spawn-floor: '<color:#FF8585>Vehicles can only be spawned on the ground floor.</color>'
+    vehicle-action-spawn-size: '<color:#FF8585>The vehicle model has invalid or oversized dimensions.</color>'
+    vehicle-action-repair-success: '<color:#83E6A3>Vehicle restored to full condition.</color>'
+    vehicle-action-refuel-success: '<color:#83E6A3>Vehicle fuel tank filled to <color:#FFD479>{0}</color> units.</color>'
+    vehicle-action-refuel-no-tank: '<color:#FF8585>The vehicle has no installed fuel tank.</color>'
+    vehicle-action-flip-success: '<color:#83E6A3>Vehicle set upright with its heading preserved.</color>'
+    vehicle-action-flip-failed: '<color:#FF8585>The vehicle could not be set upright.</color>'
+    vehicle-action-flip-occupied: '<color:#FF8585>The vehicle is occupied and cannot be flipped.</color>'
+    vehicle-action-flip-animals: '<color:#FF8585>The vehicle carries animals and cannot be flipped.</color>'
+    vehicle-action-flip-towed: '<color:#FF8585>The vehicle is attached to another vehicle and cannot be flipped.</color>'
+    vehicle-action-flip-moving: '<color:#FF8585>The vehicle is moving and cannot be flipped.</color>'
+    vehicle-action-flip-client: '<color:#FF8585>The vehicle is controlled by a client and cannot be flipped.</color>'
+    vehicle-action-remove-success: '<color:#83E6A3>Vehicle removed: <color:#FFD479>{0}</color> passenger(s) exited, <color:#FFD479>{1}</color> item(s) dropped.</color>'
+    vehicle-action-remove-animals: '<color:#FF8585>The vehicle carries animals and cannot be removed.</color>'
+    vehicle-action-remove-towed: '<color:#FF8585>The vehicle is attached to another vehicle and cannot be removed.</color>'
+    vehicle-action-remove-moving: '<color:#FF8585>The vehicle is moving and cannot be removed.</color>'
+    vehicle-action-exit-failed: '<color:#FF8585>The vehicle was not removed because its passengers could not be safely ejected. Some passengers may already be outside the vehicle.</color>'
+    vehicle-action-drop-failed: '<color:#FF8585>The vehicle was not removed because its cargo could not be safely unloaded. The vehicle is preserved; some items may already be outside.</color>'
+    world-performance-report: '<color:#D6E6F5>JVM performance: uptime <color:#FFD479>{0}</color>; heap used <color:#FFD479>{1}</color>, committed <color:#FFD479>{2}</color>, max <color:#FFD479>{3}</color>; process CPU <color:#FFD479>{4}</color>; system CPU <color:#FFD479>{5}</color>; threads <color:#FFD479>{6}</color>; GC <color:#FFD479>{7}</color> collection(s) in <color:#FFD479>{8}</color> ms.</color>'
+    world-performance-unavailable: '<color:#FF8585>n/a</color>'
+    world-performance-unlimited: '<color:#D6E6F5>unlimited</color>'
+    world-performance-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-chunk-report: '<color:#D6E6F5>Chunk <color:#FFD479>{0}</color>,<color:#FFD479>{1}</color> covers tiles <color:#FFD479>{2}</color>..<color:#FFD479>{3}</color>, <color:#FFD479>{4}</color>..<color:#FFD479>{5}</color> at levels <color:#FFD479>{6}</color>..<color:#FFD479>{7}</color>: players <color:#FFD479>{8}</color>, zombies <color:#FFD479>{9}</color>, vehicles <color:#FFD479>{10}</color>, corpses <color:#FFD479>{11}</color>, floor items <color:#FFD479>{12}</color>.</color>'
+    world-chunk-unavailable: '<color:#FF8585>Your current chunk is not loaded.</color>'
+    world-info-report: '<color:#D6E6F5>World <color:#FFD479>{0}</color> | date <color:#FFD479>{1}</color>/<color:#FFD479>{2}</color>/<color:#FFD479>{3}</color> | time <color:#FFD479>{4}</color> | age <color:#FFD479>{5}</color> day(s) | water <color:#FFD479>{6}</color> | electricity <color:#FFD479>{7}</color> | weather: raining <color:#FFD479>{8}</color>, intensity <color:#FFD479>{9}</color>, wind <color:#FFD479>{10}</color> km/h, temperature <color:#FFD479>{11}</color> C.</color>'
+    world-info-unknown: '<color:#FF8585>unknown</color>'
+    world-info-unavailable: '<color:#FF8585>The world information is not available right now.</color>'
+    world-info-on: '<color:#83E6A3>on</color>'
+    world-info-off: '<color:#FFD479>off</color>'
+    world-day-set: '<color:#83E6A3>Day time set to <color:#FFD479>{0}</color>.</color>'
+    world-day-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-night-set: '<color:#83E6A3>Night time set to <color:#FFD479>{0}</color>.</color>'
+    world-night-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-cleanup-corpses-done: '<color:#83E6A3>Removed <color:#FFD479>{0}</color> zombie corpse(s) within <color:#FFD479>{1}</color> tile(s).</color>'
+    world-cleanup-corpses-none: '<color:#D6E6F5>No confirmed zombie corpses were found within <color:#FFD479>{0}</color> tile(s).</color>'
+    world-cleanup-corpses-limit: '<color:#FFD479>Removed <color:#79CBFF>{0}</color> zombie corpse(s); the limit of 500 was reached, run the command again to continue.</color>'
+    world-cleanup-items-done: '<color:#83E6A3>Removed <color:#FFD479>{0}</color> ground item(s) within <color:#FFD479>{1}</color> tile(s).</color>'
+    world-cleanup-items-none: '<color:#D6E6F5>No loose ground items were found within <color:#FFD479>{0}</color> tile(s).</color>'
+    world-cleanup-items-limit: '<color:#FFD479>Removed <color:#79CBFF>{0}</color> ground item(s); the limit of 500 was reached, run the command again to continue.</color>'
+    world-cleanup-invalid-radius: '<color:#FF8585>Pass a whole radius between 1 and 50 tiles.</color>'
+    world-cleanup-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-countdown-idle: '<color:#FFD479>No countdown is active.</color>'
+    world-countdown-status: '<color:#FFD479>Countdown ends in <color:#79CBFF>{0}</color> second(s).</color>'
+    world-countdown-start: '<color:#FFD479>Countdown started for <color:#79CBFF>{0}</color> second(s).</color>'
+    world-countdown-alert-start: '<color:#79CBFF>Countdown started: <color:#FFD479>{0}</color> second(s) remaining.</color>'
+    world-countdown-alert-warning: '<color:#79CBFF><color:#FFD479>{0}</color> second(s) remaining.</color>'
+    world-countdown-alert-finished: '<color:#79CBFF>Countdown finished.</color>'
+    world-countdown-cancel: '<color:#83E6A3>Countdown cancelled.</color>'
+    world-countdown-alert-cancel: '<color:#79CBFF>Countdown cancelled by an administrator.</color>'
+    world-countdown-invalid: '<color:#FF8585>Pass a whole number of seconds between 1 and 86400, or status/cancel.</color>'
+    world-countdown-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    daily-already: '<color:#FF8585>You have already claimed today''s daily reward.</color>'
+    daily-claimed: '<color:#83E6A3>Daily reward for day <color:#FFD479>{0}</color> claimed.</color>'
+    daily-clock: '<color:#FFD479>The server clock moved backwards; daily rewards are unavailable until the date catches up.</color>'
+    daily-failed: '<color:#FF8585>The daily reward could not be delivered; nothing was claimed.</color>'
+    daily-info: '<color:#D6E6F5>Daily streak: day <color:#FFD479>{0}</color>. Last claim: <color:#FFD479>{1}</color>.</color>'
+    daily-info-none: '<color:#FFD479>You have no daily streak yet. Use /daily to claim day 1.</color>'
+    daily-no-reward: '<color:#FFD479>No daily reward is configured for this day.</color>'
+    daily-retry: '<color:#FFD479>The daily reward day changed before delivery; nothing was granted. Try again.</color>'
+    daily-status-claimed: '<color:#FFD479>Today''s daily reward has already been claimed.</color>'
+    daily-status-clock: '<color:#FFD479>Daily rewards are unavailable because the server clock moved backwards.</color>'
+    daily-status-no-reward: '<color:#FFD479>No daily reward is configured for day <color:#79CBFF>{0}</color>.</color>'
+    daily-status-ready: '<color:#FFD479>Today''s reward (day <color:#79CBFF>{0}</color>) is ready. Use /daily to claim it.</color>'
+    daily-uncertain: '<color:#FFD479>The daily reward delivery could not be confirmed; the claim was consumed.</color>'
+    daily-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    mail-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    mail-empty: '<color:#D6E6F5>Your mailbox is empty.</color>'
+    mail-page-invalid: '<color:#FF8585>Page must be a positive whole number.</color>'
+    mail-page-empty: '<color:#FFD479>Page <color:#79CBFF>{0}</color> has no mail.</color>'
+    mail-list-header: '<color:#79CBFF>Your mail (page <color:#FFD479>{0}</color>):</color>'
+    mail-list-entry: '<color:#D6E6F5>#<color:#FFD479>{0}</color> [<color:#FFD479>{1}</color>] from <color:#FFD479>{2}</color></color>'
+    mail-list-more: '<color:#FFD479>More mail is available on page <color:#79CBFF>{0}</color>.</color>'
+    mail-status-unread: '<color:#FFD479>unread</color>'
+    mail-status-read: '<color:#FFD479>read</color>'
+    mail-id-invalid: '<color:#FF8585>Mail ID must be a positive number.</color>'
+    mail-not-found: '<color:#FF8585>Mail #<color:#FFD479>{0}</color> was not found in your mailbox.</color>'
+    mail-read: '<color:#D6E6F5>Mail #<color:#FFD479>{0}</color> from <color:#FFD479>{1}</color>: <color:#FFD479>{2}</color></color>'
+    mail-deleted: '<color:#83E6A3>Mail #<color:#FFD479>{0}</color> deleted.</color>'
+    mail-send-invalid: '<color:#FF8585>Mail text must be between <color:#FFD479>{0}</color> and <color:#FFD479>{1}</color> characters after trimming.</color>'
+    mail-send-sent: '<color:#83E6A3>Mail sent to <color:#FFD479>{0}</color>.</color>'
+    mail-limit: '<color:#FFD479>The mailbox of <color:#79CBFF>{0}</color> is full (<color:#79CBFF>{1}</color> messages).</color>'
+    mail-gagged: '<color:#FF8585>You cannot send mail while you are gagged.</color>'
+    mail-notify: '<color:#79CBFF>New mail #<color:#FFD479>{0}</color> from <color:#FFD479>{1}</color>. Use /mail read <color:#FFD479>{0}</color> to read it.</color>'
+    mail-unread: '<color:#FFD479>You have <color:#79CBFF>{0}</color> unread mail message(s). Use /mail to read them.</color>'
+    social-staff-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    social-staff-empty: '<color:#FFD479>No staff members are currently visible online.</color>'
+    social-staff-header: '<color:#79CBFF>Visible staff online (<color:#FFD479>{0}</color>):</color>'
+    social-staff-entry: '<color:#D6E6F5>- <color:#FFD479>{0}</color></color>'
+    social-helpop-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    social-helpop-invalid: '<color:#FF8585>Your help request must be between <color:#FFD479>{0}</color> and <color:#FFD479>{1}</color> characters.</color>'
+    social-helpop-sent: '<color:#83E6A3>Your help request was sent to <color:#FFD479>{0}</color> staff member(s).</color>'
+    social-helpop-empty: '<color:#FF8585>No staff members are online right now. Please try again later.</color>'
+    social-helpop-notify: '<color:#79CBFF>[HelpOp] <color:#FFD479>{0}</color>: <color:#FFD479>{1}</color></color>'
+    social-vote-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    social-vote-accepted: '<color:#83E6A3>Your vote ''<color:#FFD479>{0}</color>'' has been recorded.</color>'
+    social-vote-already: '<color:#FF8585>You have already voted in this poll.</color>'
+    social-vote-none: '<color:#FF8585>There is no active poll to vote on.</color>'
+    social-poll-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    social-poll-idle: '<color:#FFD479>No poll is active.</color>'
+    social-poll-status: '<color:#FFD479>Poll: <color:#79CBFF>{0}</color> | yes: <color:#79CBFF>{1}</color> | no: <color:#79CBFF>{2}</color> | closes in <color:#79CBFF>{3}</color> second(s).</color>'
+    social-poll-started: '<color:#83E6A3>Poll started for <color:#FFD479>{0}</color> second(s): <color:#FFD479>{1}</color></color>'
+    social-poll-alert-start: '<color:#79CBFF>Poll started for <color:#FFD479>{0}</color> second(s): <color:#FFD479>{1}</color></color>'
+    social-poll-vote-hint: '<color:#FFD479>Vote with /vote yes or /vote no.</color>'
+    social-poll-vote-disabled: '<color:#FF8585>The /vote command is disabled, so a poll cannot be started.</color>'
+    social-poll-already: '<color:#FF8585>A poll is already active. Cancel it before starting another one.</color>'
+    social-poll-invalid-seconds: '<color:#FF8585>Poll duration must be a whole number of seconds between <color:#FFD479>{0}</color> and <color:#FFD479>{1}</color>.</color>'
+    social-poll-invalid-question: '<color:#FF8585>The poll question must be between <color:#FFD479>{0}</color> and <color:#FFD479>{1}</color> characters after trimming.</color>'
+    social-poll-cancelled: '<color:#83E6A3>Poll cancelled.</color>'
+    social-poll-cancel-idle: '<color:#FFD479>No poll is active.</color>'
+    social-poll-alert-cancel: '<color:#79CBFF>The active poll was cancelled.</color>'
+    social-poll-alert-closed: '<color:#79CBFF>Poll closed: <color:#FFD479>{0}</color> | yes: <color:#FFD479>{1}</color> | no: <color:#FFD479>{2}</color> | total: <color:#FFD479>{3}</color></color>'
+    backup-scheduled: '<color:#FFD479>Backup job <color:#79CBFF>{0}</color> scheduled on server <color:#79CBFF>{1}</color>; the world save will finish before the archive starts.</color>'
+    backup-busy: '<color:#FF8585>A backup is already active on server <color:#FFD479>{0}</color>: <color:#FFD479>{1}</color> (<color:#FFD479>{2}</color>).</color>'
+    backup-unavailable: '<color:#FF8585>A backup cannot be started on server <color:#FFD479>{0}</color> right now.</color>'
+    backup-failed: '<color:#FF8585>The backup on server <color:#FFD479>{0}</color> could not be queued.</color>'
+    backup-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    backup-status: '<color:#FFD479>Backup <color:#79CBFF>{0}</color> on server <color:#79CBFF>{1}</color>: <color:#79CBFF>{2}</color>.</color>'
+    backup-status-error: '<color:#FF8585>Last error: <color:#FFD479>{0}</color></color>'
+    backup-none: '<color:#D6E6F5>No backup jobs are known on server <color:#FFD479>{0}</color>.</color>'
+    backup-list-console: '<color:#FF8585>The backup ID list is available only in the server console.</color>'
+    backup-list-header: '<color:#79CBFF>Recent backup IDs on server <color:#FFD479>{0}</color>:</color>'
+    backup-list-entry: '<color:#D6E6F5><color:#FFD479>{0}</color> - <color:#FFD479>{1}</color></color>'
+    backup-list-empty: '<color:#D6E6F5>No completed backups were found on server <color:#FFD479>{0}</color>.</color>'
+    backup-list-failed: '<color:#FF8585>The backup list for server <color:#FFD479>{0}</color> could not be read.</color>'
+    backup-state-queued: '<color:#FFD479>queued</color>'
+    backup-state-running: '<color:#FFD479>running</color>'
+    backup-state-completed: '<color:#83E6A3>completed</color>'
+    backup-state-failed: '<color:#FF8585>failed</color>'
+    chunk-capability: '<color:#FF8585>You need the SaveWorld capability to change world chunks.</color>'
+    chunk-console-coordinates: '<color:#FF8585>Pass explicit chunk coordinates when running this command from the console.</color>'
+    chunk-invalid-coordinates: '<color:#FF8585>Invalid chunk coordinates. Use non-negative whole numbers.</color>'
+    chunk-too-large: '<color:#FF8585>The chunk rectangle contains more than the allowed <color:#FFD479>{0}</color> chunk(s).</color>'
+    chunk-invalid-backup: '<color:#FF8585>Unknown backup id ''<color:#FFD479>{0}</color>''. Use a UUID, period:N, startup:N or version:N.</color>'
+    chunk-busy: '<color:#FF8585>Another chunk job is pending. Use /<color:#FFD479>{0}</color> status or /<color:#FFD479>{0}</color> cancel.</color>'
+    chunk-wipe-pending: '<color:#FF8585>A world wipe is pending, so chunk changes are blocked.</color>'
+    chunk-queued: '<color:#FFD479>Chunk reset job <color:#79CBFF>{0}</color> queued for <color:#79CBFF>{1}</color> chunk(s). It will be applied on the next server start.</color>'
+    chunk-staging: '<color:#FFD479>Restore job <color:#79CBFF>{0}</color> from backup <color:#79CBFF>{1}</color> is staging <color:#79CBFF>{2}</color> chunk(s); it becomes pending only after validation.</color>'
+    chunk-status-idle: '<color:#FFD479>No chunk job is pending.</color>'
+    chunk-status-staging: '<color:#FFD479>Chunk restore job <color:#79CBFF>{0}</color> is staging from backup <color:#79CBFF>{1}</color> (<color:#79CBFF>{2}</color> chunk(s)).</color>'
+    chunk-status-queued: '<color:#FFD479>Chunk <color:#79CBFF>{1}</color> job <color:#79CBFF>{0}</color> is pending for <color:#79CBFF>{2}</color> chunk(s): <color:#79CBFF>{3}</color>,<color:#79CBFF>{4}</color> to <color:#79CBFF>{5}</color>,<color:#79CBFF>{6}</color>.</color>'
+    chunk-status-failed: '<color:#FF8585>The last chunk job <color:#FFD479>{0}</color> failed: <color:#FFD479>{1}</color>.</color>'
+    chunk-cancel-idle: '<color:#FFD479>There is no pending chunk job to cancel.</color>'
+    chunk-cancel-staging: '<color:#FFD479>Cancelling chunk job <color:#79CBFF>{0}</color>; the queue clears when staging stops.</color>'
+    chunk-cancel-done: '<color:#83E6A3>Cancelled chunk job <color:#FFD479>{0}</color>.</color>'
+    chunk-type-reset: '<color:#D6E6F5>reset</color>'
+    chunk-type-restore: '<color:#D6E6F5>restore</color>'
+    chunk-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-wipe-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-wipe-idle: '<color:#FFD479>No full wipe is scheduled.</color>'
+    world-wipe-status: '<color:#FFD479>Full wipe at next boot is scheduled for <color:#79CBFF>{0}</color> (<color:#79CBFF>{1}</color> second(s) remaining).</color>'
+    world-wipe-scheduled: '<color:#FFD479>Full wipe at next boot scheduled for <color:#79CBFF>{0}</color> (<color:#79CBFF>{1}</color> second(s) from now).</color>'
+    world-wipe-alert-start: '<color:#79CBFF>Full wipe at next boot scheduled for <color:#FFD479>{0}</color> (<color:#FFD479>{1}</color> second(s) from now).</color>'
+    world-wipe-alert-warning: '<color:#79CBFF>Full wipe at next boot in <color:#FFD479>{0}</color> second(s).</color>'
+    world-wipe-queued: '<color:#FFD479>Full wipe is due now. The server is saving and stopping; the full wipe is applied at the next boot.</color>'
+    world-wipe-alert-queued: '<color:#79CBFF>Full wipe is due now. The server is saving and stopping; the full wipe is applied at the next boot.</color>'
+    world-wipe-overdue: '<color:#FFD479>The full wipe at next boot was due at <color:#79CBFF>{0}</color>. It is applied on the next startup.</color>'
+    world-wipe-cancelled: '<color:#83E6A3>The scheduled full wipe was cancelled.</color>'
+    world-wipe-alert-cancelled: '<color:#79CBFF>The scheduled full wipe was cancelled by an administrator.</color>'
+    world-wipe-triggered: '<color:#FF8585>The full wipe is already due, so it can no longer be cancelled.</color>'
+    world-wipe-exists: '<color:#FF8585>A full wipe handoff already exists for this server. Cancel the scheduled wipe or wait for the previous wipe to finish before scheduling a new one.</color>'
+    world-wipe-invalid: '<color:#FF8585>Invalid wipe time "<color:#FFD479>{0}</color>". Use an ISO-8601 instant such as 2026-12-13T18:00:00Z.</color>'
+    world-wipe-too-soon: '<color:#FF8585>The full wipe must be scheduled at least <color:#FFD479>{0}</color> second(s) from now.</color>'
+    world-wipe-too-far: '<color:#FF8585>The wipe time is too far in the future for the server scheduler.</color>'
+    world-wipe-failed: '<color:#FF8585>Could not update the persisted full wipe schedule. Check the server log for details.</color>'
+    world-wipe-unavailable: '<color:#FF8585>The server world or wipe archive is not available, so the full wipe cannot be scheduled.</color>'
+    world-wipe-chunk-conflict: '<color:#FF8585>A chunk reset or restore is queued or in progress for this world, so the wipe schedule was not changed.</color>'
+    sx-commands-header: '<color:#79CBFF>Registered SurviveX commands (<color:#FFD479>{0}</color>):</color>'
+    sx-command-no-aliases: '<color:#D6E6F5><color:#FFD479>{0}</color></color>'
+    sx-command: '<color:#D6E6F5><color:#FFD479>{0}</color> - aliases: <color:#FFD479>{1}</color></color>'
+    sx-reload-success: '<color:#83E6A3>Configuration reloaded: <color:#FFD479>{0}</color> updated, <color:#FFD479>{1}</color> added, <color:#FFD479>{2}</color> removed, <color:#FFD479>{3}</color> unchanged, <color:#FFD479>{4}</color> skipped.</color>'
+    sx-reload-failed: '<color:#FF8585>Reload failed, the previous configuration is still active: <color:#FFD479>{0}</color></color>'
+    sx-info: '<color:#79CBFF>SurviveX: <color:#FFD479>{0}</color> built-in command(s) enabled, <color:#FFD479>{1}</color> disabled, <color:#FFD479>{2}</color> custom command(s) registered.</color>'
+    sx-reload-incomplete: '<color:#FF8585>Reload failed and the previous command set could not be fully restored: <color:#FFD479>{0}</color></color>'
+    sx-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    sx-unknown: '<color:#FF8585>Unknown subcommand ''<color:#FFD479>{0}</color>''. Usage: <color:#FFD479>{1}</color></color>'
+    sx-reload-note: '<color:#FFD479>Only messages, commands and custom-commands can be reloaded; other sections require a server restart.</color>'
+    resetcooldowns-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    resetcooldowns-all: '<color:#83E6A3>Reset <color:#FFD479>{0}</color> active cooldown timer(s) for <color:#FFD479>{1}</color>.</color>'
+    resetcooldowns-path: '<color:#83E6A3>Reset the active cooldown timer for <color:#FFD479>{0}</color> of <color:#FFD479>{1}</color>.</color>'
+    resetcooldowns-all-none: '<color:#FFD479>No active cooldown timers were found for <color:#79CBFF>{0}</color>.</color>'
+    resetcooldowns-path-none: '<color:#FFD479>No active cooldown timer was found for <color:#79CBFF>{0}</color> of <color:#79CBFF>{1}</color>.</color>'
+    role-color-invalid: '<color:#FF8585>Invalid color ''<color:#FFD479>{0}</color>''. Use R,G,B or R,G,B,A with values from 0 to 255.</color>'
+    role-created: '<color:#83E6A3>Created role ''<color:#FFD479>{0}</color>''.</color>'
+    role-default: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' is a server default and cannot be deleted.</color>'
+    role-deleted: '<color:#83E6A3>Deleted role ''<color:#FFD479>{0}</color>''.</color>'
+    role-duration-invalid: '<color:#FF8585>Invalid duration ''<color:#FFD479>{0}</color>''. Use a value such as 30m, 12h or 7d.</color>'
+    role-exists: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' already exists.</color>'
+    role-extended-required: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' does not support inheritance settings.</color>'
+    role-give-failed: '<color:#FF8585>Could not assign role ''<color:#FFD479>{1}</color>'' to <color:#FFD479>{0}</color>.</color>'
+    role-give-success: '<color:#83E6A3>Assigned role ''<color:#FFD479>{1}</color>'' to <color:#FFD479>{0}</color>.</color>'
+    role-grant-exists: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' already has permission ''<color:#FFD479>{1}</color>''.</color>'
+    role-grant-success: '<color:#83E6A3>Granted permission ''<color:#FFD479>{1}</color>'' to role ''<color:#FFD479>{0}</color>''.</color>'
+    role-immutable: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' is a protected system role and cannot be changed.</color>'
+    role-info-chat: '<color:#D6E6F5>Prefix: ''<color:#FFD479>{0}</color>'' | Suffix: ''<color:#FFD479>{1}</color>''</color>'
+    role-info-color: '<color:#D6E6F5>Color: <color:#FFD479>{0}</color></color>'
+    role-info-description: '<color:#D6E6F5>Description: <color:#FFD479>{0}</color></color>'
+    role-info-header: '<color:#79CBFF>Role ''<color:#FFD479>{0}</color>'' | read-only: <color:#FFD479>{1}</color></color>'
+    role-info-metadata: '<color:#D6E6F5>Metadata: <color:#FFD479>{0}</color></color>'
+    role-info-no: '<color:#D6E6F5>no</color>'
+    role-info-none: '<color:#D6E6F5>none</color>'
+    role-info-parents: '<color:#D6E6F5>Parents: <color:#FFD479>{0}</color></color>'
+    role-info-permissions: '<color:#D6E6F5>Permissions: <color:#FFD479>{0}</color></color>'
+    role-info-yes: '<color:#D6E6F5>yes</color>'
+    role-invalid-name: '<color:#FF8585>Role names must be 1 to <color:#FFD479>{0}</color> characters and contain no control characters.</color>'
+    role-list-empty: '<color:#D6E6F5>No roles exist yet.</color>'
+    role-list-entry: '<color:#D6E6F5>- <color:#FFD479>{0}</color> (parents: <color:#FFD479>{1}</color>)</color>'
+    role-list-header: '<color:#79CBFF>Roles (<color:#FFD479>{0}</color>):</color>'
+    role-meta-cleared: '<color:#83E6A3>Cleared metadata ''<color:#FFD479>{1}</color>'' of role ''<color:#FFD479>{0}</color>''.</color>'
+    role-meta-set: '<color:#83E6A3>Set metadata ''<color:#FFD479>{1}</color>'' of role ''<color:#FFD479>{0}</color>'' to ''<color:#FFD479>{2}</color>''.</color>'
+    role-not-found: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' was not found.</color>'
+    role-parent-added: '<color:#83E6A3>Added parent ''<color:#FFD479>{1}</color>'' to role ''<color:#FFD479>{0}</color>''.</color>'
+    role-parent-cycle: '<color:#FF8585>Adding ''<color:#FFD479>{1}</color>'' as a parent of ''<color:#FFD479>{0}</color>'' would create an inheritance cycle.</color>'
+    role-parent-exists: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' already inherits from ''<color:#FFD479>{1}</color>''.</color>'
+    role-parent-missing: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' does not inherit from ''<color:#FFD479>{1}</color>''.</color>'
+    role-parent-not-found: '<color:#FF8585>Parent role ''<color:#FFD479>{0}</color>'' was not found.</color>'
+    role-parent-removed: '<color:#83E6A3>Removed parent ''<color:#FFD479>{1}</color>'' from role ''<color:#FFD479>{0}</color>''.</color>'
+    role-parent-self: '<color:#FF8585>A role cannot inherit from itself.</color>'
+    role-read-only: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' is read-only and cannot be changed.</color>'
+    role-referenced: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' is still a parent of <color:#FFD479>{1}</color> and cannot be deleted.</color>'
+    role-remove-failed: '<color:#FF8585>Could not reset <color:#FFD479>{0}</color> to the default role.</color>'
+    role-remove-success: '<color:#83E6A3>Reset <color:#FFD479>{0}</color> to the default role ''<color:#FFD479>{1}</color>''.</color>'
+    role-revoke-missing: '<color:#FF8585>Role ''<color:#FFD479>{0}</color>'' does not have permission ''<color:#FFD479>{1}</color>''.</color>'
+    role-revoke-success: '<color:#83E6A3>Revoked permission ''<color:#FFD479>{1}</color>'' from role ''<color:#FFD479>{0}</color>''.</color>'
+    role-set-success: '<color:#83E6A3>Changed <color:#FFD479>{1}</color> of role ''<color:#FFD479>{0}</color>'' to ''<color:#FFD479>{2}</color>''.</color>'
+    role-temp-failed: '<color:#FF8585>Could not assign role ''<color:#FFD479>{1}</color>'' to <color:#FFD479>{0}</color> temporarily.</color>'
+    role-temp-success: '<color:#83E6A3>Assigned role ''<color:#FFD479>{1}</color>'' to <color:#FFD479>{0}</color> for <color:#FFD479>{2}</color>.</color>'
+    denied: '<color:#FF8585>You do not have permission to use this command.</color>'
+    failed: '<color:#FF8585>The command failed. Check the server log for details.</color>'
+    health-cure-self: '<color:#83E6A3>Your Knox infection has been cured.</color>'
+    health-cure-target: '<color:#83E6A3>Cured the Knox infection of <color:#FFD479>{0}</color>.</color>'
+    health-cure-none-self: '<color:#FF8585>You do not have the Knox infection.</color>'
+    health-cure-none-target: '<color:#FF8585><color:#FFD479>{0}</color> does not have the Knox infection.</color>'
+    health-infection-self: '<color:#D6E6F5>Knox infection: <color:#FFD479>{0}</color>. Infection level: <color:#FFD479>{1}</color>%.</color>'
+    health-infection-target: '<color:#D6E6F5><color:#FFD479>{0}</color> - Knox infection: <color:#FFD479>{1}</color>. Infection level: <color:#FFD479>{2}</color>%.</color>'
+    health-infection-detected: '<color:#FF8585>detected</color>'
+    health-infection-not-detected: '<color:#83E6A3>not detected</color>'
+    health-burn: '<color:#83E6A3>Ignited <color:#FFD479>{0}</color>.</color>'
+    health-extinguish-self: '<color:#83E6A3>You are no longer burning.</color>'
+    health-extinguish-target: '<color:#83E6A3>Extinguished <color:#FFD479>{0}</color>.</color>'
+    health-feed-self: '<color:#83E6A3>Your hunger has been reset.</color>'
+    health-feed-target: '<color:#83E6A3>Reset hunger for <color:#FFD479>{0}</color>.</color>'
+    health-heal-self: '<color:#83E6A3>Your wounds have been healed.</color>'
+    health-heal-target: '<color:#83E6A3>Healed <color:#FFD479>{0}</color>.</color>'
+    health-kill: '<color:#83E6A3>Killed <color:#FFD479>{0}</color>.</color>'
+    health-suicide-success: '<color:#83E6A3>You have ended your life.</color>'
+    health-target-dead: '<color:#FF8585><color:#FFD479>{0}</color> is dead and cannot be targeted.</color>'
+    stats-pstats-other: '<color:#D6E6F5><color:#FFD479>{0}</color> stats: <color:#FFD479>{1}</color> zombie kills, <color:#FFD479>{2}</color> player kills, <color:#FFD479>{3}</color> deaths, <color:#FFD479>{4}</color> playtime.</color>'
+    stats-pstats-self: '<color:#D6E6F5>Your stats: <color:#FFD479>{0}</color> zombie kills, <color:#FFD479>{1}</color> player kills, <color:#FFD479>{2}</color> deaths, <color:#FFD479>{3}</color> playtime.</color>'
+    stats-top-empty: '<color:#D6E6F5>No players are ranked yet.</color>'
+    stats-top-entry: '<color:#D6E6F5>#<color:#FFD479>{0}</color> <color:#FFD479>{1}</color> - <color:#FFD479>{2}</color></color>'
+    stats-top-header: '<color:#79CBFF>Top <color:#FFD479>{0}</color> players by <color:#FFD479>{1}</color>:</color>'
+    stats-usage-pstats: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    stats-usage-top: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    history-lastdeath: '<color:#D6E6F5>Last death: <color:#FFD479>{0}</color> at <color:#FFD479>{1}</color>.</color>'
+    history-lastdeath-none: '<color:#D6E6F5>You have no recorded death.</color>'
+    history-playtime-other: '<color:#D6E6F5><color:#FFD479>{0}</color> total playtime: <color:#FFD479>{1}</color>.</color>'
+    history-playtime-self: '<color:#D6E6F5>Your total playtime: <color:#FFD479>{0}</color>.</color>'
+    history-safehouse-disabled: '<color:#FF8585>Safehouses are disabled on this server.</color>'
+    history-safehouse-expiration-expired: '<color:#D6E6F5>expired</color>'
+    history-safehouse-expiration-never: '<color:#D6E6F5>never</color>'
+    history-safehouse-info: '<color:#D6E6F5>Safehouse ''<color:#FFD479>{0}</color>'' owned by <color:#FFD479>{1}</color>. Members: <color:#FFD479>{2}</color>. Estimated expiration: <color:#FFD479>{3}</color>.</color>'
+    history-safehouse-members: '<color:#D6E6F5>Safehouse members (<color:#FFD479>{0}</color>): <color:#FFD479>{1}</color>.</color>'
+    history-safehouse-no-members: '<color:#D6E6F5>none</color>'
+    history-safehouse-none: '<color:#D6E6F5>You are not a member of any safehouse.</color>'
+    history-safehouse-unknown: '<color:#FF8585>unknown</color>'
+    history-safehouse-untitled: '<color:#D6E6F5>(untitled)</color>'
+    history-seen-offline: '<color:#D6E6F5><color:#FFD479>{0}</color> was last seen <color:#FFD479>{1}</color>.</color>'
+    history-seen-online: '<color:#D6E6F5><color:#FFD479>{0}</color> is online now.</color>'
+    history-time-unknown: '<color:#FF8585>unknown</color>'
+    history-usage-lastdeath: '<color:#FFD479>lastdeath</color>'
+    history-usage-playtime: '<color:#FFD479>playtime [user]</color>'
+    history-usage-safehouse: '<color:#FFD479>safehouse [info|members]</color>'
+    history-usage-seen: '<color:#FFD479>seen <user></color>'
+    perm-account-invalid: '<color:#FF8585>Invalid account ''<color:#FFD479>{0}</color>''. Use a username or SteamID64.</color>'
+    perm-check-allowed: '<color:#83E6A3><color:#FFD479>{0}</color> has permission <color:#FFD479>{1}</color>.</color>'
+    perm-check-denied: '<color:#FF8585><color:#FFD479>{0}</color> does not have permission <color:#FFD479>{1}</color>.</color>'
+    perm-duration-invalid: '<color:#FF8585>Invalid duration ''<color:#FFD479>{0}</color>''. Use s, m, h, d or w, for example 1d12h.</color>'
+    perm-grant-permanent: '<color:#83E6A3>Granted permission <color:#FFD479>{1}</color> to <color:#FFD479>{0}</color> permanently.</color>'
+    perm-grant-temporary: '<color:#83E6A3>Granted permission <color:#FFD479>{1}</color> to <color:#FFD479>{0}</color> until <color:#FFD479>{2}</color>.</color>'
+    perm-list-empty: '<color:#D6E6F5><color:#FFD479>{0}</color> has no personal permissions.</color>'
+    perm-list-entry: '<color:#D6E6F5>- <color:#FFD479>{0}</color> (expires <color:#FFD479>{1}</color>)</color>'
+    perm-list-entry-permanent: '<color:#D6E6F5>- <color:#FFD479>{0}</color> (permanent)</color>'
+    perm-list-header: '<color:#79CBFF>Personal permissions for <color:#FFD479>{0}</color> (<color:#FFD479>{1}</color>):</color>'
+    perm-node-invalid: '<color:#FF8585>Invalid permission node ''<color:#FFD479>{0}</color>''.</color>'
+    perm-revoke-none: '<color:#FF8585>No direct grant of <color:#FFD479>{1}</color> could be revoked for <color:#FFD479>{0}</color>.</color>'
+    perm-revoke-success: '<color:#83E6A3>Revoked permission <color:#FFD479>{1}</color> from <color:#FFD479>{0}</color>.</color>'
+    info-broadcast-sent: '<color:#83E6A3>Announcement sent.</color>'
+    info-broadcast-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    info-discord: '<color:#FFD479>The Discord invite is not configured.</color>'
+    info-discord-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    info-getpos-format: '<color:#D6E6F5><color:#FFD479>{0}</color> is at <color:#FFD479>{1}</color>, <color:#FFD479>{2}</color>, <color:#FFD479>{3}</color>.</color>'
+    info-getpos-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    info-near-empty: '<color:#D6E6F5>No visible players within <color:#FFD479>{0}</color> blocks of <color:#FFD479>{1}</color>.</color>'
+    info-near-entry: '<color:#D6E6F5>- <color:#FFD479>{0}</color> (<color:#FFD479>{1}</color> blocks)</color>'
+    info-near-header: '<color:#79CBFF>Players within <color:#FFD479>{0}</color> blocks of <color:#FFD479>{1}</color>:</color>'
+    info-near-invalid-radius: '<color:#FF8585>Radius must be a positive number up to <color:#FFD479>{0}</color>.</color>'
+    info-near-shown: '<color:#83E6A3>Displayed <color:#FFD479>{0}</color> nearby player(s).</color>'
+    info-near-truncated: '<color:#FFD479>Only the nearest <color:#79CBFF>{0}</color> players are shown.</color>'
+    info-near-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    info-ping-format: '<color:#D6E6F5><color:#FFD479>{0}</color>''s ping is <color:#FFD479>{1}</color> ms.</color>'
+    info-ping-unavailable: '<color:#FF8585>Ping information for <color:#FFD479>{0}</color> is unavailable.</color>'
+    info-ping-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    info-report-created: '<color:#83E6A3>Report #<color:#FFD479>{0}</color> submitted. Staff will review it.</color>'
+    info-report-invalid-reason: '<color:#FF8585>Report reason must be between <color:#FFD479>{0}</color> and <color:#FFD479>{1}</color> characters after trimming.</color>'
+    info-report-notify: '<color:#79CBFF>New report #<color:#FFD479>{0}</color> from <color:#FFD479>{1}</color> about <color:#FFD479>{2}</color>: <color:#FFD479>{3}</color></color>'
+    info-report-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    info-reports-already-closed: '<color:#FF8585>Report #<color:#FFD479>{0}</color> is already closed.</color>'
+    info-reports-closed: '<color:#83E6A3>Report #<color:#FFD479>{0}</color> closed.</color>'
+    info-reports-empty: '<color:#D6E6F5>There are no open reports.</color>'
+    info-reports-entry: '<color:#D6E6F5>#<color:#FFD479>{0}</color> [<color:#FFD479>{1}</color>] <color:#FFD479>{2}</color> -> <color:#FFD479>{3}</color>: <color:#FFD479>{4}</color></color>'
+    info-reports-header: '<color:#79CBFF>Open reports (<color:#FFD479>{0}</color>):</color>'
+    info-reports-invalid-id: '<color:#FF8585>Report ID must be a positive number.</color>'
+    info-reports-not-found: '<color:#FF8585>Report #<color:#FFD479>{0}</color> was not found.</color>'
+    info-reports-show: '<color:#D6E6F5>#<color:#FFD479>{0}</color> [<color:#FFD479>{1}</color>] <color:#FFD479>{2}</color> -> <color:#FFD479>{3}</color> | created <color:#FFD479>{4}</color> | reason: <color:#FFD479>{5}</color></color>'
+    info-reports-show-closed: '<color:#D6E6F5>Closed by <color:#FFD479>{0}</color> at <color:#FFD479>{1}</color>.</color>'
+    info-reports-status-closed: '<color:#FFD479>closed</color>'
+    info-reports-status-open: '<color:#FFD479>open</color>'
+    info-reports-truncated: '<color:#FFD479>Only the latest <color:#79CBFF>{0}</color> open reports are shown.</color>'
+    info-reports-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    info-rules: '<color:#D6E6F5>1. No griefing. 2. No cheating. 3. Respect other players.</color>'
+    info-rules-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    info-whois-format: '<color:#D6E6F5><color:#FFD479>{0}</color> | role: <color:#FFD479>{1}</color> | online ID: <color:#FFD479>{2}</color> | ping: <color:#FFD479>{3}</color> | coords: <color:#FFD479>{4}</color>, <color:#FFD479>{5}</color>, <color:#FFD479>{6}</color></color>'
+    info-whois-ping-unavailable: '<color:#FF8585>n/a</color>'
+    info-whois-role-none: '<color:#D6E6F5>none</color>'
+    info-whois-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    inventory-clear-empty: '<color:#D6E6F5>No items were removed from <color:#FFD479>{0}</color>.</color>'
+    inventory-clear-success: '<color:#83E6A3>Removed <color:#FFD479>{0}</color> item(s) from <color:#FFD479>{1}</color>.</color>'
+    inventory-item-invalid-count: '<color:#FF8585>Quantity must be a whole number between 1 and <color:#FFD479>{0}</color>.</color>'
+    inventory-item-invalid-type: '<color:#FF8585>Unknown item type: <color:#FFD479>{0}</color>.</color>'
+    inventory-item-success: '<color:#83E6A3>Gave <color:#FFD479>{0}</color> x<color:#FFD479>{1}</color> to <color:#FFD479>{2}</color>.</color>'
+    inventory-repair-none: '<color:#D6E6F5>No damaged items to repair for <color:#FFD479>{0}</color>.</color>'
+    inventory-repair-success: '<color:#83E6A3>Repaired <color:#FFD479>{0}</color> item(s) for <color:#FFD479>{1}</color>.</color>'
+    inventory-target-required: '<color:#FF8585>Specify the target player name when running from the console.</color>'
+    createpromo-created: '<color:#83E6A3>Created promo code <color:#FFD479>{0}</color>.</color>'
+    createpromo-duplicate: '<color:#FF8585>Promo code <color:#FFD479>{0}</color> already exists.</color>'
+    createpromo-unknown-kit: '<color:#FF8585>Kit ''<color:#FFD479>{0}</color>'' was not found.</color>'
+    kit-broken: '<color:#FF8585>Kit <color:#FFD479>{0}</color> is misconfigured and cannot be claimed.</color>'
+    kit-claimed: '<color:#83E6A3>Claimed kit <color:#FFD479>{0}</color>: <color:#FFD479>{1}</color> item(s) delivered.</color>'
+    kit-cooldown: '<color:#FFD479>Kit <color:#79CBFF>{0}</color> is on cooldown for another <color:#79CBFF>{1}</color>s.</color>'
+    kit-info: '<color:#D6E6F5>Kit <color:#FFD479>{0}</color>: cooldown <color:#FFD479>{1}</color>s, uses <color:#FFD479>{2}</color>, max uses <color:#FFD479>{3}</color>, items: <color:#FFD479>{4}</color></color>'
+    kit-info-window: '<color:#D6E6F5>Availability: <color:#FFD479>{0}</color> to <color:#FFD479>{1}</color></color>'
+    kit-info-window-always: '<color:#D6E6F5>Availability: always</color>'
+    kit-info-window-open: '<color:#D6E6F5>any time</color>'
+    kit-limit: '<color:#FFD479>Kit <color:#79CBFF>{0}</color> has reached its use limit of <color:#79CBFF>{1}</color>.</color>'
+    kit-list: '<color:#79CBFF>Available kits:</color>'
+    kit-list-cooldown: '<color:#FFD479><color:#79CBFF>{0}</color>: available in <color:#79CBFF>{1}</color>s</color>'
+    kit-list-empty: '<color:#FFD479>No kits are available to you.</color>'
+    kit-list-limit: '<color:#FFD479><color:#79CBFF>{0}</color>: use limit reached</color>'
+    kit-list-ready: '<color:#83E6A3><color:#FFD479>{0}</color>: ready</color>'
+    kit-no-space: '<color:#FF8585>Not enough inventory space to claim kit <color:#FFD479>{0}</color>.</color>'
+    kit-not-found: '<color:#FF8585>Kit ''<color:#FFD479>{0}</color>'' was not found.</color>'
+    kit-uncertain: '<color:#FFD479>Kit <color:#79CBFF>{0}</color> may have been partially delivered; the claim was consumed.</color>'
+    kit-partial: '<color:#FFD479>Kit <color:#79CBFF>{0}</color> delivered <color:#79CBFF>{1}</color> of <color:#79CBFF>{2}</color> item(s); the claim was consumed.</color>'
+    kit-unavailable: '<color:#FF8585>Kit <color:#FFD479>{0}</color> is not available right now.</color>'
+    promo-account-limit: '<color:#FFD479>You have already redeemed promo code <color:#79CBFF>{0}</color>.</color>'
+    promo-failed: '<color:#FF8585>The reward for promo code <color:#FFD479>{0}</color> could not be delivered. The code was not consumed.</color>'
+    promo-invalid: '<color:#FF8585>Promo code ''<color:#FFD479>{0}</color>'' was not found.</color>'
+    promo-limit: '<color:#FFD479>Promo code <color:#79CBFF>{0}</color> has reached its global use limit.</color>'
+    promo-no-event: '<color:#FFD479>Promo code <color:#79CBFF>{0}</color> is event-only and has no active listeners.</color>'
+    promo-redeemed: '<color:#83E6A3>Promo code <color:#FFD479>{0}</color> redeemed.</color>'
+    promo-unavailable: '<color:#FF8585>Promo code <color:#FFD479>{0}</color> is not available right now.</color>'
+    promo-uncertain: '<color:#FFD479>Promo code <color:#79CBFF>{0}</color> was consumed, but its reward or event may be incomplete. Contact staff if anything is missing.</color>'
+    promo-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    kit-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    tpoffline-online: '<color:#FF8585>The player <color:#FFD479>{0}</color> is online; /tpoffline only works for offline players.</color>'
+    tpoffline-ambiguous: '<color:#FF8585>Several saved characters match <color:#FFD479>{0}</color>. Use the exact character name.</color>'
+    tpoffline-dead: '<color:#FF8585>The character <color:#FFD479>{0}</color> is dead, so there is no saved position to use.</color>'
+    tpoffline-invalid: '<color:#FF8585>The saved position of <color:#FFD479>{0}</color> is invalid.</color>'
+    landing-arrived: '<color:#83E6A3>Teleported to <color:#FFD479>{0}</color>, <color:#FFD479>{1}</color>.</color>'
+    landing-busy: '<color:#FF8585>Another teleport is already in progress.</color>'
+    landing-failed: '<color:#FF8585>Teleport failed.</color>'
+    landing-out-of-bounds: '<color:#FF8585>The destination is outside the map.</color>'
+    landing-random-failed: '<color:#FF8585>No safe landing spot was found in a town.</color>'
+    landing-random-wait: '<color:#FFD479>Searching for a safe landing spot in a town.</color>'
+    landing-safehouse: '<color:#FF8585>You are not allowed to enter that safehouse.</color>'
+    landing-target-back: '<color:#79CBFF>Previous location</color>'
+    landing-target-home: '<color:#79CBFF>Home "<color:#FFD479>{0}</color>"</color>'
+    landing-target-home-default: '<color:#79CBFF>Home</color>'
+    landing-target-home-other: '<color:#79CBFF>Home "<color:#FFD479>{1}</color>" of <color:#FFD479>{0}</color></color>'
+    landing-target-home-other-default: '<color:#79CBFF>Home of <color:#FFD479>{0}</color></color>'
+    landing-target-offline: '<color:#79CBFF>Offline player <color:#FFD479>{0}</color></color>'
+    landing-target-player: '<color:#79CBFF>Player <color:#FFD479>{0}</color></color>'
+    landing-target-random: '<color:#79CBFF>Random town location</color>'
+    landing-target-safehouse: '<color:#79CBFF>Safehouse</color>'
+    landing-target-spawn: '<color:#79CBFF>Spawn</color>'
+    landing-target-warp: '<color:#79CBFF>Warp "<color:#FFD479>{0}</color>"</color>'
+    landing-unsafe: '<color:#FF8585>The destination is not safe.</color>'
+    landing-unset: '<color:#FF8585>No travel destination is set.</color>'
+    landing-unstuck-cancelled: '<color:#FF8585>Unstuck cancelled because you moved or took damage.</color>'
+    landing-unstuck-failed: '<color:#FF8585>No safe spot was found nearby.</color>'
+    landing-unstuck-success: '<color:#83E6A3>You were moved to a nearby safe spot.</color>'
+    landing-unstuck-wait: '<color:#FFD479>Stand still for <color:#79CBFF>{0}</color> second(s) to get unstuck.</color>'
+    landing-wait: '<color:#FFD479>Preparing the destination, please wait.</color>'
+    mod-ban-success: '<color:#83E6A3>Banned <color:#FFD479>{0}</color>.</color>'
+    mod-duration-invalid: '<color:#FF8585>Invalid duration ''<color:#FFD479>{0}</color>''. Use s, m, h, d or w (max <color:#FFD479>{1}</color>).</color>'
+    mod-duration-required: '<color:#FF8585>This command needs a limited duration. Use /ban instead.</color>'
+    mod-gag-blocked: '<color:#FF8585>You are muted in text chat and cannot send messages.</color>'
+    mod-gag-permanent: '<color:#83E6A3>Gagged <color:#FFD479>{0}</color> permanently.</color>'
+    mod-gag-status-active: '<color:#FFD479><color:#79CBFF>{0}</color> is gagged.</color>'
+    mod-gag-status-inactive: '<color:#FFD479><color:#79CBFF>{0}</color> is not gagged.</color>'
+    mod-gag-success: '<color:#83E6A3>Gagged <color:#FFD479>{0}</color> for <color:#FFD479>{1}</color>.</color>'
+    mod-kick-failed: '<color:#FF8585><color:#FFD479>{0}</color> could not be kicked.</color>'
+    mod-kick-success: '<color:#83E6A3>Kicked <color:#FFD479>{0}</color>.</color>'
+    mod-banlist-empty: '<color:#D6E6F5>No banned accounts in this world.</color>'
+    mod-banlist-header: '<color:#79CBFF>Banned accounts in this world (page <color:#FFD479>{0}</color>):</color>'
+    mod-banlist-page-missing: '<color:#FF8585>Page <color:#FFD479>{0}</color> has no banned accounts.</color>'
+    mod-banlist-permanent: '<color:#79CBFF>Permanent bans:</color>'
+    mod-banlist-permanent-more: '<color:#FFD479>More permanent bans: /banlist <color:#79CBFF>{0}</color></color>'
+    mod-banlist-temporary: '<color:#79CBFF>Temporary bans:</color>'
+    mod-banlist-temporary-more: '<color:#FFD479>More temporary bans: /banlist <color:#79CBFF>{0}</color></color>'
+    mod-gaglist-empty: '<color:#D6E6F5>No active text chat restrictions.</color>'
+    mod-gaglist-header: '<color:#79CBFF>Active text chat restrictions (page <color:#FFD479>{0}</color>):</color>'
+    mod-gaglist-page-missing: '<color:#FF8585>Page <color:#FFD479>{0}</color> has no active text chat restrictions.</color>'
+    mod-list-entry: '<color:#D6E6F5><color:#FFD479>{0}</color> (<color:#FFD479>{1}</color>)</color>'
+    mod-list-more: '<color:#FFD479>More results: /<color:#79CBFF>{0}</color> <color:#79CBFF>{1}</color></color>'
+    mod-list-none: '<color:#D6E6F5>none</color>'
+    mod-list-permanent: '<color:#D6E6F5>permanent</color>'
+    mod-mutelist-empty: '<color:#D6E6F5>No active voice restrictions.</color>'
+    mod-mutelist-header: '<color:#79CBFF>Active voice restrictions (page <color:#FFD479>{0}</color>):</color>'
+    mod-mutelist-page-missing: '<color:#FF8585>Page <color:#FFD479>{0}</color> has no active voice restrictions.</color>'
+    mod-mute-permanent: '<color:#83E6A3>Muted <color:#FFD479>{0}</color> permanently.</color>'
+    mod-mute-status-active: '<color:#FFD479><color:#79CBFF>{0}</color> is muted.</color>'
+    mod-mute-status-inactive: '<color:#FFD479><color:#79CBFF>{0}</color> is not muted.</color>'
+    mod-mute-success: '<color:#83E6A3>Muted <color:#FFD479>{0}</color> for <color:#FFD479>{1}</color>.</color>'
+    mod-tempban-success: '<color:#83E6A3>Temporarily banned <color:#FFD479>{0}</color> for <color:#FFD479>{1}</color>.</color>'
+    mod-tempkick-active: '<color:#FF8585><color:#FFD479>{0}</color> already has an active temporary ban. Nothing was changed.</color>'
+    mod-tempkick-protected: '<color:#FF8585><color:#FFD479>{0}</color> cannot be kicked.</color>'
+    mod-tempkick-success: '<color:#83E6A3>Temporarily kicked <color:#FFD479>{0}</color> for <color:#FFD479>{1}</color>.</color>'
+    mod-unban-success: '<color:#83E6A3>Unbanned <color:#FFD479>{0}</color>.</color>'
+    mod-ungag-none: '<color:#D6E6F5><color:#FFD479>{0}</color> is not gagged.</color>'
+    mod-ungag-success: '<color:#83E6A3>Ungagged <color:#FFD479>{0}</color>.</color>'
+    mod-unmute-none: '<color:#D6E6F5><color:#FFD479>{0}</color> is not muted.</color>'
+    mod-unmute-success: '<color:#83E6A3>Unmuted <color:#FFD479>{0}</color>.</color>'
+    mod-untempban-success: '<color:#83E6A3>Removed the temporary ban for <color:#FFD479>{0}</color>.</color>'
+    not-found: '<color:#FF8585>Player ''<color:#FFD479>{0}</color>'' was not found.</color>'
+    referral-bind-already: '<color:#FF8585>You have already linked an inviter.</color>'
+    referral-bind-cycle: '<color:#FF8585>This referral would create a loop of invitations.</color>'
+    referral-bind-late: '<color:#FF8585>An inviter can only be linked within the first <color:#FFD479>{0}</color> minutes of playtime.</color>'
+    referral-bind-self: '<color:#FF8585>You cannot use your own referral code.</color>'
+    referral-bind-unknown: '<color:#FF8585>No account uses the referral code <color:#FFD479>{0}</color>.</color>'
+    referral-bound: '<color:#83E6A3>You linked your account to <color:#FFD479>{0}</color>.</color>'
+    referral-claim-failed: '<color:#FF8585>The reward could not be delivered; nothing was claimed.</color>'
+    referral-claim-locked: '<color:#FF8585>This referral reward unlocks after <color:#FFD479>{0}</color> minutes of the invited player''s total playtime.</color>'
+    referral-claim-none: '<color:#FFD479>You have no referral rewards to claim.</color>'
+    referral-claim-success: '<color:#83E6A3>Referral reward claimed.</color>'
+    referral-claim-uncertain: '<color:#FFD479>The reward delivery could not be confirmed; the claim stays reserved.</color>'
+    referral-claim-unavailable: '<color:#FF8585>No reward is configured for this invitation.</color>'
+    referral-code: '<color:#D6E6F5>Your referral code is <color:#FFD479>{0}</color>. Players who linked you: <color:#FFD479>{1}</color>.</color>'
+    referral-info-bound: '<color:#83E6A3>Your inviter is <color:#FFD479>{0}</color>. Your referral reward: <color:#FFD479>{1}</color>.</color>'
+    referral-info-bound-locked: '<color:#FF8585>Your inviter is <color:#FFD479>{0}</color>. Your referral reward unlocks after <color:#FFD479>{1}</color> more minute(s) of playtime.</color>'
+    referral-info-status-claimed: '<color:#83E6A3>claimed</color>'
+    referral-info-status-ready: '<color:#FFD479>ready to claim</color>'
+    referral-info-status-unavailable: '<color:#FF8585>unavailable</color>'
+    referral-info-unbound: '<color:#FFD479>You have no inviter yet. You can still link one within <color:#79CBFF>{0}</color> more minute(s) of playtime.</color>'
+    referral-info-window-closed: '<color:#FFD479>You have no inviter, and the <color:#79CBFF>{0}</color>-minute linking window has closed.</color>'
+    referral-list-empty: '<color:#D6E6F5>You have not invited any players yet.</color>'
+    referral-list-entry: '<color:#D6E6F5><color:#FFD479>{0}</color>: playtime <color:#FFD479>{1}</color>/<color:#FFD479>{2}</color> min, your reward <color:#FFD479>{3}</color>, invitee reward <color:#FFD479>{4}</color>.</color>'
+    referral-list-header: '<color:#79CBFF>Your invited players (<color:#FFD479>{0}</color> total, page <color:#FFD479>{1}</color>/<color:#FFD479>{2}</color>):</color>'
+    referral-list-page-out: '<color:#FF8585>Page <color:#FFD479>{0}</color> is out of range; the last page is <color:#FFD479>{1}</color>.</color>'
+    referral-list-reward-claimed: '<color:#83E6A3>claimed</color>'
+    referral-list-reward-locked: '<color:#FF8585>locked</color>'
+    referral-list-reward-ready: '<color:#D6E6F5>ready</color>'
+    referral-list-reward-unavailable: '<color:#FF8585>unavailable</color>'
+    referral-stats-player: '<color:#D6E6F5>Referral statistics for <color:#FFD479>{0}</color>: invitations <color:#FFD479>{1}</color>, rewards claimed <color:#FFD479>{2}</color>.</color>'
+    referral-stats-server: '<color:#D6E6F5>Referral statistics: <color:#FFD479>{0}</color> player(s), <color:#FFD479>{1}</color> invitation(s), <color:#FFD479>{2}</color> invitee reward(s) claimed, <color:#FFD479>{3}</color> inviter reward(s) claimed.</color>'
+    referral-stats-top: '<color:#D6E6F5>Top inviters: <color:#FFD479>{0}</color></color>'
+    referral-stats-top-empty: '<color:#D6E6F5>none</color>'
+    referral-stats-top-entry: '<color:#D6E6F5><color:#FFD479>{0}</color> (<color:#FFD479>{1}</color>)</color>'
+    referral-stats-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    referral-usage: '<color:#FFD479>Usage: <color:#79CBFF>{0}</color></color>'
+    player-only: '<color:#FF8585>This command can only be used by a player.</color>'
+    success: '<color:#83E6A3>Command executed successfully.</color>'
+    travel-back-unset: '<color:#FF8585>You have no previous location to return to.</color>'
+    travel-home-removed: '<color:#83E6A3>Home point has been removed.</color>'
+    travel-home-set: '<color:#83E6A3>Home point has been set.</color>'
+    travel-home-unset: '<color:#FF8585>You do not have a home point set.</color>'
+    travel-name-invalid: '<color:#FF8585>Invalid name. Use 1-32 letters, digits, underscores or dashes.</color>'
+    travel-spawn-removed: '<color:#83E6A3>Spawn point has been removed.</color>'
+    travel-spawn-set: '<color:#83E6A3>Spawn point has been set.</color>'
+    travel-spawn-unset: '<color:#FF8585>Spawn point is not set.</color>'
+    travel-tpa-accepted-target: '<color:#83E6A3>You accepted <color:#FFD479>{0}</color>''s teleport request.</color>'
+    travel-tpa-busy-sender: '<color:#FF8585>You already have an outstanding teleport request.</color>'
+    travel-tpa-busy-target: '<color:#FF8585><color:#FFD479>{0}</color> already has an outstanding teleport request.</color>'
+    travel-tpa-cancelled: '<color:#FF8585><color:#FFD479>{0}</color> cancelled their teleport request.</color>'
+    travel-tpa-cancelled-target: '<color:#FF8585>You cancelled your teleport request to <color:#FFD479>{0}</color>.</color>'
+    travel-tpa-denied: '<color:#FF8585><color:#FFD479>{0}</color> denied your teleport request.</color>'
+    travel-tpa-denied-target: '<color:#FF8585>You denied <color:#FFD479>{0}</color>''s teleport request.</color>'
+    travel-tpa-interrupted: '<color:#FF8585>Teleport cancelled.</color>'
+    travel-tpa-moved: '<color:#FF8585>Teleport cancelled because you moved.</color>'
+    travel-tpa-no-request: '<color:#FF8585>You have no pending teleport request.</color>'
+    travel-tpa-offline: '<color:#FF8585><color:#FFD479>{0}</color> is no longer online.</color>'
+    travel-tpa-received: '<color:#FFD479><color:#79CBFF>{0}</color> wants to teleport to you. Use /tpa accept or /tpa deny within <color:#79CBFF>{1}</color> seconds.</color>'
+    travel-tpa-self: '<color:#FF8585>You cannot send a teleport request to yourself.</color>'
+    travel-tpa-sent: '<color:#83E6A3>Teleport request sent to <color:#FFD479>{0}</color>.</color>'
+    travel-tpa-wait: '<color:#FFD479>Teleporting in <color:#79CBFF>{0}</color> second(s).</color>'
+    travel-tpa-wait-still: '<color:#FFD479>Teleporting in <color:#79CBFF>{0}</color> second(s). Stand still.</color>'
+    travel-homeother-unset: '<color:#FF8585><color:#FFD479>{0}</color> does not have a home point set.</color>'
+    travel-homeother-not-found: '<color:#FF8585><color:#FFD479>{0}</color> does not have home "<color:#FFD479>{1}</color>".</color>'
+    travel-homeother-removed: '<color:#83E6A3>Removed the home point of <color:#FFD479>{0}</color>.</color>'
+    travel-homeother-removed-named: '<color:#83E6A3>Removed home "<color:#FFD479>{1}</color>" of <color:#FFD479>{0}</color>.</color>'
+    travel-renamehome-success: '<color:#83E6A3>Home "<color:#FFD479>{0}</color>" has been renamed to "<color:#FFD479>{1}</color>".</color>'
+    travel-renamehome-exists: '<color:#FF8585>Home "<color:#FFD479>{0}</color>" already exists.</color>'
+    travel-warp-info: '<color:#D6E6F5>Warp "<color:#FFD479>{0}</color>" is at <color:#FFD479>{1}</color>, <color:#FFD479>{2}</color>, <color:#FFD479>{3}</color>.</color>'
+    travel-warp-list: '<color:#79CBFF>Available warps: <color:#FFD479>{0}</color></color>'
+    travel-warp-none: '<color:#FFD479>No warps are defined.</color>'
+    travel-warp-not-found: '<color:#FF8585>Warp "<color:#FFD479>{0}</color>" was not found.</color>'
+    travel-warp-removed: '<color:#83E6A3>Warp "<color:#FFD479>{0}</color>" has been removed.</color>'
+    travel-warp-set: '<color:#83E6A3>Warp "<color:#FFD479>{0}</color>" has been saved.</color>'
+    unknown: '<color:#FF8585>Unknown command ''<color:#FFD479>{0}</color>''.</color>'
+    world-no: '<color:#D6E6F5>no</color>'
+    world-restart-alert-cancel: '<color:#79CBFF>Server restart countdown cancelled by an administrator.</color>'
+    world-restart-alert-start: '<color:#79CBFF>Server restart scheduled in <color:#FFD479>{0}</color> second(s).</color>'
+    world-restart-alert-warning: '<color:#79CBFF>Server restart in <color:#FFD479>{0}</color> second(s).</color>'
+    world-restart-cancel: '<color:#83E6A3>Server restart countdown cancelled.</color>'
+    world-restart-disabled: '<color:#FF8585>Server restart is disabled. Configure an external supervisor, then enable restart.supervisor-enabled.</color>'
+    world-restart-idle: '<color:#FFD479>No restart countdown is active.</color>'
+    world-restart-invalid: '<color:#FF8585>Pass a whole number of seconds between 1 and 86400, or status/cancel.</color>'
+    world-restart-queued: '<color:#FFD479>Server restart queued. The world is shutting down for a graceful save.</color>'
+    world-restart-start: '<color:#FFD479>Server restart scheduled in <color:#79CBFF>{0}</color> second(s).</color>'
+    world-restart-status: '<color:#FFD479>Server restart in <color:#79CBFF>{0}</color> second(s).</color>'
+    world-restart-unavailable: '<color:#FF8585>The server world is not available, so the restart cannot be queued.</color>'
+    world-restart-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-thunder-console: '<color:#FF8585>Pass a player name when running this command from the console.</color>'
+    world-thunder-done: '<color:#83E6A3>Thunder triggered at the position of <color:#FFD479>{0}</color>.</color>'
+    world-thunder-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-time-invalid: '<color:#FF8585>Invalid time "<color:#FFD479>{0}</color>". Use strict 24-hour HH:mm, for example 09:30.</color>'
+    world-time-locked: '<color:#FF8585>The world clock was not changed. Avrix only allows setting the time while the server has no active connections; empty the server and try again.</color>'
+    world-time-report: '<color:#D6E6F5>World time is <color:#FFD479>{0}</color> on <color:#FFD479>{1}</color>/<color:#FFD479>{2}</color>/<color:#FFD479>{3}</color>.</color>'
+    world-time-set: '<color:#83E6A3>World clock set to <color:#FFD479>{0}</color>.</color>'
+    world-time-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-weather-forecast: '<color:#D6E6F5><color:#FFD479>{0}</color> forecast: temperature <color:#FFD479>{1}</color> to <color:#FFD479>{2}</color> C, storm <color:#FFD479>{3}</color>, snow <color:#FFD479>{4}</color>, fog <color:#FFD479>{5}</color>.</color>'
+    world-weather-now: '<color:#D6E6F5>Weather now: raining <color:#FFD479>{0}</color>, intensity <color:#FFD479>{1}</color>, wind <color:#FFD479>{2}</color> km/h, temperature <color:#FFD479>{3}</color> C.</color>'
+    world-weather-today: '<color:#D6E6F5>Today</color>'
+    world-weather-tomorrow: '<color:#D6E6F5>Tomorrow</color>'
+    world-weather-unavailable: '<color:#FF8585>The weather report is not available right now.</color>'
+    world-weather-usage: '<color:#FFD479>Usage: /<color:#79CBFF>{0}</color></color>'
+    world-yes: '<color:#D6E6F5>yes</color>'
+
+# Travel timings, retry counts and safety margins.
+# Default and named homes share the same limit (1..64). Example for VIPs:
+#     homes:
+#         default-limit: 1
+#         permission-limits:
+#             survivex.homes.vip: 3
+# The highest matching limit wins. Reducing the limit keeps existing homes.
+# /tpahere asks the other player to move. They use /tpa accept here or
+# /tpa deny; the sender can use /tpahere cancel. The warmup checks the
+# player being moved. Plain /tpa accept only accepts a normal /tpa request.
+travel:
+    homes:
+        default-limit: 1
+        permission-limits: {}
+    request-seconds: 60
+    # 0 = instant; 0..300 seconds after /tpa accept, independent of request expiry.
+    tpa-delay-seconds: 0
+    # Cancel the pending teleport during the delay when the moving player leaves the starting point.
+    tpa-cancel-on-move: true
+    attempts: 5
+    unstuck-delay: 5
+    zombie-radius: 16
+
+# Command defaults. Every permission may be replaced here;
+# permission: '' makes that command public.
+commands:
+    tpoffline:
+        enabled: true
+        aliases: [tpo]
+        help: "Teleports you to the last saved position of an offline player."
+        usage: '/tpoffline <player>'
+        permission: 'survivex.tpoffline'
+        cooldown-seconds: 0
+
+    tpr:
+        enabled: true
+        aliases: [tprandom, rtp, wild]
+        help: "Teleports you to a safe outdoor spot in a random town."
+        usage: '/tpr'
+        permission: 'survivex.tpr'
+        cooldown-seconds: 300
+
+    unstuck:
+        enabled: true
+        aliases: [stuck]
+        help: "Moves you to a nearby safe spot when you are stuck."
+        usage: '/unstuck'
+        permission: 'survivex.unstuck'
+        cooldown-seconds: 600
+
+    spawn:
+        enabled: true
+        aliases: [tsp, sp]
+        help: "Teleports you to the server spawn point."
+        usage: '/spawn'
+        permission: 'survivex.spawn'
+        cooldown-seconds: 10
+
+    setspawn:
+        enabled: true
+        aliases: [setspawnpoint, ssp]
+        help: "Sets the server spawn point at your current position."
+        usage: '/setspawn'
+        permission: 'survivex.setspawn'
+        cooldown-seconds: 0
+
+    delspawn:
+        enabled: true
+        aliases: [delspawnpoint, dsp]
+        help: "Removes the configured server spawn point."
+        usage: '/delspawn'
+        permission: 'survivex.delspawn'
+        cooldown-seconds: 0
+
+    back:
+        enabled: true
+        aliases: [tback, b]
+        help: "Teleports you back to your previous location."
+        usage: '/back'
+        permission: 'survivex.back'
+        cooldown-seconds: 10
+
+    home:
+        enabled: true
+        aliases: ['thome', 'h']
+        usage: '/home [name]'
+        help: 'Teleports you to your saved home point, or to a named home when specified.'
+        permission: 'survivex.home'
+        cooldown-seconds: 10
+
+    sethome:
+        enabled: true
+        aliases: ['sethomepoint', 'seth']
+        usage: '/sethome [name]'
+        help: 'Saves your current position as your home point, optionally under a name.'
+        permission: 'survivex.sethome'
+        cooldown-seconds: 0
+
+    delhome:
+        enabled: true
+        aliases: ['delhomepoint', 'dh']
+        usage: '/delhome [name]'
+        help: 'Removes your saved home point, or one of your named homes.'
+        permission: 'survivex.delhome'
+        cooldown-seconds: 0
+
+    homeother:
+        enabled: true
+        aliases: [ho]
+        help: 'Teleports you to a home saved by another account.'
+        usage: '/homeother <player> [name]'
+        permission: 'survivex.homeother'
+        cooldown-seconds: 0
+
+    renamehome:
+        enabled: true
+        aliases: [rh]
+        help: 'Renames one of your saved homes.'
+        usage: '/renamehome <old> <new>'
+        permission: 'survivex.renamehome'
+        cooldown-seconds: 0
+
+    delhomeother:
+        enabled: true
+        aliases: [dho]
+        help: 'Deletes a home saved by another account.'
+        usage: '/delhomeother <player> [name]'
+        permission: 'survivex.delhomeother'
+        cooldown-seconds: 0
+
+    warpinfo:
+        enabled: true
+        aliases: [wpi]
+        help: 'Shows the coordinates of a named warp.'
+        usage: '/warpinfo <name>'
+        permission: 'survivex.warpinfo'
+        cooldown-seconds: 0
+
+    warp:
+        enabled: true
+        aliases: [twarp, wp]
+        help: "Teleports you to a named warp or lists available warps."
+        usage: '/warp [list|name]'
+        permission: 'survivex.warp'
+        cooldown-seconds: 10
+
+    setwarp:
+        enabled: true
+        aliases: [addwarp, sw]
+        help: "Saves a named warp at your current position."
+        usage: '/setwarp <name>'
+        permission: 'survivex.setwarp'
+        cooldown-seconds: 0
+
+    delwarp:
+        enabled: true
+        aliases: [removewarp, dw]
+        help: "Removes a named warp."
+        usage: '/delwarp <name>'
+        permission: 'survivex.delwarp'
+        cooldown-seconds: 0
+
+    tpa:
+        enabled: true
+        aliases: ['call', 'tprequest']
+        usage: '/tpa <user>|accept [here]|deny|cancel'
+        help: 'Sends, accepts, denies or cancels a teleport request.'
+        permission: 'survivex.tpa'
+        cooldown-seconds: 0
+
+    role:
+        enabled: true
+        aliases: [roles]
+        help: "Manages roles, inheritance and player assignments."
+        usage: 'role list | info <role> | create <role> | delete <role> | give <player> <role> | temp <player> <role> <duration> | remove <player> | grant|revoke <role> <permission> | parent <role> add|remove <parent> | set <role> color|description|prefix|suffix <value> | meta <role> <key> [value]'
+        permission: 'survivex.role'
+        cooldown-seconds: 0
+
+    ban:
+        enabled: true
+        aliases: [permaban]
+        help: "Permanently bans a player from the server."
+        usage: 'ban <user> [reason]'
+        permission: 'survivex.ban'
+        cooldown-seconds: 0
+
+    tempban:
+        enabled: true
+        aliases: [tban]
+        help: "Temporarily bans a player for the given duration."
+        usage: 'tempban <user> <duration> [reason]'
+        permission: 'survivex.tempban'
+        cooldown-seconds: 0
+
+    unban:
+        enabled: true
+        aliases: [pardon]
+        help: "Lifts a temporary or permanent ban from a player."
+        usage: 'unban <user> [temp|permanent]'
+        permission: 'survivex.unban'
+        cooldown-seconds: 0
+
+    kick:
+        enabled: true
+        aliases: [eject]
+        help: "Kicks a player from the server with an optional reason."
+        usage: 'kick <user> [-r] [reason]'
+        permission: 'survivex.kick'
+        cooldown-seconds: 0
+
+    tempkick:
+        enabled: true
+        aliases: [tkick]
+        help: "Temporarily bans a player and disconnects them immediately."
+        usage: 'tempkick <user> <duration> [reason]'
+        permission: 'survivex.tempkick'
+        cooldown-seconds: 0
+
+    mutelist:
+        enabled: true
+        aliases: [ml]
+        usage: 'mutelist [page]'
+        help: 'Lists active voice restrictions by page.'
+        permission: 'survivex.mutelist'
+        cooldown-seconds: 0
+
+    gaglist:
+        enabled: true
+        aliases: [gl]
+        usage: 'gaglist [page]'
+        help: 'Lists active text chat restrictions by page.'
+        permission: 'survivex.gaglist'
+        cooldown-seconds: 0
+
+    # The permanent section of /banlist reads the banned role of the world whitelist, which the game
+    # ban command sets. Temporary bans from /tempban and /tempkick are not stored in the whitelist and
+    # the temporary moderation utility cannot enumerate them, so SurviveX keeps a small index of those
+    # bans and verifies every listed name before showing it. A temporary ban restored from a backup or
+    # applied outside SurviveX can therefore be missing from the list.
+    banlist:
+        enabled: true
+        aliases: [bl]
+        usage: 'banlist [page]'
+        help: 'Lists banned accounts in this world by page.'
+        permission: 'survivex.banlist'
+        cooldown-seconds: 0
+
+    mute:
+        enabled: true
+        aliases: [vmute]
+        help: "Mutes a player's voice chat, permanently or for a duration."
+        usage: 'mute <user> [duration|permanent] | status <user>'
+        permission: 'survivex.mute'
+        cooldown-seconds: 0
+
+    gag:
+        enabled: true
+        aliases: [gmute]
+        help: "Blocks a player's text chat, permanently or for a duration."
+        usage: 'gag <user> [duration|permanent] | status <user>'
+        permission: 'survivex.gag'
+        cooldown-seconds: 0
+
+    unmute:
+        enabled: true
+        aliases: [unvmute]
+        help: "Lifts a player's voice chat mute."
+        usage: 'unmute <user>'
+        permission: 'survivex.unmute'
+        cooldown-seconds: 0
+
+    ungag:
+        enabled: true
+        aliases: [ungmute]
+        help: "Lifts a player's text chat block."
+        usage: 'ungag <user>'
+        permission: 'survivex.ungag'
+        cooldown-seconds: 0
+
+    promo:
+        enabled: true
+        aliases: [redeem]
+        help: "Redeems a promotional code for a reward."
+        usage: '/promo <code>'
+        permission: 'survivex.promo'
+        cooldown-seconds: 0
+
+    createpromo:
+        enabled: true
+        aliases: [promocreate, addpromo, cpr]
+        help: "Creates a promotional code for /promo."
+        usage: '/createpromo <code> <kit|permission|event> <value> [uses=N] [per-account=N] [expires=7d] [duration=30d]'
+        permission: 'survivex.createpromo'
+        cooldown-seconds: 0
+
+    kit:
+        enabled: true
+        aliases: [kits, loadout]
+        help: "Claim a kit with /kit starter or list available kits with /kits."
+        usage: '/kit <id> | /kit [list] | /kit info <id> | /kit claim <id>'
+        permission: 'survivex.kit'
+        cooldown-seconds: 0
+
+    item:
+        enabled: true
+        aliases: [give, i]
+        help: "Gives a full item type to yourself or another player."
+        usage: '/item <fullType> [count] [player]'
+        permission: 'survivex.item'
+        cooldown-seconds: 0
+
+    clearinventory:
+        enabled: true
+        aliases: [ci, clearinv]
+        help: "Clears every top-level item from a player's inventory."
+        usage: '/clearinventory <player>'
+        permission: 'survivex.clearinventory'
+        cooldown-seconds: 0
+
+    repair:
+        enabled: true
+        aliases: [fix]
+        help: "Repairs damaged items in your hand, all items, or a player's items."
+        usage: '/repair [hand|all] [player]'
+        permission: 'survivex.repair'
+        cooldown-seconds: 0
+
+    feed:
+        enabled: true
+        aliases: [satiate]
+        help: "Resets the hunger of yourself or another player."
+        usage: '/feed [player]'
+        permission: 'survivex.feed'
+        cooldown-seconds: 0
+
+    heal:
+        enabled: true
+        aliases: []
+        help: "Heals the wounds of yourself or another player."
+        usage: '/heal [player]'
+        permission: 'survivex.heal'
+        cooldown-seconds: 0
+
+    infection:
+        enabled: true
+        aliases: []
+        help: 'Checks whether you or another player has the Knox infection.'
+        usage: '/infection [player]'
+        permission: 'survivex.infection'
+        cooldown-seconds: 0
+
+    cure:
+        enabled: true
+        aliases: []
+        help: 'Cures only the Knox infection of yourself or another player.'
+        usage: '/cure [player]'
+        permission: 'survivex.cure'
+        cooldown-seconds: 0
+
+    extinguish:
+        enabled: true
+        aliases: [douse]
+        help: "Puts out the fire on yourself or another player."
+        usage: '/extinguish [player]'
+        permission: 'survivex.extinguish'
+        cooldown-seconds: 0
+
+    burn:
+        enabled: true
+        aliases: [ignite]
+        help: "Sets a player on fire."
+        usage: '/burn <player>'
+        permission: 'survivex.burn'
+        cooldown-seconds: 0
+
+    kill:
+        enabled: true
+        aliases: [slay]
+        help: "Kills a player."
+        usage: '/kill <player>'
+        permission: 'survivex.kill'
+        cooldown-seconds: 0
+
+    suicide:
+        enabled: true
+        aliases: [respawnme]
+        help: "Ends the life of your own character."
+        usage: '/suicide'
+        permission: 'survivex.suicide'
+        cooldown-seconds: 0
+
+    broadcast:
+        enabled: true
+        aliases: [bc, announce]
+        help: "Sends a server-wide announcement."
+        usage: 'broadcast <message>'
+        permission: 'survivex.broadcast'
+        cooldown-seconds: 0
+
+    perm:
+        enabled: true
+        aliases: [perms]
+        help: "Lists, grants, revokes and checks personal permissions."
+        usage: 'perm list <account> | perm grant <account> <node> [duration] | perm revoke <account> <node> | perm check <online-player> <node>'
+        permission: 'survivex.perm'
+        cooldown-seconds: 0
+
+    whois:
+        enabled: true
+        aliases: [inspect]
+        help: "Shows role, ping and position details for a player."
+        usage: 'whois <user>'
+        permission: 'survivex.whois'
+        cooldown-seconds: 0
+
+    getpos:
+        enabled: true
+        aliases: [pos, coords]
+        help: "Shows coordinates for yourself or another player."
+        usage: 'getpos [user]'
+        permission: 'survivex.getpos'
+        cooldown-seconds: 0
+
+    ping:
+        enabled: true
+        aliases: [latency]
+        help: "Shows connection latency for yourself or another player."
+        usage: 'ping [user]'
+        permission: 'survivex.ping'
+        cooldown-seconds: 0
+
+    near:
+        enabled: true
+        aliases: [nearby]
+        help: "Lists visible players within the given radius."
+        usage: 'near [radius] [user]'
+        permission: 'survivex.near'
+        cooldown-seconds: 0
+
+    rules:
+        enabled: true
+        aliases: [rulebook]
+        help: "Displays the server rules message."
+        usage: 'rules'
+        permission: 'survivex.rules'
+        cooldown-seconds: 0
+
+    discord:
+        enabled: true
+        aliases: [dc]
+        help: "Displays the configured Discord invite."
+        usage: 'discord'
+        permission: 'survivex.discord'
+        cooldown-seconds: 0
+
+    ref:
+        enabled: true
+        aliases: [referral]
+        help: "Shows your referral code, links an inviter or claims a reward."
+        usage: 'ref [code|claim|list [page]|info]'
+        permission: 'survivex.ref'
+        cooldown-seconds: 0
+
+    refstats:
+        enabled: true
+        aliases: [invites, rs]
+        help: "Shows server or player referral statistics."
+        usage: 'refstats [player]'
+        permission: 'survivex.refstats'
+        cooldown-seconds: 0
+
+    report:
+        enabled: true
+        aliases: [complaint]
+        help: "Submits a report about a player."
+        usage: 'report <user> <reason>'
+        permission: 'survivex.report'
+        cooldown-seconds: 30
+
+    reports:
+        enabled: true
+        aliases: [complaints]
+        help: "Lists, shows or closes player reports."
+        usage: 'reports [list|show <id>|close <id>]'
+        permission: 'survivex.reports'
+        cooldown-seconds: 0
+
+    lastdeath:
+        enabled: true
+        aliases: [deathpos, ld]
+        help: "Shows where you last died."
+        usage: 'lastdeath'
+        permission: 'survivex.lastdeath'
+        cooldown-seconds: 0
+
+    pstats:
+        enabled: true
+        aliases: [playerstats, ps]
+        help: "Shows kills, deaths and total playtime for a player."
+        usage: 'pstats [player]'
+        permission: 'survivex.pstats'
+        cooldown-seconds: 0
+
+    top:
+        enabled: true
+        aliases: [leaderboard]
+        help: "Lists the highest ranked players for a statistic."
+        usage: 'top [zombies|kills|deaths|playtime|referrals]'
+        permission: 'survivex.top'
+        cooldown-seconds: 0
+
+    playtime:
+        enabled: true
+        aliases: [onlinehours, pt]
+        help: "Shows total playtime for yourself or another player."
+        usage: 'playtime [user]'
+        permission: 'survivex.playtime'
+        cooldown-seconds: 0
+
+    seen:
+        enabled: true
+        aliases: [lastseen]
+        help: "Shows when a player was last online."
+        usage: 'seen <user>'
+        permission: 'survivex.seen'
+        cooldown-seconds: 0
+
+    safehouse:
+        enabled: true
+        aliases: [sh, shelter]
+        help: "Shows your safehouse info or members."
+        usage: 'safehouse [info|members]'
+        permission: 'survivex.safehouse'
+        cooldown-seconds: 0
+
+    weather:
+        enabled: true
+        aliases: [forecast]
+        help: "Shows current weather or the forecast for today or tomorrow."
+        usage: 'weather [now|forecast [0|1]]'
+        permission: 'survivex.weather'
+        cooldown-seconds: 0
+
+    time:
+        enabled: true
+        aliases: [clock]
+        help: "Shows or sets the world clock."
+        usage: 'time [get|set <HH:mm>]'
+        permission: 'survivex.time'
+        cooldown-seconds: 0
+
+    thunder:
+        enabled: true
+        aliases: [rumble]
+        help: "Triggers thunder at your position or a player's position."
+        usage: 'thunder [user]'
+        permission: 'survivex.thunder'
+        cooldown-seconds: 0
+
+    restart:
+        enabled: true
+        aliases: [reboot]
+        help: "Schedules, cancels or reports a graceful server restart."
+        usage: 'restart [status|cancel|<seconds>]'
+        permission: 'survivex.restart'
+        cooldown-seconds: 0
+
+    homes:
+        enabled: true
+        aliases: ['myhomes', 'hs']
+        usage: '/homes'
+        help: 'Lists every home point you have saved.'
+        permission: 'survivex.homes'
+        cooldown-seconds: 0
+
+    shome:
+        enabled: true
+        aliases: ['safehome']
+        usage: '/shome'
+        help: 'Teleports you to your own safehouse.'
+        permission: 'survivex.shome'
+        cooldown-seconds: 10
+
+    tphere:
+        enabled: true
+        aliases: ['bring', 'tph']
+        usage: '/tphere <user>'
+        help: 'Teleports a player to your current position.'
+        permission: 'survivex.tphere'
+        cooldown-seconds: 0
+
+    tpahere:
+        enabled: true
+        aliases: ['callhere', 'tpah']
+        usage: '/tpahere <user>|cancel'
+        help: 'Requests a player to teleport to your current position.'
+        permission: 'survivex.tpahere'
+        cooldown-seconds: 0
+
+    warn:
+        enabled: true
+        aliases: ['warning']
+        usage: 'warn <user> <reason>'
+        help: 'Warns a player and records the warning.'
+        permission: 'survivex.warn'
+        cooldown-seconds: 0
+
+    unwarn:
+        enabled: true
+        aliases: ['delwarn']
+        usage: 'unwarn <id>'
+        help: 'Removes one recorded warning from a player.'
+        permission: 'survivex.unwarn'
+        cooldown-seconds: 0
+
+    warnings:
+        enabled: true
+        aliases: ['warns']
+        usage: 'warnings <user> [page]'
+        help: 'Lists the recorded warnings of a player.'
+        permission: 'survivex.warnings'
+        cooldown-seconds: 0
+
+    freeze:
+        enabled: true
+        aliases: ['frz']
+        usage: 'freeze <user> [duration|permanent|off]'
+        help: 'Freezes a player in place or releases them.'
+        permission: 'survivex.freeze'
+        cooldown-seconds: 0
+
+    setjail:
+        enabled: true
+        aliases: ['jailset']
+        usage: 'setjail [radius]'
+        help: 'Sets the jail location at your current position.'
+        permission: 'survivex.setjail'
+        cooldown-seconds: 0
+
+    jail:
+        enabled: true
+        aliases: ['sendjail']
+        usage: 'jail <user> [duration|permanent]'
+        help: 'Teleports a player to the jail location.'
+        permission: 'survivex.jail'
+        cooldown-seconds: 0
+
+    unjail:
+        enabled: true
+        aliases: ['releasejail']
+        usage: 'unjail <user>'
+        help: 'Releases a player from jail.'
+        permission: 'survivex.unjail'
+        cooldown-seconds: 0
+
+    createkit:
+        enabled: true
+        aliases: ['makekit', 'ck']
+        usage: '/createkit <name> [cooldown=SECONDS] [uses=COUNT] [permission=NODE]'
+        help: 'Creates a kit from the items in your inventory.'
+        permission: 'survivex.createkit'
+        cooldown-seconds: 0
+
+    delkit:
+        enabled: true
+        aliases: ['removekit', 'dk']
+        usage: '/delkit <name>'
+        help: 'Disables a kit, including its config.yml entry.'
+        permission: 'survivex.delkit'
+        cooldown-seconds: 0
+
+    resetkit:
+        enabled: true
+        aliases: ['clearkituses', 'rk']
+        usage: '/resetkit <player> <name>'
+        help: 'Resets a kit''s uses and cooldown for a player.'
+        permission: 'survivex.resetkit'
+        cooldown-seconds: 0
+
+    # /resetcooldowns <player> all clears every active Avrix command cooldown
+    # and every active kit claim delay of that player only.
+    # /resetcooldowns <player> kit [id] (or the current kit aliases such as kits
+    # and loadout) clears active kit claim delays; without an id it clears every kit.
+    # Kit uses, rows and max-uses stay unchanged; use /resetkit to clear them.
+    resetcooldowns:
+        enabled: true
+        aliases: ['resetcooldown', 'rcd']
+        usage: '/resetcooldowns <player> <all|kit [id]|command [subcommand]>'
+        help: 'Clears active command cooldowns and kit claim delays for one player.'
+        permission: 'survivex.resetcooldowns'
+        cooldown-seconds: 0
+
+    promos:
+        enabled: true
+        aliases: ['promolist']
+        usage: '/promos [page]'
+        help: 'Lists all promotional codes.'
+        permission: 'survivex.promos'
+        cooldown-seconds: 0
+
+    promoinfo:
+        enabled: true
+        aliases: ['codeinfo', 'pi']
+        usage: '/promoinfo <code>'
+        help: 'Shows details and usage of a promotional code.'
+        permission: 'survivex.promoinfo'
+        cooldown-seconds: 0
+
+    delpromo:
+        enabled: true
+        aliases: ['removepromo', 'dpr']
+        usage: '/delpromo <code>'
+        help: 'Disables a promotional code while keeping its redemption history.'
+        permission: 'survivex.delpromo'
+        cooldown-seconds: 0
+
+    promolog:
+        enabled: true
+        aliases: ['redemptions']
+        usage: '/promolog <code> [page]'
+        help: 'Shows the redemption history of a promotional code.'
+        permission: 'survivex.promolog'
+        cooldown-seconds: 0
+
+    rank:
+        enabled: true
+        aliases: ['ranks']
+        usage: 'rank [player]'
+        help: 'Shows the leaderboard ranks.'
+        permission: 'survivex.rank'
+        cooldown-seconds: 0
+
+    session:
+        enabled: true
+        aliases: ['mystats']
+        usage: 'session [player]'
+        help: 'Shows kills, deaths and time since the player connected.'
+        permission: 'survivex.session'
+        cooldown-seconds: 0
+
+    vehicle:
+        enabled: true
+        aliases: [veh]
+        usage: '/vehicle list [page] | models [search] [page] | spawn <model> [player] | info|repair|refuel|flip [id] | remove <id>'
+        help: 'Lists, inspects, spawns and manages loaded vehicles.'
+        permission: 'survivex.vehicle'
+        cooldown-seconds: 0
+
+    uptime:
+        enabled: true
+        aliases: ['up']
+        usage: 'uptime'
+        help: 'Shows how long the server has been running.'
+        permission: 'survivex.uptime'
+        cooldown-seconds: 0
+
+    performance:
+        enabled: true
+        aliases: ['perf']
+        usage: 'performance'
+        help: 'Shows JVM memory and CPU usage.'
+        permission: 'survivex.performance'
+        cooldown-seconds: 0
+
+    chunkinfo:
+        enabled: true
+        aliases: [chi]
+        usage: 'chunkinfo'
+        help: 'Shows the coordinates and contents of your loaded chunk.'
+        permission: 'survivex.chunkinfo'
+        cooldown-seconds: 0
+
+    worldinfo:
+        enabled: true
+        aliases: [wi]
+        usage: 'worldinfo'
+        help: 'Shows world age, time, utilities and current weather.'
+        permission: 'survivex.worldinfo'
+        cooldown-seconds: 0
+
+    day:
+        enabled: true
+        aliases: ['daytime']
+        usage: 'day'
+        help: 'Sets the world time to day when the server is empty.'
+        permission: 'survivex.day'
+        cooldown-seconds: 0
+
+    night:
+        enabled: true
+        aliases: ['nighttime']
+        usage: 'night'
+        help: 'Sets the world time to night when the server is empty.'
+        permission: 'survivex.night'
+        cooldown-seconds: 0
+
+    corpses:
+        enabled: true
+        aliases: []
+        usage: 'corpses <radius>'
+        help: 'Removes confirmed zombie corpses within a radius on your floor.'
+        permission: 'survivex.corpses'
+        cooldown-seconds: 0
+
+    cleanitems:
+        enabled: true
+        aliases: []
+        usage: 'cleanitems <radius>'
+        help: 'Removes loose ground items within a radius on your floor.'
+        permission: 'survivex.cleanitems'
+        cooldown-seconds: 0
+
+    countdown:
+        enabled: true
+        aliases: ['timer']
+        usage: 'countdown <seconds|cancel|status>'
+        help: 'Starts, stops or reports a server countdown.'
+        permission: 'survivex.countdown'
+        cooldown-seconds: 0
+
+    daily:
+        enabled: true
+        aliases: ['dailyreward']
+        usage: '/daily [info]'
+        help: 'Claims your daily reward and continues your streak.'
+        permission: 'survivex.daily'
+        cooldown-seconds: 0
+
+    mail:
+        enabled: true
+        aliases: ['inbox']
+        usage: '/mail [list [page]|read <id>|send <player> <message>|delete <id>]'
+        help: 'Sends, reads and deletes personal mail, including offline deliveries.'
+        permission: 'survivex.mail'
+        cooldown-seconds: 0
+
+    staff:
+        enabled: true
+        aliases: ['staffonline']
+        usage: 'staff'
+        help: 'Lists visible staff members who are online.'
+        permission: 'survivex.staff'
+        cooldown-seconds: 5
+
+    helpop:
+        enabled: true
+        aliases: ['staffhelp']
+        usage: 'helpop <text>'
+        help: 'Sends a help request to every online staff member.'
+        permission: 'survivex.helpop'
+        cooldown-seconds: 60
+
+    vote:
+        enabled: true
+        aliases: ['castvote']
+        usage: 'vote <yes|no>'
+        help: 'Casts your yes or no vote in the active poll.'
+        permission: 'survivex.vote'
+        cooldown-seconds: 5
+
+    poll:
+        enabled: true
+        aliases: ['voting']
+        usage: 'poll [start <seconds> <question>|cancel]'
+        help: 'Shows, starts or cancels the server poll.'
+        permission: 'survivex.poll'
+        cooldown-seconds: 0
+
+    backup:
+        enabled: true
+        aliases: ['worldbackup']
+        usage: 'backup [status|list]'
+        help: 'Creates a backup of the world and player progress.'
+        permission: 'survivex.backup'
+        cooldown-seconds: 0
+
+    resetchunk:
+        enabled: true
+        aliases: ['resetchunks']
+        usage: 'resetchunk [<x> <y> [<x2> <y2>]] | status | cancel'
+        help: 'Queues a map-only reset of one chunk or a rectangular group for the next start.'
+        permission: 'survivex.resetchunk'
+        cooldown-seconds: 0
+
+    restorechunk:
+        enabled: true
+        aliases: ['restorechunks']
+        usage: 'restorechunk <backup-id> [<x> <y> [<x2> <y2>]] | status | cancel'
+        help: 'Queues a map-only restore of one chunk or a rectangular group for the next start.'
+        permission: 'survivex.restorechunk'
+        cooldown-seconds: 0
+
+    wipe:
+        enabled: true
+        aliases: ['worldwipe']
+        usage: 'wipe schedule <ISO-8601-instant>|cancel|status'
+        help: 'Schedules or cancels a shutdown and full reset at the next boot.'
+        permission: 'survivex.wipe'
+        cooldown-seconds: 0
+
+    wipeinfo:
+        enabled: true
+        aliases: ['nextwipe']
+        usage: 'wipeinfo'
+        help: 'Shows the wipe schedule and status.'
+        permission: 'survivex.wipeinfo'
+        cooldown-seconds: 0
+
+    sx:
+        enabled: true
+        aliases: ['survivex']
+        usage: '/sx [info|commands|reload]'
+        help: 'Shows SurviveX info or commands, or reloads messages and commands.'
+        permission: 'survivex.sx'
+        cooldown-seconds: 0
+
+# Text-only custom commands. Replace the empty mapping below with one block per
+# command: the key is the command name and text is the only required setting.
+# Text supports Avrix tags and YAML multiline blocks. An omitted permission
+# defaults to survivex.<name>; use '' to make the command public.
+# Copy-ready example:
+# custom-commands:
+#     website:
+#         enabled: true
+#         aliases: [site]
+#         help: 'Shows the server website.'
+#         usage: '/website'
+#         permission: 'survivex.website'
+#         cooldown-seconds: 5
+#         text: |-
+#             <green>Server website</green>
+#             https://example.com
+custom-commands: {}
+
+# Maximum duration for temporary sanctions and movement limits in tiles.
+# /setjail [radius] saves the player's position and radius for this world.
+# /freeze <player> off lifts a freeze. /unjail <player> returns the player
+# to their previous location, on reconnect if they are offline.
+moderation:
+    freeze-radius: 1.0
+    jail-radius: 8.0
+    warnings-per-page: 10
+    max-duration: '30d'
+
+# Promotional codes for /promo. Keys are case-insensitive codes; /promo matches
+# them after trimming and lowercasing, while the published event keeps the key
+# spelling. Copy a block and change its key to add a code. Every successful
+# redemption publishes SurviveX_PromoRedeemed(IsoPlayer player, String code); a
+# per-code event with a different name is published in addition. The other five
+# built-in reward event names are reserved and cannot be used as promo events. Reward is
+# optional: a code without one is event-only and is consumed only when its own
+# event has at least one listener. max-uses defaults to 0 (unlimited), and
+# max-uses-per-account defaults to 1. To add codes, replace "promo-codes: {}"
+# below with "promo-codes:" and indent the copied example block:
+#   WELCOME-2026:
+#       reward:
+#           kit: starter
+#       max-uses: 0  # 0 means unlimited redemptions.
+#       max-uses-per-account: 1
+#   VIP-30D:
+#       reward:
+#           permission: 'survivex.kit.vip'
+#           duration-seconds: 2592000  # 30 days.
+#       max-uses: 100
+#       max-uses-per-account: 1
+#   EVENT-ONLY:
+#       max-uses: 10
+#       max-uses-per-account: 1
+#       event: SurviveX_PromoRedeemed
+#       available-from: '2026-01-01T00:00:00Z'
+#       available-until: '2027-01-01T00:00:00Z'  # Exclusive end.
+#
+# Codes can also be created at runtime from console, RCON or by a player with
+# survivex.createpromo:
+#   /createpromo <code> <kit|permission|event> <value> [uses=N] [per-account=N] [expires=7d] [duration=30d]
+# Durations accept s, m, h, d or w. uses=0 means unlimited and per-account
+# defaults to 1. expires is the code lifetime counted from creation; duration
+# applies only to a permission grant. Omit expires or duration to keep the code
+# or grant permanent. Examples:
+#   /createpromo WELCOME kit starter uses=0 per-account=1 expires=7d
+#   /createpromo VIP-30D permission survivex.kit.vip per-account=1 duration=30d
+#   /createpromo EVENT event SurviveX_PromoRedeemed uses=10 expires=7d
+# Runtime creation writes only to the world database, never to this file, and
+# refuses codes already declared here. Administrators may grant any permission
+# node, so give survivex.createpromo only to trusted staff.
+# /delpromo disables either type of code for this world and keeps its ID
+# reserved. /promoinfo and /promolog remain available for disabled codes.
+# A seasonal wipe clears redemption limits and history, but keeps disabled IDs.
+promo-codes: {}
+
+# Reset at local midnight in this IANA time zone (e.g. Europe/Moscow).
+# Consecutive claims cycle through the days up to the largest key. Missing
+# days use day 1. Skipping a day restarts the streak. Each reward is a kit
+# or a permission with an optional duration-seconds, as in promo-codes.
+daily:
+    timezone: 'UTC'
+    rewards:
+        '1':
+            kit: starter
+        '7':
+            kit: vip
+
+# Kit definitions. Copy a block below and give the copy a new key to add a kit.
+# The key is the lowercase kit id used by /kit; /kit starter claims that kit
+# directly and /kits shows the status of each available kit.
+# /createkit records the types and counts of top-level inventory items in the
+# world database. It leaves the items in place and skips container contents.
+# /delkit can hide a YAML kit for this world. /resetkit <player> <name> clears
+# the player's usage limit and wait for that kit.
+kits:
+    starter:
+        permission: ''  # No extra permission beyond the command.
+        cooldown-seconds: 300
+        max-uses: 0  # 0 means unlimited.
+        items:
+            Base.Apple: 3
+            Base.WaterBottle: 2
+            Base.Bandage: 2
+
+    vip:
+        permission: 'survivex.kit.vip'
+        cooldown-seconds: 600
+        max-uses: 10  # 0 means unlimited.
+        items:
+            Base.Axe: 1
+            Base.Apple: 5
+            Base.Bandage: 3
+
+# Limits for /item.
+inventory:
+    max-count: 100
+
+# Referral rewards. /ref shows the personal code, /ref <code> links an inviter
+# within the first bind-minutes of playtime, and /ref claim grants one available
+# reward per call after the invited player has reward-minutes of total playtime.
+# A reward with only a permission and no kit is allowed.
+referrals:
+    bind-minutes: 30
+    reward-minutes: 60
+    inviter-reward:
+        kit: starter
+    invitee-reward:
+        kit: starter
+
+# Reward events. These Avrix events are always published after a successful
+# claim; there are no toggles or configurable names. The names are fixed, with
+# these signatures:
+#   SurviveX_KitClaimed(IsoPlayer player, String kitId, int count)
+#   SurviveX_DailyClaimed(IsoPlayer player, int day, String type, String value, int durationSeconds)
+#   SurviveX_ReferralBound(IsoPlayer player, String inviter, String invitee, String code)
+#   SurviveX_ReferralInviterClaimed(IsoPlayer player, String inviter, String invitee,
+#       String type, String value, int durationSeconds)
+#   SurviveX_ReferralInviteeClaimed(IsoPlayer player, String inviter, String invitee,
+#       String type, String value, int durationSeconds)
+# SurviveX_KitClaimed is published only for a direct /kit claim after full
+# delivery, and count is the total number of delivered items. day is the streak
+# day of the daily claim. type is 'kit' or 'permission'; value is the kit id or
+# permission node; durationSeconds is 0 for kits and permanent permissions.
+# Account logins are normalized, and the referral code is upper-cased. The player
+# is the receiving account, or the account entering the code for referral-bound.
+# The per-code promotion events under promo-codes are configured separately.
+
+# Radius limits for /near.
+near:
+    default: 15
+    max: 50
+
+# Restart countdown defaults.
+restart:
+    supervisor-enabled: false
+    delay-seconds: 60
+
+# Hours (0..23) used by /day and /night. Both require survivex.time.set
+# and an empty server, like /time set.
+world:
+    day-hour: 8
+    night-hour: 22
+
+# Inclusive area limit for /resetchunk and /restorechunk (1..256).
+chunks:
+    max-count: 64
+
+# Minimum time between scheduling a wipe and the graceful shutdown.
+wipe:
+    minimum-lead-seconds: 60
