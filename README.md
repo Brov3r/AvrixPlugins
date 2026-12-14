@@ -4,7 +4,7 @@
 
 <p align="center">
     <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.7.0-red">
-    <img alt="Project Zomboid" src="https://img.shields.io/badge/Project_Zomboid-42.22.2-blue">
+    <img alt="Project Zomboid" src="https://img.shields.io/badge/Project_Zomboid-42.23.0-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Gradle" src="https://img.shields.io/badge/Gradle-9.9.3-02303A">
     <img alt="CodeQL" src="https://img.shields.io/github/actions/workflow/status/Brov3r/AvrixPlugins/codeql.yml?label=CodeQL">

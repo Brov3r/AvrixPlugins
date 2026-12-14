@@ -3,7 +3,7 @@
 </div>
 
 <p align="center">
-    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.22+-blue">
+    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.23+-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Environment" src="https://img.shields.io/badge/Environment-both-green">
     <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.6+-red">
