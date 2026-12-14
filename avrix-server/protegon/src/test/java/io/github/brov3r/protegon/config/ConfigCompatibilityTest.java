@@ -122,6 +122,24 @@ class ConfigCompatibilityTest {
         assertThat(packetRateGuard.node("overrides", "ChatMessageFromPlayer").getInt(0))
                 .as("packetRateGuard.overrides.ChatMessageFromPlayer default")
                 .isEqualTo(8);
+        assertThat(packetRateGuard.node("overrides", "InventoryRequestItem").getInt(0))
+                .as("packetRateGuard.overrides.InventoryRequestItem default")
+                .isEqualTo(10);
+        assertThat(packetRateGuard.node("overrides", "InventoryRemoveItem").getInt(0))
+                .as("packetRateGuard.overrides.InventoryRemoveItem default")
+                .isEqualTo(10);
+        assertThat(packetRateGuard.node("overrides", "InventoryUpdateItem").getInt(0))
+                .as("packetRateGuard.overrides.InventoryUpdateItem default")
+                .isEqualTo(10);
+        assertThat(packetRateGuard.node("overrides", "InvMngReqItem").virtual())
+                .as("legacy packetRateGuard.overrides.InvMngReqItem")
+                .isTrue();
+        assertThat(packetRateGuard.node("overrides", "InvMngRemoveItem").virtual())
+                .as("legacy packetRateGuard.overrides.InvMngRemoveItem")
+                .isTrue();
+        assertThat(packetRateGuard.node("overrides", "InvMngUpdateItem").virtual())
+                .as("legacy packetRateGuard.overrides.InvMngUpdateItem")
+                .isTrue();
 
         CommentedConfigurationNode joinPrivacyGuard = root.node("joinPrivacyGuard");
         assertThat(joinPrivacyGuard.node("isEnable").getBoolean(false))

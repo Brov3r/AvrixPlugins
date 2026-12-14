@@ -363,7 +363,8 @@ combatGuard:
 #                             #
 ###############################
 # Applies a server-side token-bucket rate limit to incoming packets.
-# Vanilla's own per-type check only logs excess packets; this policy can drop them.
+# Complements vanilla's per-type packet checks with global and per-type limits that can
+# also drop excess packets.
 packetRateGuard:
   # Enable or disable this check.
   isEnable: true
@@ -390,6 +391,8 @@ packetRateGuard:
   violationWindowSeconds: 10
   # Per-packet-type limits. Each type also consumes the global bucket.
   # A type bucket accepts a burst equal to its per-second value.
+  # Legacy keys InvMngReqItem, InvMngRemoveItem and InvMngUpdateItem are still accepted
+  # as aliases; an explicit current key takes priority over its legacy alias.
   overrides:
     ChatMessageFromPlayer: 8
     ClientCommand: 20
@@ -402,9 +405,9 @@ packetRateGuard:
     WorldMap: 8
     SyncIsoObject: 30
     ChunkObjectStateRequest: 15
-    InvMngReqItem: 10
-    InvMngRemoveItem: 10
-    InvMngUpdateItem: 10
+    InventoryRequestItem: 10
+    InventoryRemoveItem: 10
+    InventoryUpdateItem: 10
     PlayerInventory: 5
 
 ###############################
@@ -419,8 +422,8 @@ joinPrivacyGuard:
   isEnable: true
   # Do not send ConnectedPlayer (coordinates, role, SteamID, XP, visuals, equipment)
   # for players that are outside the receiving connection's relevance area.
-  # The player's own packet is always sent. ExtraInfo is only sent to connections
-  # that received the profile, and identical login broadcasts are deduplicated.
+  # The player's own packet is always sent. ExtraInfo and PlayerRole are only sent to
+  # connections that received the profile, and identical login broadcasts are deduplicated.
   # Privileged connections can bypass the filter with allowPrivileged.
   filterConnectedPlayers: true
   # Suppress VehicleRemove answers for flag-16384 VehicleRequest packets when the

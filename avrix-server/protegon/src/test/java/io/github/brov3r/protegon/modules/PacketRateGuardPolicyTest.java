@@ -235,6 +235,25 @@ class PacketRateGuardPolicyTest {
     }
 
     @Test
+    void backwardsArrivalTimestampsDoNotRefillTheBucket() {
+        PacketRateGuardPolicy<String> policy = new PacketRateGuardPolicy<>(
+                1.0d, 1.0d, true, 5, 10, Map.of());
+
+        assertThat(policy.evaluate("connection", "Chat", 1_000L, false))
+                .as("initial token")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+        assertThat(policy.evaluate("connection", "Chat", 900L, false))
+                .as("an older arrival timestamp does not refill the bucket")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
+        assertThat(policy.evaluate("connection", "Chat", 1_000L, false))
+                .as("returning to the previous timestamp still does not refill")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.DROP);
+        assertThat(policy.evaluate("connection", "Chat", 2_000L, false))
+                .as("a later timestamp refills one token")
+                .isEqualTo(PacketRateGuardPolicy.Outcome.ALLOW);
+    }
+
+    @Test
     void loggingIsRateLimitedPerKey() {
         PacketRateGuardPolicy<String> policy = new PacketRateGuardPolicy<>(
                 1.0d, 1.0d, true, 5, 10, Map.of());

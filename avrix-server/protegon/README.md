@@ -3,11 +3,11 @@
 </div>
 
 <p align="center">
-    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.22+-blue">
+    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.23+-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Environment" src="https://img.shields.io/badge/Environment-server-green">
     <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.6+-red">
-    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.6+-purple">
+    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.7.1+-purple">
 </p>
 
 **Protegon** is a server-side anti-cheat plugin for Project Zomboid dedicated servers, built as an Avrix plugin.
@@ -15,8 +15,8 @@
 ## 🚀 Quick Start
 
 1. Install the [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6.0+` into the dedicated server root.
-2. Download [Avrix API](https://github.com/Brov3r/AvrixPlugins/releases) `1.6.0+` and
-   [Protegon](https://github.com/Brov3r/AvrixPlugins/releases) `2.2.0`, then place both JARs into `plugins/`.
+2. Download [Avrix API](https://github.com/Brov3r/AvrixPlugins/releases) `1.7.1+` and
+   [Protegon](https://github.com/Brov3r/AvrixPlugins/releases) `2.2.1`, then place both JARs into `plugins/`.
 3. Start the server through the loader, shut it down, and edit `plugins/protegon/config.yml`.
 4. Start the server again.
 
@@ -70,7 +70,7 @@ From the monorepo root:
 .\gradlew.bat :avrix-server:protegon:build
 ```
 
-The result is `avrix-server/protegon/build/libs/protegon-2.2.0.jar`. Avrix Loader is resolved from JitPack
+The result is `avrix-server/protegon/build/libs/protegon-2.2.1.jar`. Avrix Loader is resolved from JitPack
 (`2.7.0`), Avrix API comes from the local `:avrix-both:avrix-api` project, and the Project Zomboid game JAR is
 taken from the root `libs/` directory; all three are declared `compileOnly`.
 

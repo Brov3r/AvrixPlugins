@@ -17,8 +17,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies that the extra-info wrappers invoke the original method with the arity of the
- * wrapped overload.
+ * Verifies that the privacy wrappers invoke the original method with the arity of the
+ * wrapped operation.
  */
 class ConnectedPrivacyMixinTest {
     private static final String OPERATION_OWNER =
@@ -26,17 +26,34 @@ class ConnectedPrivacyMixinTest {
     private static final String CALL_NAME = "call";
 
     @Test
-    void twoArgumentWrapperCallsOriginalWithTwoArguments() throws Exception {
-        assertFallbackArity("protegon$filterExtraInfo", 2);
+    void connectedWrapperCallsOriginalWithThreeArguments() throws IOException {
+        assertFallbackArity(ConnectedPrivacyMixin.class, "protegon$filterConnected", 3, 3);
     }
 
     @Test
-    void forcedWrapperCallsOriginalWithThreeArguments() throws Exception {
-        assertFallbackArity("protegon$filterForcedExtraInfo", 3);
+    void roleChangeWrapperCallsOriginalWithTwoArguments() throws IOException {
+        assertFallbackArity(ConnectedPrivacyMixin.class, "protegon$filterRoleBroadcast", 2, 1);
     }
 
-    private static void assertFallbackArity(String methodName, int expectedArity) throws IOException {
-        ClassModel model = ClassFile.of().parse(readClassBytes());
+    @Test
+    void roleBroadcastWrapperCallsOriginalWithTwoArguments() throws IOException {
+        assertFallbackArity(PlayerRoleBroadcastPrivacyMixin.class,
+                "protegon$filterPlayerRoleBroadcast", 2, 1);
+    }
+
+    @Test
+    void extraInfoBroadcastWrapperCallsOriginalWithTwoArguments() throws IOException {
+        assertFallbackArity(ExtraInfoBroadcastPrivacyMixin.class,
+                "protegon$filterExtraInfoBroadcast", 2, 1);
+    }
+
+    private static void assertFallbackArity(
+            Class<?> mixinClass,
+            String methodName,
+            int expectedArity,
+            int expectedCalls
+    ) throws IOException {
+        ClassModel model = ClassFile.of().parse(readClassBytes(mixinClass));
         MethodModel method = model.methods().stream()
                 .filter(candidate -> candidate.methodName().stringValue().equals(methodName))
                 .findFirst()
@@ -61,7 +78,7 @@ class ConnectedPrivacyMixinTest {
 
         assertThat(calls)
                 .as("Operation.call invocations in %s", methodName)
-                .isEqualTo(1);
+                .isEqualTo(expectedCalls);
     }
 
     private static int arraySizeBefore(List<CodeElement> elements, int callIndex) {
@@ -79,11 +96,11 @@ class ConnectedPrivacyMixinTest {
         throw new AssertionError("Cannot find the varargs array size before Operation.call");
     }
 
-    private static byte[] readClassBytes() throws IOException {
-        try (InputStream input = ConnectedPrivacyMixin.class
-                .getResourceAsStream("ConnectedPrivacyMixin.class")) {
+    private static byte[] readClassBytes(Class<?> mixinClass) throws IOException {
+        try (InputStream input = mixinClass
+                .getResourceAsStream(mixinClass.getSimpleName() + ".class")) {
             assertThat(input)
-                    .as("compiled mixin class resource")
+                    .as("compiled mixin class resource for %s", mixinClass.getSimpleName())
                     .isNotNull();
             return input.readAllBytes();
         }

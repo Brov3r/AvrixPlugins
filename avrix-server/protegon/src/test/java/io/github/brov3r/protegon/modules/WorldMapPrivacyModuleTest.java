@@ -80,7 +80,7 @@ class WorldMapPrivacyModuleTest {
         WorldMapTextSymbol visible = new WorldMapTextSymbol();
         visible.setLayerID("visible-layer");
 
-        SymbolSaveData saveData = new SymbolSaveData(251, 2);
+        SymbolSaveData saveData = new SymbolSaveData(253, 2);
         ByteBuffer buffer = ByteBuffer.allocate(256);
         WorldMapPrivacyModule.writeFontTable(buffer, saveData, Arrays.asList(visible, null));
         buffer.flip();

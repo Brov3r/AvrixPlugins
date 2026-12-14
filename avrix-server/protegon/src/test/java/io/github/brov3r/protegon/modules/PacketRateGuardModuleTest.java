@@ -2,6 +2,7 @@ package io.github.brov3r.protegon.modules;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,6 +56,59 @@ class PacketRateGuardModuleTest {
         assertThat(PacketRateGuardModule.shouldCancel(null, null))
                 .as("no connection or packet type")
                 .isFalse();
+        assertThat(PacketRateGuardModule.shouldCancel(null, null, 0L))
+                .as("arrival-time overload also fails open")
+                .isFalse();
+    }
+
+    @Test
+    void legacyOverrideKeysAreMappedToCurrentPacketNames() {
+        Map<String, Integer> resolved = PacketRateGuardModule.resolveOverrides(Map.of(
+                "InvMngReqItem", 7,
+                "InvMngRemoveItem", 8,
+                "InvMngUpdateItem", 9
+        ));
+
+        assertThat(resolved)
+                .containsEntry("InventoryRequestItem", 7)
+                .containsEntry("InventoryRemoveItem", 8)
+                .containsEntry("InventoryUpdateItem", 9)
+                .doesNotContainKeys("InvMngReqItem", "InvMngRemoveItem", "InvMngUpdateItem");
+    }
+
+    @Test
+    void explicitCurrentOverrideKeyWinsOverLegacyAlias() {
+        Map<String, Integer> resolved = PacketRateGuardModule.resolveOverrides(Map.of(
+                "InvMngReqItem", 7,
+                "InventoryRequestItem", 12,
+                "InvMngUpdateItem", 9
+        ));
+
+        assertThat(resolved)
+                .containsEntry("InventoryRequestItem", 12)
+                .containsEntry("InventoryUpdateItem", 9);
+    }
+
+    @Test
+    void explicitNonPositiveCurrentKeySuppressesLegacyAlias() {
+        Map<String, Integer> resolved = PacketRateGuardModule.resolveOverrides(Map.of(
+                "InvMngReqItem", 7,
+                "InventoryRequestItem", 0
+        ));
+
+        assertThat(resolved)
+                .as("the legacy alias is not used when the current key is present")
+                .doesNotContainKey("InventoryRequestItem");
+    }
+
+    @Test
+    void arrivalTimeFloorNeverMovesBackwards() {
+        assertThat(PacketRateGuardModule.monotonicArrivalTime(2_000L, 1_500L))
+                .as("out-of-order packet arrival is clamped to the previous timestamp")
+                .isEqualTo(2_000L);
+        assertThat(PacketRateGuardModule.monotonicArrivalTime(2_000L, 2_500L))
+                .as("newer arrival time is kept")
+                .isEqualTo(2_500L);
     }
 
     @Test

@@ -11,8 +11,8 @@ contacts:
   - "https://github.com/brov3r/"
 dependencies:
   avrix-loader: ">=2.6.0"
-  avrix-api: ">=1.6.0"
-  project-zomboid: ">=42.22"
+  avrix-api: ">=1.7.1"
+  project-zomboid: ">=42.23"
 entrypoints:
   main:
     - "io.github.brov3r.protegon.Main"
@@ -26,6 +26,7 @@ mixins:
     - "io.github.brov3r.protegon.mixins.CombatGuardMixin"
     - "io.github.brov3r.protegon.mixins.ConnectedPrivacyMixin"
     - "io.github.brov3r.protegon.mixins.CreatePlayerGuardMixin"
+    - "io.github.brov3r.protegon.mixins.ExtraInfoBroadcastPrivacyMixin"
     - "io.github.brov3r.protegon.mixins.FactionCreateGuardMixin"
     - "io.github.brov3r.protegon.mixins.GameServerMixin"
     - "io.github.brov3r.protegon.mixins.ItemStatsGuardMixin"
@@ -33,6 +34,7 @@ mixins:
     - "io.github.brov3r.protegon.mixins.ItemTransactionGuardMixin"
     - "io.github.brov3r.protegon.mixins.MetaDataPrivacyMixin"
     - "io.github.brov3r.protegon.mixins.PacketRateGuardMixin"
+    - "io.github.brov3r.protegon.mixins.PlayerRoleBroadcastPrivacyMixin"
     - "io.github.brov3r.protegon.mixins.RequestItemsGuardMixin"
     - "io.github.brov3r.protegon.mixins.SafeHousePrivacyMixin"
     - "io.github.brov3r.protegon.mixins.SafehouseAcceptPrivacyMixin"

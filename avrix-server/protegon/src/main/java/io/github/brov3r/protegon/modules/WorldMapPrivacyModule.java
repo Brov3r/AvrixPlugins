@@ -53,7 +53,7 @@ public class WorldMapPrivacyModule extends Module {
     private static final String CONFIG_SECTION = "worldMapPrivacy";
     private static final String ADMIN_ROLE = "admin";
     private static final String OBSERVER_ROLE = "observer";
-    private static final int SAVE_WORLD_VERSION = 251;
+    private static final int SAVE_WORLD_VERSION = 253;
     private static final int SAVE_SYMBOLS_VERSION = 2;
     private static final int REMOVAL_PACKET_SIZE = 8;
     private static final int ADD_PACKET_SIZE = 64 * 1024;

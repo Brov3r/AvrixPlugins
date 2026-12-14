@@ -12,6 +12,8 @@ import zombie.core.raknet.UdpConnection;
 import zombie.core.raknet.UdpEngine;
 import zombie.network.GameServer;
 import zombie.network.IConnection;
+import zombie.network.PacketTypes;
+import zombie.network.packets.INetworkPacket;
 import zombie.vehicles.BaseVehicle;
 
 import java.util.ArrayList;
@@ -178,6 +180,76 @@ public class JoinPrivacyGuardModule extends Module {
             return null;
         }
 
+        return stateRecipients(module, player, connection, true, extraInfoSignature(player, forced));
+    }
+
+    /**
+     * Returns the {@code PlayerRole} recipients when the module filters them.
+     *
+     * <p>Only connections that already received the player's profile and the player's own
+     * connection are eligible. Role changes are not deduplicated because vanilla sends
+     * them only when the role changes.</p>
+     *
+     * @param player     announced player
+     * @param connection connection named by the vanilla call, or {@code null}
+     * @return recipients, or {@code null} when vanilla must broadcast unchanged
+     */
+    public static List<UdpConnection> playerRoleRecipients(
+            IsoPlayer player,
+            UdpConnection connection
+    ) {
+        JoinPrivacyGuardModule module = active;
+        if (module == null || player == null || !module.isEnabled()) {
+            return null;
+        }
+
+        return stateRecipients(module, player, connection, false, 0);
+    }
+
+    /**
+     * Replaces a vanilla player-state broadcast with delivery to allowed viewers.
+     *
+     * <p>Applies only to {@code ExtraInfo} and {@code PlayerRole} broadcasts whose first
+     * value is an {@link IsoPlayer}. The replacement preserves vanilla packet arguments
+     * and sends to the player's own connection plus connections that already received the
+     * player profile.</p>
+     *
+     * @param packetType native packet type being broadcast
+     * @param values     vanilla packet arguments
+     * @return {@code true} when the broadcast was handled and vanilla must be skipped
+     */
+    public static boolean dispatchPlayerStateBroadcast(
+            PacketTypes.PacketType packetType,
+            Object[] values
+    ) {
+        if (packetType != PacketTypes.PacketType.ExtraInfo
+                && packetType != PacketTypes.PacketType.PlayerRole) {
+            return false;
+        }
+        if (values == null || values.length == 0 || !(values[0] instanceof IsoPlayer player)) {
+            return false;
+        }
+
+        List<UdpConnection> recipients = packetType == PacketTypes.PacketType.PlayerRole
+                ? playerRoleRecipients(player, null)
+                : extraInfoRecipients(player, null, false);
+        if (recipients == null) {
+            return false;
+        }
+
+        for (UdpConnection target : recipients) {
+            INetworkPacket.send(target, packetType, values);
+        }
+        return true;
+    }
+
+    private static List<UdpConnection> stateRecipients(
+            JoinPrivacyGuardModule module,
+            IsoPlayer player,
+            UdpConnection connection,
+            boolean deduplicate,
+            int signature
+    ) {
         JoinPrivacyGuardPolicy current = module.policy;
         if (current == null || !current.isFilterConnectedPlayers()) {
             return null;
@@ -192,7 +264,6 @@ public class JoinPrivacyGuardModule extends Module {
             List<UdpConnection> recipients = new ArrayList<>();
             long now = System.currentTimeMillis();
             short playerId = player.getOnlineID();
-            int signature = extraInfoSignature(player, forced);
             for (UdpConnection target : engine.connections) {
                 if (target == null || !target.isFullyConnected()) {
                     continue;
@@ -200,13 +271,13 @@ public class JoinPrivacyGuardModule extends Module {
                 if (!target.hasPlayer(player) && !current.isKnownPlayer(target, playerId)) {
                     continue;
                 }
-                if (current.acceptExtraInfo(target, playerId, signature, now)) {
+                if (!deduplicate || current.acceptExtraInfo(target, playerId, signature, now)) {
                     recipients.add(target);
                 }
             }
             return recipients;
         } catch (RuntimeException exception) {
-            LOGGER.warn("Join privacy extra info filter failed for '{}'; using the vanilla broadcast",
+            LOGGER.warn("Join privacy player-state filter failed for '{}'; using the vanilla broadcast",
                     safeUserName(connection), exception);
             return null;
         }

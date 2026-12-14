@@ -16,16 +16,19 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /**
  * Enforces a server-side token-bucket limit on incoming packets.
  *
- * <p>Vanilla tracks a per-type packet rate but only logs the result. This policy applies a
+ * <p>Vanilla enforces its own per-type packet limits; this policy complements them with a
  * global bucket per connection plus optional per-type buckets. Excess packets are dropped
  * when configured, violations are counted in a sliding window, and repeated violations can
- * escalate to the configured kick or ban. Login, loading, checksum, and time-sync packets
- * are never blocked.</p>
+ * escalate to the configured kick or ban. Buckets advance using the packet arrival
+ * timestamp supplied by the game, clamped per connection to a non-decreasing value, so a
+ * delayed game tick does not make earlier packets look like an instantaneous burst. Login,
+ * loading, checksum, and time-sync packets are never blocked.</p>
  */
 public class PacketRateGuardModule extends Module {
     private static final Logger LOGGER = LoggerFactory.getLogger(PacketRateGuardModule.class);
@@ -38,6 +41,11 @@ public class PacketRateGuardModule extends Module {
     private static final long EXEMPTION_CACHE_MILLIS = 1000L;
     private static final String MODULE_BYPASS_PERMISSION =
             PermissionUtils.moduleBypassPermission(CONFIG_SECTION);
+    private static final Map<String, String> OVERRIDE_ALIASES = Map.of(
+            "InvMngReqItem", "InventoryRequestItem",
+            "InvMngRemoveItem", "InventoryRemoveItem",
+            "InvMngUpdateItem", "InventoryUpdateItem"
+    );
 
     private static final Set<String> EXEMPT_PACKET_TYPES = Set.of(
             "Login",
@@ -63,6 +71,7 @@ public class PacketRateGuardModule extends Module {
 
     private static volatile PacketRateGuardModule active;
     private final ExemptionCache<UdpConnection> exemptionCache = new ExemptionCache<>();
+    private final Map<UdpConnection, Long> arrivalFloors = new WeakHashMap<>();
     private PacketRateGuardPolicy<UdpConnection> policy;
 
     /**
@@ -79,6 +88,9 @@ public class PacketRateGuardModule extends Module {
     @Override
     public void onEnable() {
         policy = createPolicy();
+        synchronized (arrivalFloors) {
+            arrivalFloors.clear();
+        }
         active = this;
     }
 
@@ -92,14 +104,17 @@ public class PacketRateGuardModule extends Module {
         }
         policy = null;
         exemptionCache.clear();
+        synchronized (arrivalFloors) {
+            arrivalFloors.clear();
+        }
     }
 
     /**
      * Checks whether the pending packet must be cancelled by the packet rate guard.
      *
      * <p>Missing inputs, a disabled module, and any unexpected runtime failure fail open so
-     * vanilla keeps processing the packet. This method runs at the head of
-     * {@code PacketTypes.PacketType#onServerPacket}.</p>
+     * vanilla keeps processing the packet. This overload uses the current monotonic clock
+     * and remains available for callers outside the packet hook.</p>
      *
      * @param connection connection that sent the packet
      * @param packetType native packet type
@@ -108,6 +123,28 @@ public class PacketRateGuardModule extends Module {
     public static boolean shouldCancel(
             UdpConnection connection,
             PacketTypes.PacketType packetType
+    ) {
+        return shouldCancel(connection, packetType,
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime()));
+    }
+
+    /**
+     * Checks whether the pending packet must be cancelled by the packet rate guard.
+     *
+     * <p>Missing inputs, a disabled module, and any unexpected runtime failure fail open so
+     * vanilla keeps processing the packet. This method runs at the head of
+     * {@code PacketTypes.PacketType#onServerPacket} and uses the packet arrival timestamp
+     * supplied by the game instead of the processing time.</p>
+     *
+     * @param connection    connection that sent the packet
+     * @param packetType    native packet type
+     * @param arrivalTimeMs packet arrival time in monotonic milliseconds
+     * @return {@code true} when the packet must not be processed
+     */
+    public static boolean shouldCancel(
+            UdpConnection connection,
+            PacketTypes.PacketType packetType,
+            long arrivalTimeMs
     ) {
         if (connection == null || packetType == null) {
             return false;
@@ -119,7 +156,7 @@ public class PacketRateGuardModule extends Module {
         }
 
         try {
-            return module.evaluate(connection, packetType);
+            return module.evaluate(connection, packetType, arrivalTimeMs);
         } catch (RuntimeException exception) {
             LOGGER.warn("Packet rate guard failed for '{}'; allowing the packet",
                     safeUserName(connection), exception);
@@ -137,7 +174,11 @@ public class PacketRateGuardModule extends Module {
         return packetTypeName != null && EXEMPT_PACKET_TYPES.contains(packetTypeName);
     }
 
-    private boolean evaluate(UdpConnection connection, PacketTypes.PacketType packetType) {
+    private boolean evaluate(
+            UdpConnection connection,
+            PacketTypes.PacketType packetType,
+            long arrivalTimeMs
+    ) {
         PacketRateGuardPolicy<UdpConnection> current = policy;
         if (current == null) {
             return false;
@@ -148,7 +189,7 @@ public class PacketRateGuardModule extends Module {
             return false;
         }
 
-        long now = System.currentTimeMillis();
+        long now = normalizeArrivalTime(connection, arrivalTimeMs);
         boolean exempt = exemptionCache.get(
                 connection,
                 now,
@@ -177,6 +218,21 @@ public class PacketRateGuardModule extends Module {
         }
 
         return outcome.isDrop();
+    }
+
+    private long normalizeArrivalTime(UdpConnection connection, long arrivalTimeMs) {
+        synchronized (arrivalFloors) {
+            Long previous = arrivalFloors.get(connection);
+            long normalized = previous == null
+                    ? arrivalTimeMs
+                    : monotonicArrivalTime(previous, arrivalTimeMs);
+            arrivalFloors.put(connection, normalized);
+            return normalized;
+        }
+    }
+
+    static long monotonicArrivalTime(long previousArrivalMs, long arrivalTimeMs) {
+        return Math.max(previousArrivalMs, arrivalTimeMs);
     }
 
     static String rateSuspicion(String typeName, String limitDescription) {
@@ -242,16 +298,14 @@ public class PacketRateGuardModule extends Module {
         int violationWindowSeconds = section.node("violationWindowSeconds")
                 .getInt(DEFAULT_VIOLATION_WINDOW_SECONDS);
 
-        Map<String, Integer> overrides = new HashMap<>();
+        Map<String, Integer> configuredOverrides = new HashMap<>();
         ConfigurationNode overridesNode = section.node("overrides");
         for (Map.Entry<Object, ? extends ConfigurationNode> entry
                 : overridesNode.childrenMap().entrySet()) {
             String name = String.valueOf(entry.getKey());
-            int perSecond = entry.getValue().getInt(0);
-            if (perSecond > 0) {
-                overrides.put(name, perSecond);
-            }
+            configuredOverrides.put(name, entry.getValue().getInt(0));
         }
+        Map<String, Integer> overrides = resolveOverrides(configuredOverrides);
 
         return new PacketRateGuardPolicy<>(
                 globalPerSecond,
@@ -261,6 +315,45 @@ public class PacketRateGuardModule extends Module {
                 violationWindowSeconds,
                 overrides
         );
+    }
+
+    /**
+     * Resolves configured per-type overrides and migrates legacy packet type names.
+     *
+     * <p>Legacy names are mapped only when the current key is absent from the user config.
+     * An explicitly configured current key always takes priority over its legacy alias,
+     * even when its value is non-positive and therefore ignored.</p>
+     *
+     * @param configured raw override values keyed by configured packet type name
+     * @return sanitized overrides keyed by current packet type names
+     */
+    static Map<String, Integer> resolveOverrides(Map<String, Integer> configured) {
+        if (configured == null || configured.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<String, Integer> resolved = new HashMap<>();
+        for (Map.Entry<String, Integer> entry : configured.entrySet()) {
+            String name = entry.getKey();
+            Integer value = entry.getValue();
+            if (name == null || name.isBlank() || value == null || value <= 0) {
+                continue;
+            }
+            if (!OVERRIDE_ALIASES.containsKey(name)) {
+                resolved.put(name, value);
+            }
+        }
+
+        for (Map.Entry<String, String> alias : OVERRIDE_ALIASES.entrySet()) {
+            if (configured.containsKey(alias.getValue())) {
+                continue;
+            }
+            Integer legacyValue = configured.get(alias.getKey());
+            if (legacyValue != null && legacyValue > 0) {
+                resolved.put(alias.getValue(), legacyValue);
+            }
+        }
+        return Map.copyOf(resolved);
     }
 
     private static IsoPlayer primaryPlayer(UdpConnection connection) {
