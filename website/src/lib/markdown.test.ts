@@ -57,3 +57,64 @@ describe('Markdown blocks', () => {
             .toBe('<p>Soft wrap<br> hard break</p>');
     });
 });
+
+describe('Markdown tables', () => {
+    it('keeps escaped pipes inside inline code without dropping later cells', () => {
+        const source = [
+            '| Command | Description | Alias | Permission |',
+            '| --- | --- | --- | --- |',
+            '| `/backup [status\\|list]` | Shows backup status or lists backups | `/backup` | `backup.use` |',
+        ].join('\n');
+
+        expect(renderMarkdown(source)).toBe(
+            '<div class="table-wrap"><table><thead><tr>'
+            + '<th>Command</th><th>Description</th><th>Alias</th><th>Permission</th>'
+            + '</tr></thead><tbody><tr>'
+            + '<td><code>/backup [status|list]</code></td><td>Shows backup status or lists backups</td>'
+            + '<td><code>/backup</code></td><td><code>backup.use</code></td>'
+            + '</tr></tbody></table></div>'
+        );
+    });
+
+    it('renders escaped pipes in headers and plain text cells as literal characters', () => {
+        const source = [
+            '| Name \\| Alias | Value |',
+            '| --- | --- |',
+            '| status \\| list | ready |',
+        ].join('\n');
+
+        expect(renderMarkdown(source)).toBe(
+            '<div class="table-wrap"><table><thead><tr><th>Name | Alias</th><th>Value</th></tr></thead>'
+            + '<tbody><tr><td>status | list</td><td>ready</td></tr></tbody></table></div>'
+        );
+    });
+
+    it('keeps a trailing escaped pipe without a closing delimiter inside the cell', () => {
+        const source = [
+            '| Command |',
+            '| --- |',
+            '| status\\|',
+        ].join('\n');
+
+        expect(renderMarkdown(source)).toBe(
+            '<div class="table-wrap"><table><thead><tr><th>Command</th></tr></thead>'
+            + '<tbody><tr><td>status|</td></tr></tbody></table></div>'
+        );
+    });
+
+    it('treats a pipe after even backslashes as a delimiter and after odd backslashes as text', () => {
+        const source = [
+            '| Left | Right |',
+            '| --- | --- |',
+            '| a \\\\| |',
+            '| a \\\\\\| b | c |',
+        ].join('\n');
+
+        expect(renderMarkdown(source)).toBe(
+            '<div class="table-wrap"><table><thead><tr><th>Left</th><th>Right</th></tr></thead><tbody>'
+            + '<tr><td>a \\\\</td><td></td></tr>'
+            + '<tr><td>a \\\\| b</td><td>c</td></tr>'
+            + '</tbody></table></div>'
+        );
+    });
+});

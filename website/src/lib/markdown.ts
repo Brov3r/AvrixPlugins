@@ -248,9 +248,31 @@ function inline(text: string, resolveLink?: (url: string) => string): string {
         .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
 }
 
+function splitTableRow(row: string): string[] {
+    const cells: string[] = [];
+    let cell = '';
+    for (let index = 1; index < row.length; index += 1) {
+        const char = row[index];
+        if (char === '\\' && row[index + 1] === '\\') {
+            cell += '\\\\';
+            index += 1;
+        } else if (char === '\\' && row[index + 1] === '|') {
+            cell += '|';
+            index += 1;
+        } else if (char === '|') {
+            cells.push(cell.trim());
+            cell = '';
+        } else {
+            cell += char;
+        }
+    }
+    if (cell.trim()) cells.push(cell.trim());
+    return cells;
+}
+
 function renderTable(rows: string[], resolveLink?: (url: string) => string): string {
     const parsed = rows
-        .map((row) => row.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim()))
+        .map(splitTableRow)
         .filter((cells) => cells.some(Boolean));
 
     if (!parsed.length) return '';
