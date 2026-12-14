@@ -5,11 +5,11 @@
     <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.23+-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Environment" src="https://img.shields.io/badge/Environment-server-green">
-    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.7.0+-red">
+    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.7.1+-red">
     <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.7.1+-blue">
 </p>
 
-Server-side command suite for travel, moderation, kits, rewards, vehicles, backups and world maintenance.
+Server-side command suite for travel, moderation, kits, rewards, vehicles, backups and world maintenance. Requires Project Zomboid `42.23+` and Avrix Loader `2.7.1+`.
 
 Place the Avrix API and `survivex-<version>.jar` in `plugins/` while the server is stopped, then start it through Avrix; `config.yml` is generated during initialization before the world loads.
 

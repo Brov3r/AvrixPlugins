@@ -2,7 +2,7 @@
 
 # 📄 Документация
 
-Avrix API `1.7.1+` работает с 🧟 Project Zomboid `42.23+`, ⚡ Avrix Loader `2.6.0+` и ☕ JDK `25`.
+Avrix API `1.7.1+` работает с 🧟 Project Zomboid `42.23+`, ⚡ Avrix Loader `2.7.1+` и ☕ JDK `25`.
 Возможностям, которым нужен каталог данных плагина, требуется Avrix Loader `2.7.0+`: `Databases.open(...)`,
 [API данных](wiki-data.md), долговечные задачи [планировщика](wiki-scheduler.md) и сохранённые
 [регионы](wiki-regions.md).

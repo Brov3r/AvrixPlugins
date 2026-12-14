@@ -6,7 +6,7 @@
     <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.23+-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Environment" src="https://img.shields.io/badge/Environment-server-green">
-    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.6+-red">
+    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.7.1+-red">
     <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.7.1+-purple">
 </p>
 
@@ -14,7 +14,7 @@
 
 ## 🚀 Quick Start
 
-1. Install the [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6.0+` into the dedicated server root.
+1. Install the [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.7.1+` into the dedicated server root.
 2. Download [Avrix API](https://github.com/Brov3r/AvrixPlugins/releases) `1.7.1+` and
    [Protegon](https://github.com/Brov3r/AvrixPlugins/releases) `2.2.1`, then place both JARs into `plugins/`.
 3. Start the server through the loader, shut it down, and edit `plugins/protegon/config.yml`.
@@ -22,10 +22,10 @@
 
 ```powershell
 Set-Location "C:\Program Files (x86)\Steam\steamapps\common\Project Zomboid Dedicated Server"
-java -jar .\Avrix-Loader-2.7.0.jar
+java -jar .\Avrix-Loader-2.7.1.jar
 ```
 
-The example uses Avrix Loader `2.7.0`. Adjust the JAR name to match your installed version.
+The example uses Avrix Loader `2.7.1`. Adjust the JAR name to match your installed version.
 
 ## 🛡️ Modules
 

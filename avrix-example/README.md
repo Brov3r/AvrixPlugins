@@ -28,7 +28,7 @@ Use it as a starting point for new plugins, not as production code. The example 
 
 - JDK 25.
 - The standalone build resolves `com.github.Brov3r:Avrix:v2.7.0` from JitPack as a `compileOnly` dependency.
-- [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6.0` or newer to run the plugin.
+- [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6.0` or newer to run the plugin. Project Zomboid `42.23` requires Avrix Loader `2.7.1+`.
 - If you add direct references to game classes, put `projectzomboid.jar` or `projectzomboid-<version>.jar` into `libs/`.
 
 Mixin and MixinExtras are bundled with Avrix Loader. They need no separate dependency and must not be shaded into the

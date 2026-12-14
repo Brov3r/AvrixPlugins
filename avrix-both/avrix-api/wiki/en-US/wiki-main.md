@@ -2,7 +2,7 @@
 
 # 📄 Documentation
 
-Avrix API `1.7.1+` runs on 🧟 Project Zomboid `42.23+` with ⚡ Avrix Loader `2.6.0+` and ☕ JDK `25`.
+Avrix API `1.7.1+` runs on 🧟 Project Zomboid `42.23+` with ⚡ Avrix Loader `2.7.1+` and ☕ JDK `25`.
 Features that use the plugin data directory need Avrix Loader `2.7.0+`: `Databases.open(...)`, the
 [Data API](wiki-data.md), durable [scheduler](wiki-scheduler.md) tasks and saved [regions](wiki-regions.md).
 

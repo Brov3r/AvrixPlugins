@@ -3,7 +3,7 @@
 </div>
 
 <p align="center">
-    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.7.0-red">
+    <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.7.1+-red">
     <img alt="Project Zomboid" src="https://img.shields.io/badge/Project_Zomboid-42.23.0-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Gradle" src="https://img.shields.io/badge/Gradle-9.9.3-02303A">
@@ -28,7 +28,8 @@ See the full plugin catalog at [brov3r.github.io/AvrixPlugins](https://brov3r.gi
 |:---|:---|
 | **[Java](https://adoptium.net/temurin/releases/?version=25)** | 25 |
 | **[Gradle](https://gradle.org/)** | Bundled wrapper — `./gradlew` or `.\gradlew.bat` |
-| **Avrix Loader** | Gradle downloads `com.github.Brov3r:Avrix:v2.7.0` from [JitPack](https://jitpack.io/#Brov3r/Avrix/v2.7.0) |
+| **Avrix Loader (runtime)** | `2.7.1+` — required to run plugins on Project Zomboid `42.23` |
+| **Avrix Loader (build)** | Gradle downloads `com.github.Brov3r:Avrix:v2.7.0` from [JitPack](https://jitpack.io/#Brov3r/Avrix/v2.7.0) |
 | **Project Zomboid JAR** | Copy the JAR from a local [Project Zomboid](https://store.steampowered.com/app/108600/Project_Zomboid/) installation into the root `libs/` directory as `projectzomboid.jar` or `projectzomboid-X.X.X.jar` |
 
 > [!IMPORTANT]

@@ -15,7 +15,7 @@ servers that replaces the default chat messages with configurable, colored templ
 
 ## 🚀 Quick Start
 
-1. Install the [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6.0+` into the dedicated server root.
+1. Install the [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6.0+` into the dedicated server root. Project Zomboid `42.23` requires Avrix Loader `2.7.1+`.
 2. Download [Avrix API](https://github.com/Brov3r/AvrixPlugins/releases) `1.6.0+` and
    [RichMessages](https://github.com/Brov3r/AvrixPlugins/releases) `1.1.0`, then place both JARs into `plugins/`.
 3. Start the server through the loader, shut it down, and edit `plugins/richmessages/config.yml`.
@@ -23,8 +23,10 @@ servers that replaces the default chat messages with configurable, colored templ
 
 ```powershell
 Set-Location "C:\Program Files (x86)\Steam\steamapps\common\Project Zomboid Dedicated Server"
-java -jar .\Avrix-Loader-2.7.0.jar
+java -jar .\Avrix-Loader-2.7.1.jar
 ```
+
+The example uses Avrix Loader `2.7.1`. Adjust the JAR name to match your installed version.
 
 ## 🖼️ Demo
 
