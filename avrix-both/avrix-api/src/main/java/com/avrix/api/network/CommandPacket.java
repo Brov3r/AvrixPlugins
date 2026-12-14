@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A command serialized outside the game's connection buffer, ready for one or more recipients.
@@ -65,7 +66,9 @@ final class CommandPacket {
         boolean ended = false;
         try {
             writer.put(bytes.duplicate());
-            if (GameClient.client && connection.isLimitExceeded(type)) {
+            if (GameClient.client && !connection
+                    .validateRate(type, TimeUnit.NANOSECONDS.toMillis(System.nanoTime()))
+                    .isAccepted()) {
                 return;
             }
             // In 42.22.2, UdpConnection releases its packet lock only at the end of endPacket.

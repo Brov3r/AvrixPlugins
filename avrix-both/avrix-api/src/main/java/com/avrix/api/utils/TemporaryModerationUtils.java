@@ -674,7 +674,7 @@ public final class TemporaryModerationUtils {
                 sendAggregate |= sent;
             }
         }
-        // The last ChangePlayerStats also sets GameClient.allChatMuted for the entire connection.
+        // 42.23 stores the mute flag per IsoPlayer, so the representative slot must carry the connection aggregate.
         state.aggregatePending = sendAggregate && !reportMute(state, connection, slots[representative], effective);
         return allSent && !state.aggregatePending;
     }
@@ -771,7 +771,7 @@ public final class TemporaryModerationUtils {
     }
 
     static Path stateFile() {
-        String scope = GameServer.serverName + '\0' + Core.gameSaveWorld;
+        String scope = GameServer.serverName + '\0' + Core.gameSaveWorld();
         UUID id = UUID.nameUUIDFromBytes(scope.getBytes(StandardCharsets.UTF_8));
         return ConfigManager.resolvePath("avrix-api", "temporary-moderation-" + id + ".properties");
     }

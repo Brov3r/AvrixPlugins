@@ -22,7 +22,6 @@ import zombie.characters.traits.CharacterTraits;
 import zombie.core.raknet.UdpConnection;
 import zombie.core.raknet.UdpEngine;
 import zombie.core.random.Rand;
-import zombie.core.random.RandStandard;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
 import zombie.network.ServerOptions;
@@ -73,7 +72,6 @@ class ExperienceUtilsRegressionTest {
         })) {
             ServerOptions.getInstance();
         }
-        RandStandard.INSTANCE.init();
 
         Field workdir = ZomboidFileSystem.class.getDeclaredField("workdir");
         workdir.setAccessible(true);

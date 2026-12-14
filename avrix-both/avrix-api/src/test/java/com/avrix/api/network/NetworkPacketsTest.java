@@ -1,9 +1,7 @@
 package com.avrix.api.network;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import zombie.core.random.RandStandard;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
 import zombie.network.IConnection;
@@ -17,11 +15,6 @@ import static org.mockito.Mockito.mock;
  */
 @DisplayName("Native Packet Helpers")
 class NetworkPacketsTest {
-
-    @BeforeEach
-    void initializeRandom() {
-        RandStandard.INSTANCE.init();
-    }
 
     @Test
     @DisplayName("Should reject null packet types and connections")

@@ -3,10 +3,8 @@ package com.avrix.api.network;
 import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.SubscribeEvent;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import zombie.core.network.ByteBufferReader;
-import zombie.core.random.RandStandard;
 import zombie.network.PacketTypes;
 
 import java.nio.ByteBuffer;
@@ -22,11 +20,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Verifies native packet observations across subscribers and client loading.
  */
 class PacketObservationRegressionTest {
-
-    @BeforeEach
-    void initializeRandom() {
-        RandStandard.INSTANCE.init();
-    }
 
     @Test
     void subscribersHaveIndependentReadOnlyReadersAtTheOriginalCursor() {

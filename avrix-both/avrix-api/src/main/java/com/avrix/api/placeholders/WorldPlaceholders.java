@@ -62,7 +62,7 @@ final class WorldPlaceholders {
         if (GameClient.client && !GameServer.server) {
             return null;
         }
-        String name = Core.gameSaveWorld;
+        String name = Core.gameSaveWorld();
         return name == null || name.isBlank() ? null : name;
     }
 

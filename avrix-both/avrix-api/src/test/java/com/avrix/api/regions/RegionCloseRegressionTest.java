@@ -52,8 +52,8 @@ class RegionCloseRegressionTest {
 
     @BeforeEach
     void setUp() {
-        previousWorld = Core.gameSaveWorld;
-        Core.gameSaveWorld = null;
+        previousWorld = Core.gameSaveWorld();
+        Core.gameSaveWorld("");
         recorder = new Recorder();
         EventManager.register(recorder);
     }
@@ -61,7 +61,7 @@ class RegionCloseRegressionTest {
     @AfterEach
     void tearDown() {
         EventManager.unregister(recorder);
-        Core.gameSaveWorld = previousWorld;
+        Core.gameSaveWorld(previousWorld);
         for (PluginData plugin : plugins) {
             Regions.closeAll(plugin);
             RegionTracker.close(plugin);

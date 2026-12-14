@@ -37,8 +37,8 @@ class WorldDataTest {
 
     @BeforeEach
     void setUp() {
-        previousWorld = Core.gameSaveWorld;
-        Core.gameSaveWorld = WORLD_A;
+        previousWorld = Core.gameSaveWorld();
+        Core.gameSaveWorld(WORLD_A);
         plugin = pluginData("world-data-plugin", directory.resolve("plugin"));
     }
 
@@ -50,7 +50,7 @@ class WorldDataTest {
             try {
                 Databases.closeAll(plugin);
             } finally {
-                Core.gameSaveWorld = previousWorld;
+                Core.gameSaveWorld(previousWorld);
             }
         }
     }
@@ -61,27 +61,27 @@ class WorldDataTest {
         worldA.set(VALUE, 41);
         await(worldA.flushAsync());
 
-        Core.gameSaveWorld = WORLD_B;
+        Core.gameSaveWorld(WORLD_B);
         PersistentData worldB = await(Data.loadWorldAsync(plugin));
         assertThat(worldB.getInt(VALUE, MISSING)).isEqualTo(MISSING);
         worldB.set(VALUE, 42);
         await(worldB.flushAsync());
 
-        Core.gameSaveWorld = WORLD_A;
+        Core.gameSaveWorld(WORLD_A);
         assertThat(await(Data.loadWorldAsync(plugin)).getInt(VALUE, MISSING)).isEqualTo(41);
 
         await(Data.closeAsync(plugin));
         Databases.closeAll(plugin);
 
         assertThat(await(Data.loadWorldAsync(plugin)).getInt(VALUE, MISSING)).isEqualTo(41);
-        Core.gameSaveWorld = WORLD_B;
+        Core.gameSaveWorld(WORLD_B);
         assertThat(await(Data.loadWorldAsync(plugin)).getInt(VALUE, MISSING)).isEqualTo(42);
     }
 
     @Test
     void keepsWorldPlayerAndFactionScopesIndependentForTheSameSpelling() throws Exception {
         String shared = "Shared";
-        Core.gameSaveWorld = shared;
+        Core.gameSaveWorld(shared);
         IsoPlayer player = player(shared);
         Faction faction = faction(shared);
 
@@ -124,7 +124,7 @@ class WorldDataTest {
         CompletableFuture<PersistentData> pendingWorld = Data.loadWorldAsync(plugin);
         CompletableFuture<PersistentData> pendingPlayer = Data.loadPlayerAsync(plugin, player);
 
-        Core.gameSaveWorld = WORLD_B;
+        Core.gameSaveWorld(WORLD_B);
 
         PersistentData worldA = await(pendingWorld);
         PersistentData playerA = await(pendingPlayer);
@@ -136,14 +136,14 @@ class WorldDataTest {
         assertThat(await(Data.loadWorldAsync(plugin)).getInt(VALUE, MISSING)).isEqualTo(MISSING);
         assertThat(await(Data.loadPlayerAsync(plugin, player)).getInt(VALUE, MISSING)).isEqualTo(MISSING);
 
-        Core.gameSaveWorld = WORLD_A;
+        Core.gameSaveWorld(WORLD_A);
         assertThat(await(Data.loadWorldAsync(plugin)).getInt(VALUE, MISSING)).isEqualTo(1);
         assertThat(await(Data.loadPlayerAsync(plugin, player)).getInt(VALUE, MISSING)).isEqualTo(2);
     }
 
     @Test
     void rejectsBlankCurrentWorldBeforeTouchingTheStore() throws Exception {
-        Core.gameSaveWorld = "";
+        Core.gameSaveWorld("");
         Path dataDirectory = directory.resolve("plugin");
 
         assertThrows(IllegalStateException.class, () -> Data.loadWorldAsync(plugin));

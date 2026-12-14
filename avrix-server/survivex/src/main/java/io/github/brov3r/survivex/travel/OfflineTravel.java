@@ -162,7 +162,7 @@ final class OfflineTravel {
         }
 
         boolean online = Accounts.online(name).isPresent();
-        Resolution resolution = resolve(Core.gameSaveWorld, name, online, OfflineTravel::savedPlayers);
+        Resolution resolution = resolve(Core.gameSaveWorld(), name, online, OfflineTravel::savedPlayers);
         return switch (resolution.outcome()) {
             case READY -> engine.move(player, resolution.point(),
                     book.text("landing-target-offline", name));

@@ -3,7 +3,7 @@
 </div>
 
 <p align="center">
-    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-b42+-blue">
+    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.23+-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <a href="https://discord.gg/PdYtyJMTZN"><img alt="Discord" src="https://img.shields.io/discord/1248698287997976656?logo=discord&logoColor=%23ffffff&label=Discord&color=%235865F2"></a>
 </p>

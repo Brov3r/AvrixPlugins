@@ -382,8 +382,8 @@ public final class MailCommands {
     }
 
     private static boolean whitelisted(final String username) {
-        return Databases.game().exists(WHITELIST_EXISTS, Core.gameSaveWorld, username,
-                Core.gameSaveWorld, username);
+        return Databases.game().exists(WHITELIST_EXISTS, Core.gameSaveWorld(), username,
+                Core.gameSaveWorld(), username);
     }
 
     /**

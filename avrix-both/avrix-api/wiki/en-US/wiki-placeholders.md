@@ -125,7 +125,7 @@ else comes from a plugin or from a context value. Names are exact, so lowercase 
 | `%server_online%` | Current count from `PlayerLookupUtils.getOnlinePlayerCount()`. |
 | `%server_name%` | Public server name. |
 | `%server_max_players%` | Configured player limit (`getMaxPlayers()`). |
-| `%world_name%` | Save name from `Core.gameSaveWorld`. |
+| `%world_name%` | Save name from `Core.gameSaveWorld()`. |
 
 #### 🕒 Clock
 

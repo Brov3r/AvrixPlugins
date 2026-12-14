@@ -11,7 +11,7 @@ contacts:
   - "https://github.com/Brov3r/Avrix-API"
 dependencies:
   avrix-loader: ">=2.6.0"
-  project-zomboid: ">=42.22"
+  project-zomboid: ">=42.23"
 entrypoints:
   main:
     - "com.avrix.api.AvrixApiPlugin"

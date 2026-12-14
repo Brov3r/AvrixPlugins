@@ -62,14 +62,14 @@ class PermissionsLifecycleTest {
     @BeforeEach
     void setUp() throws Exception {
         previousServer = GameServer.server;
-        previousWorld = Core.gameSaveWorld;
+        previousWorld = Core.gameSaveWorld();
         previousWorldDatabase = ServerWorldDatabase.instance;
         previousRoles = List.copyOf(Roles.getRoles());
         previousPlayers = List.copyOf(GameServer.Players);
         PermissionsManager.shutdown();
         GameServer.server = true;
         GameServer.Players.clear();
-        Core.gameSaveWorld = WORLD;
+        Core.gameSaveWorld(WORLD);
         Roles.getRoles().clear();
         database = openDatabase();
         execute("""
@@ -97,7 +97,7 @@ class PermissionsLifecycleTest {
             }
         } finally {
             GameServer.server = previousServer;
-            Core.gameSaveWorld = previousWorld;
+            Core.gameSaveWorld(previousWorld);
             ServerWorldDatabase.instance = previousWorldDatabase;
             GameServer.Players.clear();
             GameServer.Players.addAll(previousPlayers);

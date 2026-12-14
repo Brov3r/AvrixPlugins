@@ -48,7 +48,7 @@ final class DataLifecycle {
         @SubscribeEvent(AvrixEvents.PLAYER_CONNECTED)
         public void onPlayerConnected(IsoPlayer player) {
             if (player != null) {
-                Data.preloadPlayer(Core.gameSaveWorld, player.getUsername());
+                Data.preloadPlayer(Core.gameSaveWorld(), player.getUsername());
             }
         }
 

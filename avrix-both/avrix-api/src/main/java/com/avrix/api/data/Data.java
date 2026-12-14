@@ -105,7 +105,7 @@ public final class Data {
     /**
      * Loads the current world's record asynchronously.
      * <p>
-     * The world name is captured and validated from {@link Core#gameSaveWorld} on the calling
+     * The world name is captured and validated from {@link Core#gameSaveWorld()} on the calling
      * thread before a store is created.
      *
      * @param plugin plugin that owns the record
@@ -124,7 +124,7 @@ public final class Data {
      * Loads a player's record in the current world asynchronously.
      * <p>
      * The exact username is kept as supplied. The world name is captured and validated from
-     * {@link Core#gameSaveWorld} on the calling thread before a store is created.
+     * {@link Core#gameSaveWorld()} on the calling thread before a store is created.
      *
      * @param plugin   plugin that owns the record
      * @param username exact username of the player; the value is not normalized
@@ -145,7 +145,7 @@ public final class Data {
      * Loads a player's record in the current world asynchronously.
      * <p>
      * The username is read from the player without normalization, and the world name is captured from
-     * {@link Core#gameSaveWorld} on the calling thread.
+     * {@link Core#gameSaveWorld()} on the calling thread.
      *
      * @param plugin plugin that owns the record
      * @param player player whose username identifies the record
@@ -166,7 +166,7 @@ public final class Data {
      * <p>
      * Account data is linked to the account username and therefore shares the player record for that
      * exact username in the current world. Steam identifiers and online identifiers are not used,
-     * and the world is captured and validated from {@link Core#gameSaveWorld} on the calling thread.
+     * and the world is captured and validated from {@link Core#gameSaveWorld()} on the calling thread.
      *
      * @param plugin  plugin that owns the record
      * @param account account whose username identifies the record
@@ -185,7 +185,7 @@ public final class Data {
     /**
      * Loads a faction's record in the current world asynchronously.
      * <p>
-     * The world name is captured and validated from {@link Core#gameSaveWorld} on the calling
+     * The world name is captured and validated from {@link Core#gameSaveWorld()} on the calling
      * thread before a store is created. The record is keyed by the faction name.
      *
      * @param plugin  plugin that owns the record
@@ -239,7 +239,7 @@ public final class Data {
     /**
      * Returns the cached record for the current world without blocking.
      * <p>
-     * The world name is read from {@link Core#gameSaveWorld} on the calling thread, so a different
+     * The world name is read from {@link Core#gameSaveWorld()} on the calling thread, so a different
      * current world yields a different cache entry.
      *
      * @param plugin plugin that owns the record
@@ -521,7 +521,7 @@ public final class Data {
     }
 
     private static String currentWorld() {
-        String world = Core.gameSaveWorld;
+        String world = Core.gameSaveWorld();
         if (world == null) {
             throw new IllegalStateException("The current world name is unavailable: "
                     + "load a world before using world, player, account or faction data");

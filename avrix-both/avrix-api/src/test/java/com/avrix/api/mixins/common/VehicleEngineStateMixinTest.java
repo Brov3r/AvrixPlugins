@@ -4,10 +4,8 @@ import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.SubscribeEvent;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import zombie.core.random.RandStandard;
 import zombie.network.GameClient;
 import zombie.vehicles.BaseVehicle;
 import zombie.vehicles.BaseVehicle.engineStateTypes;
@@ -37,11 +35,6 @@ class VehicleEngineStateMixinTest {
         }
     };
     private boolean previousClient;
-
-    @BeforeAll
-    static void initializeGameRandomizer() {
-        RandStandard.INSTANCE.init();
-    }
 
     @BeforeEach
     void startListeningOnTheAuthoritativeSide() {

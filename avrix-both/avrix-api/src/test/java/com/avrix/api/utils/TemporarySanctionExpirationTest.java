@@ -64,12 +64,12 @@ class TemporarySanctionExpirationTest {
         TemporaryModerationUtils.shutdown();
         previousRoot = System.getProperty(PLUGINS_ROOT);
         previousName = GameServer.serverName;
-        previousWorld = Core.gameSaveWorld;
+        previousWorld = Core.gameSaveWorld();
         previousServer = GameServer.server;
         previousEngine = GameServer.udpEngine;
         System.setProperty(PLUGINS_ROOT, directory.resolve("plugins").toString());
         GameServer.serverName = "expiration-test";
-        Core.gameSaveWorld = "expiration-world";
+        Core.gameSaveWorld("expiration-world");
         GameServer.server = true;
         GameServer.udpEngine = null;
         stateFile = TemporaryModerationUtils.stateFile();
@@ -81,7 +81,7 @@ class TemporarySanctionExpirationTest {
         EventManager.unregisterAll(this);
         TemporaryModerationUtils.shutdown();
         GameServer.serverName = previousName;
-        Core.gameSaveWorld = previousWorld;
+        Core.gameSaveWorld(previousWorld);
         GameServer.server = previousServer;
         GameServer.udpEngine = previousEngine;
         if (previousRoot == null) {

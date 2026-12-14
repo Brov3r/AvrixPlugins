@@ -16,7 +16,6 @@ import zombie.characters.Roles;
 import zombie.core.Color;
 import zombie.core.Core;
 import zombie.core.raknet.UdpConnection;
-import zombie.core.random.RandStandard;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
 
@@ -58,7 +57,6 @@ class PermissionsManagerTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        RandStandard.INSTANCE.init();
         Roles.getRoles().clear();
         clearManagerCache();
     }
@@ -688,8 +686,8 @@ class PermissionsManagerTest {
         @Test
         @DisplayName("Temporary role row should persist, then revert and purge when it expires offline")
         void shouldPersistAndRevertTemporaryRoleAcrossRestart() throws Exception {
-            String previousWorld = Core.gameSaveWorld;
-            Core.gameSaveWorld = "permissions-test-world";
+            String previousWorld = Core.gameSaveWorld();
+            Core.gameSaveWorld("permissions-test-world");
             try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
                 // Create the production whitelist/role schema used by Project Zomboid.
                 try (Statement stat = conn.createStatement()) {
@@ -718,7 +716,7 @@ class PermissionsManagerTest {
                 try (PreparedStatement stat = conn.prepareStatement(
                         "INSERT INTO whitelist (username, world, role) VALUES (?, ?, ?)")) {
                     stat.setString(1, username);
-                    stat.setString(2, Core.gameSaveWorld);
+                    stat.setString(2, Core.gameSaveWorld());
                     stat.setInt(3, vipRole.getId());
                     stat.executeUpdate();
                 }
@@ -748,14 +746,14 @@ class PermissionsManagerTest {
                         WHERE w.username = ? AND w.world = ?
                         """)) {
                     stat.setString(1, username);
-                    stat.setString(2, Core.gameSaveWorld);
+                    stat.setString(2, Core.gameSaveWorld());
                     try (ResultSet rs = stat.executeQuery()) {
                         assertThat(rs.next()).isTrue();
                         assertThat(rs.getString("name")).isEqualTo("user");
                     }
                 }
             } finally {
-                Core.gameSaveWorld = previousWorld;
+                Core.gameSaveWorld(previousWorld);
             }
         }
 
@@ -1117,6 +1115,25 @@ class PermissionsManagerTest {
             } finally {
                 GameServer.server = false;
                 GameServer.Players.clear();
+            }
+        }
+
+        @Test
+        @DisplayName("fallback role assignment updates native cheats like the vanilla pipeline")
+        void fallbackRoleAssignmentGrantsNewCheats() {
+            boolean previousServer = GameServer.server;
+            ExtendedRole oldRole = PermissionsManager.createRole(
+                    "OldCheatRole", "Old", Color.white, List.of(Capability.ToggleGodModHimself));
+            ExtendedRole newRole = PermissionsManager.createRole(
+                    "NewCheatRole", "New", Color.white, List.of(Capability.ToggleInvisibleHimself));
+            IsoPlayer player = createMockPlayer("CheatUser", 0L, oldRole);
+            try {
+                GameServer.server = false;
+                assertThat(PermissionsManager.assignRole(player, "NewCheatRole")).isTrue();
+                Mockito.verify(player).setRole(newRole);
+                Mockito.verify(player).grantCheats(oldRole.getCapabilities(), newRole.getCapabilities());
+            } finally {
+                GameServer.server = previousServer;
             }
         }
 

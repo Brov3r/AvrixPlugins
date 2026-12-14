@@ -5,13 +5,11 @@ import com.avrix.api.events.EventManager;
 import com.avrix.api.events.SubscribeEvent;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
 import zombie.characters.animals.IsoAnimal;
-import zombie.core.random.RandStandard;
 import zombie.network.GameClient;
 
 import java.util.ArrayList;
@@ -34,11 +32,6 @@ class IsoGameCharacterDeathMixinTest {
         }
     };
     private boolean previousClient;
-
-    @BeforeAll
-    static void initializeGameRandomizer() {
-        RandStandard.INSTANCE.init();
-    }
 
     @BeforeEach
     void startListeningOnTheAuthoritativeSide() {

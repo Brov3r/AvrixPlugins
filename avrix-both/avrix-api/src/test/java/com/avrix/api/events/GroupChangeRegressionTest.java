@@ -2,11 +2,9 @@ package com.avrix.api.events;
 
 import com.avrix.api.scheduler.SchedulerRuntime;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import zombie.characters.Faction;
-import zombie.core.random.RandStandard;
 import zombie.iso.areas.SafeHouse;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
@@ -36,11 +34,6 @@ class GroupChangeRegressionTest {
             factionChanges.add(change);
         }
     };
-
-    @BeforeAll
-    static void initializeGameRandomizer() {
-        RandStandard.INSTANCE.init();
-    }
 
     @BeforeEach
     void startObservingDedicatedServer() {

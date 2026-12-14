@@ -573,7 +573,7 @@ public final class ModerationCommands {
      * @return up to {@link #PAGE_SIZE} names plus one marker row when more bans follow
      */
     private static List<String> bannedAccounts(final int page) {
-        String world = Core.gameSaveWorld;
+        String world = Core.gameSaveWorld();
         int bannedRole = Roles.getDefaultForBanned().getId();
         return Databases.game().query(SELECT_BANNED, row -> row.getString("username"), world,
                 bannedRole, PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);

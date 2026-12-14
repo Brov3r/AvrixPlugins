@@ -16,6 +16,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import zombie.characters.IsoPlayer;
 import zombie.core.network.ByteBufferReader;
 import zombie.core.raknet.UdpConnection;
@@ -73,12 +74,12 @@ public class GameServerEventsMixin {
 
     @Inject(
             method = "receivePlayerConnect(Lzombie/core/network/ByteBufferReader;"
-                    + "Lzombie/network/IConnection;Ljava/lang/String;)V",
+                    + "Lzombie/network/IConnection;Ljava/lang/String;)Z",
             at = @At("HEAD"),
             cancellable = true
     )
     private static void checkTemporarySlotBan(
-            ByteBufferReader reader, IConnection connection, String username, CallbackInfo callback
+            ByteBufferReader reader, IConnection connection, String username, CallbackInfoReturnable<Boolean> callback
     ) {
         if (!(connection instanceof UdpConnection udpConnection) || !reader.bb.hasRemaining()) {
             return;
@@ -88,7 +89,7 @@ public class GameServerEventsMixin {
             return;
         }
         byte slot = reader.bb.get(reader.bb.position());
-        callback.cancel();
+        callback.setReturnValue(false);
         if (slot > 0 && slot < 4) {
             releaseRejectedSlot(udpConnection, slot, username);
             ConnectedCoopPacket packet = new ConnectedCoopPacket();
@@ -200,15 +201,18 @@ public class GameServerEventsMixin {
      */
     @Inject(
             method = "receivePlayerConnect(Lzombie/core/network/ByteBufferReader;"
-                    + "Lzombie/network/IConnection;Ljava/lang/String;)V",
+                    + "Lzombie/network/IConnection;Ljava/lang/String;)Z",
             at = @At("TAIL"),
             require = 1,
             allow = 1
     )
     private static void onPlayerFullyConnected(
-            ByteBufferReader reader, IConnection connection, String username, CallbackInfo callback,
-            @Local IsoPlayer player
+            ByteBufferReader reader, IConnection connection, String username, CallbackInfoReturnable<Boolean> callback,
+            @Local(name = "player") IsoPlayer player
     ) {
+        if (!callback.getReturnValueZ()) {
+            return;
+        }
         if (connection instanceof UdpConnection udpConnection) {
             TemporaryModerationUtils.onSlotsChanged(udpConnection);
             EventManager.publish(AvrixEvents.PLAYER_CONNECTED, player, udpConnection);

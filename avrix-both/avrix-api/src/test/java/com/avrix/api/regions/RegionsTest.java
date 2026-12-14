@@ -47,12 +47,12 @@ class RegionsTest {
 
     @BeforeEach
     void rememberWorld() {
-        previousWorld = Core.gameSaveWorld;
+        previousWorld = Core.gameSaveWorld();
     }
 
     @AfterEach
     void tearDown() {
-        Core.gameSaveWorld = previousWorld;
+        Core.gameSaveWorld(previousWorld);
         for (PluginData plugin : plugins) {
             Databases.closeAll(plugin);
         }
@@ -81,7 +81,7 @@ class RegionsTest {
 
     @Test
     void queriesFilterByShapeOrderByPriorityAndAcceptPlayerCoordinates() {
-        Core.gameSaveWorld = WORLD;
+        Core.gameSaveWorld(WORLD);
         PluginData plugin = plugin("query-plugin", "query");
         Region low = region(WORLD, "low", 1, 0, 0, 0, 10, 10, 0);
         Region high = region(WORLD, "high", 10, 4, 4, 0, 6, 6, 0);

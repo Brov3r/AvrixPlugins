@@ -44,7 +44,7 @@ final class ModerationDatabase {
         String sql = "SELECT id, username, role FROM whitelist WHERE LOWER(username) = LOWER(?) AND world = ?";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, username);
-            statement.setString(2, Core.gameSaveWorld);
+            statement.setString(2, Core.gameSaveWorld());
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     return null;
@@ -61,7 +61,7 @@ final class ModerationDatabase {
     static boolean hasProtectedSteamAccount(Connection connection, String steamId) throws SQLException {
         String sql = "SELECT role FROM whitelist WHERE world = ? AND (steamid = ? OR ownerid = ?)";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, Core.gameSaveWorld);
+            statement.setString(1, Core.gameSaveWorld());
             statement.setString(2, steamId);
             statement.setString(3, steamId);
             try (ResultSet rows = statement.executeQuery()) {
@@ -79,7 +79,7 @@ final class ModerationDatabase {
     static boolean changeRole(Connection connection, Account account, Role role) throws SQLException {
         String sql = "UPDATE whitelist SET role = ? WHERE id = ? AND username = ? AND world = ? AND role = ?";
         return DatabaseRuntime.executeUpdate(connection, sql, role.getId(), account.id(), account.username(),
-                Core.gameSaveWorld, account.roleId()) == 1;
+                Core.gameSaveWorld(), account.roleId()) == 1;
     }
 
     static boolean changeSteamBan(Connection connection, String steamId, String reason, boolean ban)

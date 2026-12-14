@@ -179,7 +179,7 @@ public final class Regions {
     /**
      * Returns cached regions that contain the current player position without blocking.
      * <p>
-     * The world is read from {@link Core#gameSaveWorld} and the position from the player on the
+     * The world is read from {@link Core#gameSaveWorld()} and the position from the player on the
      * calling thread.
      *
      * @param owner  plugin whose cache is queried
@@ -352,7 +352,7 @@ public final class Regions {
     }
 
     private static String currentWorld() {
-        String world = Core.gameSaveWorld;
+        String world = Core.gameSaveWorld();
         if (world == null) {
             throw new IllegalStateException("The current world name is unavailable: "
                     + "load a world before querying regions for a player");

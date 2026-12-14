@@ -51,11 +51,11 @@ class PermissionEventsTest {
     @BeforeEach
     void setUp() {
         previousServer = GameServer.server;
-        previousWorld = Core.gameSaveWorld;
+        previousWorld = Core.gameSaveWorld();
         previousRoles = List.copyOf(Roles.getRoles());
         PermissionsManager.shutdown();
         GameServer.server = false;
-        Core.gameSaveWorld = "permission-events";
+        Core.gameSaveWorld("permission-events");
         Roles.getRoles().clear();
     }
 
@@ -63,7 +63,7 @@ class PermissionEventsTest {
     void tearDown() {
         PermissionsManager.shutdown();
         GameServer.server = previousServer;
-        Core.gameSaveWorld = previousWorld;
+        Core.gameSaveWorld(previousWorld);
         Roles.getRoles().clear();
         Roles.getRoles().addAll(previousRoles);
     }

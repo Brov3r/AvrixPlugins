@@ -2,11 +2,11 @@
 <p align="center"><img src="src/main/resources/icon.png" alt="SurviveX icon" width="96"></p>
 
 <p align="center">
-    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.22+-blue">
+    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.23+-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Environment" src="https://img.shields.io/badge/Environment-server-green">
     <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.7.0+-red">
-    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.7.0+-blue">
+    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.7.1+-blue">
 </p>
 
 Server-side command suite for travel, moderation, kits, rewards, vehicles, backups and world maintenance.

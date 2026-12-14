@@ -62,7 +62,7 @@ sequence loses concurrent updates.
 
 ### 🔑 Records and keys
 
-`Data` captures the current world with `Core.gameSaveWorld` on the calling thread. Use `load*Async` on the
+`Data` captures the current world with `Core.gameSaveWorld()` on the calling thread. Use `load*Async` on the
 game thread while the world and player are live; do not start the load later from a worker after a world
 switch. A missing, blank or newline-containing world name throws `IllegalStateException` before a store is
 created. Player usernames are exact and case-sensitive.

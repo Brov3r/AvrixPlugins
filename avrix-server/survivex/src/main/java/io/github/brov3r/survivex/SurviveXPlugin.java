@@ -130,10 +130,10 @@ public final class SurviveXPlugin implements Plugin {
         try {
             CommandBook book = new CommandBook(this, config.node());
             worldId = UUID.nameUUIDFromBytes(
-                    (GameServer.serverName + '\0' + Core.gameSaveWorld).getBytes(StandardCharsets.UTF_8));
+                    (GameServer.serverName + '\0' + Core.gameSaveWorld()).getBytes(StandardCharsets.UTF_8));
             database = Databases.open(data, "survivex-" + worldId);
             SeasonReset.apply(database, data.getDataDirectory().orElseThrow(),
-                    Path.of(ZomboidFileSystem.instance.getSaveDir()), GameServer.serverName, Core.gameSaveWorld);
+                    Path.of(ZomboidFileSystem.instance.getSaveDir()), GameServer.serverName, Core.gameSaveWorld());
 
             places = new Places(database);
             places.start(this);
@@ -175,9 +175,9 @@ public final class SurviveXPlugin implements Plugin {
             config.save();
             wipe.resume();
             LOGGER.info("SurviveX started for world '{}' on server '{}'",
-                    Core.gameSaveWorld, GameServer.serverName);
+                    Core.gameSaveWorld(), GameServer.serverName);
         } catch (RuntimeException ex) {
-            LOGGER.error("Failed to start SurviveX for world '{}'", Core.gameSaveWorld, ex);
+            LOGGER.error("Failed to start SurviveX for world '{}'", Core.gameSaveWorld(), ex);
             release();
         }
     }

@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import zombie.core.Core;
 import zombie.core.random.Rand;
-import zombie.core.random.RandStandard;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
 import zombie.network.ServerOptions;
@@ -31,17 +30,16 @@ class WorldPlaceholdersTest {
         try (MockedStatic<Rand> ignored = mockStatic(Rand.class)) {
             ServerOptions.getInstance();
         }
-        RandStandard.INSTANCE.init();
     }
 
     @BeforeEach
     void setUp() {
         previousServer = GameServer.server;
         previousClient = GameClient.client;
-        previousWorld = Core.gameSaveWorld;
+        previousWorld = Core.gameSaveWorld();
         GameServer.server = false;
         GameClient.client = false;
-        Core.gameSaveWorld = "";
+        Core.gameSaveWorld("");
         environment = mockStatic(WorldEnvironmentUtils.class);
     }
 
@@ -50,7 +48,7 @@ class WorldPlaceholdersTest {
         environment.close();
         GameServer.server = previousServer;
         GameClient.client = previousClient;
-        Core.gameSaveWorld = previousWorld;
+        Core.gameSaveWorld(previousWorld);
     }
 
     @Test
@@ -79,7 +77,7 @@ class WorldPlaceholdersTest {
 
     @Test
     void worldNameComesFromTheSaveAndStaysUnresolvedWhenBlankOrOnAClient() {
-        Core.gameSaveWorld = "Muldraugh";
+        Core.gameSaveWorld("Muldraugh");
         assertThat(Placeholders.resolve("%world_name%", PlaceholderContext.empty())).isEqualTo("Muldraugh");
 
         GameServer.server = true;
@@ -90,10 +88,10 @@ class WorldPlaceholdersTest {
         assertThat(Placeholders.resolve("%world_name%", PlaceholderContext.empty())).isEqualTo("%world_name%");
         GameClient.client = false;
 
-        Core.gameSaveWorld = "";
+        Core.gameSaveWorld("");
         assertThat(Placeholders.resolve("%world_name%", PlaceholderContext.empty())).isEqualTo("%world_name%");
 
-        Core.gameSaveWorld = "   ";
+        Core.gameSaveWorld("   ");
         assertThat(Placeholders.resolve("%world_name%", PlaceholderContext.empty())).isEqualTo("%world_name%");
     }
 

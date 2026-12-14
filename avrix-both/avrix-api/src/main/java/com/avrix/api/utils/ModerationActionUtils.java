@@ -20,6 +20,7 @@ import zombie.network.GameServer;
 import zombie.network.PacketTypes;
 import zombie.network.ServerWorldDatabase;
 import zombie.network.Userlog;
+import zombie.network.packets.character.ChangePlayerStatsPacket;
 
 import java.net.InetAddress;
 import java.sql.Connection;
@@ -369,8 +370,8 @@ public final class ModerationActionUtils {
 
     /**
      * Checks whether the player is blocked by a mute from sending {@code /all}.
-     * Connected server players use the shared connection flag; local multiplayer clients use the game's
-     * aggregate client flag. For other players this returns the known personal mute state.
+     * Connected server players use the shared connection flag; local multiplayer clients aggregate the
+     * per-player mute flags of their local players. For other players this returns the known personal mute state.
      *
      * @param player target player
      * @return {@code true} if the connection is blocked or the disconnected player has a personal mute
@@ -380,12 +381,22 @@ public final class ModerationActionUtils {
             return false;
         }
         if (!GameServer.server && GameClient.client && GameClient.connection != null && player.isLocalPlayer()) {
-            return GameClient.allChatMuted;
+            return isClientConnectionMuted();
         }
         UdpConnection connection = PlayerLookupUtils.getConnection(player).orElse(null);
         return connection == null
                 ? player.isAllChatMuted() || TemporaryModerationUtils.isTemporarilyMuted(player.getUsername())
                 : connection.isAllChatMuted();
+    }
+
+    private static boolean isClientConnectionMuted() {
+        for (int index = 0; index < IsoPlayer.numPlayers; index++) {
+            IsoPlayer local = IsoPlayer.players[index];
+            if (local != null && local.isAllChatMuted()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -411,7 +422,9 @@ public final class ModerationActionUtils {
                 packet.doPacket(buffer);
                 int statsStart = buffer.position();
                 boolean nativeMute = player.isAllChatMuted();
-                player.createPlayerStats(buffer, ISSUED_BY);
+                ChangePlayerStatsPacket stats = new ChangePlayerStatsPacket();
+                stats.setData(player);
+                stats.write(buffer);
                 if (clientMuted != nativeMute) {
                     setSerializedMute(buffer, statsStart, nativeMute, clientMuted);
                 }
@@ -431,20 +444,19 @@ public final class ModerationActionUtils {
     }
 
     private static void setSerializedMute(ByteBufferWriter buffer, int start, boolean nativeMute, boolean clientMuted) {
-        // Use the vanilla serialization and validate the shape before overriding its mute byte for the client only.
+        // Validate the vanilla change-player-stats shape before overriding only its mute flag bit for the client.
         ByteBufferReader stats = new ByteBufferReader(buffer.bb.duplicate().limit(buffer.position()).position(start));
         stats.getShort();
         for (int field = 0; field < 5; field++) {
             stats.getUTF();
         }
-        if (stats.getBoolean()) {
-            stats.getUTF();
-        }
-        int muteOffset = stats.bb.position();
-        if (stats.getBoolean() != nativeMute || stats.bb.remaining() != 3 * Float.BYTES + 2) {
+        int flagsOffset = stats.position();
+        byte flags = stats.getByte();
+        if (((flags & 1) != 0) != nativeMute || stats.remaining() != Integer.BYTES) {
             throw new IllegalStateException("Unexpected player stats mute field");
         }
-        buffer.bb.put(muteOffset, (byte) (clientMuted ? 1 : 0));
+        byte updatedFlags = clientMuted ? (byte) (flags | 1) : (byte) (flags & ~1);
+        buffer.bb.put(flagsOffset, updatedFlags);
     }
 
     static boolean hasMutedSlot(UdpConnection connection, IsoPlayer target) {

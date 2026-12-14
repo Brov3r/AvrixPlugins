@@ -63,14 +63,14 @@ class ModerationRegressionTest {
         TemporaryModerationUtils.shutdown();
         previousPluginsRoot = System.getProperty(PLUGINS_ROOT);
         previousServerName = GameServer.serverName;
-        previousWorld = Core.gameSaveWorld;
+        previousWorld = Core.gameSaveWorld();
         previousServer = GameServer.server;
         previousEngine = GameServer.udpEngine;
         previousDatabase = ServerWorldDatabase.instance;
 
         System.setProperty(PLUGINS_ROOT, directory.resolve("plugins").toString());
         GameServer.serverName = "moderation-test";
-        Core.gameSaveWorld = "test-world";
+        Core.gameSaveWorld("test-world");
         GameServer.server = true;
         GameServer.udpEngine = null;
         database = DriverManager.getConnection("jdbc:sqlite::memory:");
@@ -87,7 +87,7 @@ class ModerationRegressionTest {
     @AfterEach
     void tearDown() throws Exception {
         TemporaryModerationUtils.shutdown();
-        Core.gameSaveWorld = previousWorld;
+        Core.gameSaveWorld(previousWorld);
         GameServer.serverName = previousServerName;
         GameServer.server = previousServer;
         GameServer.udpEngine = previousEngine;
@@ -242,7 +242,7 @@ class ModerationRegressionTest {
         IsoPlayer target = mock(IsoPlayer.class);
         ByteBufferWriter writer = new ByteBufferWriter(ByteBuffer.allocate(16));
         when(owner.startPacket()).thenReturn(writer);
-        when(target.createPlayerStats(writer, "Avrix")).thenThrow(new IllegalStateException("Cannot serialize stats"));
+        when(target.getDescriptor()).thenThrow(new IllegalStateException("Cannot serialize stats"));
 
         ModerationActionUtils.syncPlayerStats(target, owner);
 

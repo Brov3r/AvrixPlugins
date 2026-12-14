@@ -36,17 +36,18 @@ public class PacketReceiveMixin {
     /**
      * Publishes a server-side packet received event.
      *
-     * @param reader     packet payload reader
-     * @param connection sending client connection
-     * @param callback   injection callback provided by the mixin framework
+     * @param reader        packet payload reader
+     * @param connection    sending client connection
+     * @param arrivalTimeMs packet arrival timestamp in milliseconds
+     * @param callback      injection callback provided by the mixin framework
      */
     @Inject(
             method = "onServerPacket(Lzombie/core/network/ByteBufferReader;"
-                    + "Lzombie/core/raknet/UdpConnection;)V",
+                    + "Lzombie/core/raknet/UdpConnection;J)V",
             at = @At("HEAD")
     )
     private void onServerPacketReceived(
-            ByteBufferReader reader, UdpConnection connection, CallbackInfo callback
+            ByteBufferReader reader, UdpConnection connection, long arrivalTimeMs, CallbackInfo callback
     ) {
         PacketReceiveDispatcher.dispatch(
                 (PacketTypes.PacketType) (Object) this,
@@ -83,7 +84,8 @@ public class PacketReceiveMixin {
     }
 
     @WrapOperation(
-            method = "onServerPacket(Lzombie/core/network/ByteBufferReader;Lzombie/core/raknet/UdpConnection;)V",
+            method = "onServerPacket(Lzombie/core/network/ByteBufferReader;"
+                    + "Lzombie/core/raknet/UdpConnection;J)V",
             at = @At(value = "INVOKE", target = "Lzombie/network/packets/INetworkPacket;"
                     + "processServer(Lzombie/network/PacketTypes$PacketType;Lzombie/core/raknet/UdpConnection;)V"),
             require = 1,

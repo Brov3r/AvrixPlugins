@@ -3,11 +3,9 @@ package com.avrix.api.network;
 import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.EventManager;
 import com.avrix.api.events.SubscribeEvent;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import zombie.core.network.ByteBufferReader;
-import zombie.core.random.RandStandard;
 import zombie.network.PacketTypes;
 
 import java.nio.ByteBuffer;
@@ -20,11 +18,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DisplayName("Packet Receive Event")
 class PacketReceiveDispatcherTest {
-
-    @BeforeEach
-    void initializeRandom() {
-        RandStandard.INSTANCE.init();
-    }
 
     @Test
     @DisplayName("Should publish a packet event with a duplicate payload reader")

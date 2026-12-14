@@ -296,7 +296,7 @@ GameDatabase game = Databases.game();
 
 game.queryOneAsync(
         "SELECT username FROM whitelist WHERE world = ? ORDER BY id LIMIT 1",
-        row -> row.getString(1), Core.gameSaveWorld)
+        row -> row.getString(1), Core.gameSaveWorld())
         .thenAccept(username -> Scheduler.get().runNextTick(this,
                 () -> LOGGER.info("First whitelisted player: {}", username.orElse("none"))))
         .exceptionally(failure -> {
@@ -305,7 +305,7 @@ game.queryOneAsync(
         });
 
 game.executeAsync("UPDATE whitelist SET displayName = ? WHERE world = ? AND username = ?",
-        displayName, Core.gameSaveWorld, username)
+        displayName, Core.gameSaveWorld(), username)
         .exceptionally(failure -> {
             LOGGER.warn("Could not update the display name for {}", username, failure);
             return null;
@@ -314,7 +314,7 @@ game.executeAsync("UPDATE whitelist SET displayName = ? WHERE world = ? AND user
 // Acceptable only where blocking is allowed: a synchronous, unrestricted query.
 List<String> names = game.query(
         "SELECT username FROM whitelist WHERE world = ? ORDER BY username",
-        row -> row.getString(1), Core.gameSaveWorld);
+        row -> row.getString(1), Core.gameSaveWorld());
 ```
 
 Account helpers read the Build 42 whitelist and role tables directly: `findAccountAsync(username)` looks up one

@@ -73,7 +73,7 @@ public class ServerWorldDatabaseMixin {
                     if (!conn.isClosed()) {
                         DatabaseRuntime.serverReady(
                                 Path.of(ZomboidFileSystem.instance.getCacheDir(), "db", GameServer.serverName + ".db"),
-                                () -> Core.gameSaveWorld
+                                () -> Core.gameSaveWorld()
                         );
                     }
                 } catch (SQLException | RuntimeException e) {

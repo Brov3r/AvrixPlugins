@@ -1341,12 +1341,19 @@ public final class PermissionsManager {
                 connection.setRole(role);
             }
             if (player != null && (oldRole != role || connectionChanged)) {
-                if (oldRole != role) {
+                boolean roleChanged = oldRole != role;
+                if (roleChanged) {
                     player.setRole(role);
+                    if (oldRole != null && role != null) {
+                        // 42.23.0 setRole revokes old cheats; restore newly allowed cheats like native changeRole.
+                        player.grantCheats(oldRole.getCapabilities(), role.getCapabilities());
+                    }
                 }
                 synchronizeAdminChat(player, hadChat, role);
-                if (GameServer.server && GameServer.udpEngine != null) {
-                    GameServer.sendPlayerExtraInfo(player, connection);
+                // Initial login is serialized by sendPlayerConnected after this hook.
+                if (assignment.reason() != Reason.LOGIN && GameServer.server && GameServer.udpEngine != null) {
+                    INetworkPacket.sendToAll(PacketTypes.PacketType.PlayerRole, player);
+                    INetworkPacket.sendToAll(PacketTypes.PacketType.Cheats, player);
                 }
             }
         }
@@ -1945,7 +1952,7 @@ public final class PermissionsManager {
         Connection conn = getDatabaseConnection();
         if (conn != null) {
             String resolved = DatabasePermissionsHelper.findUsernameByIdentifier(
-                    conn, clean, Core.gameSaveWorld);
+                    conn, clean, Core.gameSaveWorld());
             if (resolved != null && !resolved.isBlank()) {
                 clean = resolved;
             }

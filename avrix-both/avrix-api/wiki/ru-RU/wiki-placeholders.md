@@ -127,7 +127,7 @@ String stored = copy.value("server_online");                  // "12"
 | `%server_online%` | Текущее значение `PlayerLookupUtils.getOnlinePlayerCount()`. |
 | `%server_name%` | Публичное имя сервера. |
 | `%server_max_players%` | Настроенный лимит игроков (`getMaxPlayers()`). |
-| `%world_name%` | Имя сохранения из `Core.gameSaveWorld`. |
+| `%world_name%` | Имя сохранения из `Core.gameSaveWorld()`. |
 
 #### 🕒 Часы
 

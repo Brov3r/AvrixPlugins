@@ -21,11 +21,11 @@ runs:
       env:
         PZ_CACHE_KEY: ${{ inputs.cache-key }}
       run: |
-        $version = '42.22.2'
+        $version = '42.23.0'
         $app = '380870'
         $depot = '380871'
-        $manifest = '1755746619808321605'
-        $jarSha256 = '3C4A7C5F149D784758C6FB5F8FA85F3A21D572E38BC081400E89035F8120D287'
+        $manifest = '920995170227316057'
+        $jarSha256 = '88987DF1947615122EF2E565F16EA61AD8C090E32107EFED7511416CA45E436F'
 
         $jarName = "projectzomboid-$version.jar"
         $libs = Join-Path $env:GITHUB_WORKSPACE 'libs'

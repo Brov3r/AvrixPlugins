@@ -1,11 +1,9 @@
 package com.avrix.api.utils;
 
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import zombie.characters.IsoPlayer;
-import zombie.core.random.RandStandard;
 import zombie.core.raknet.UdpEngine;
 import zombie.iso.BuildingDef;
 import zombie.iso.IsoCell;
@@ -31,11 +29,6 @@ class SafehouseUtilsRegressionTest {
     private final UdpEngine previousEngine = GameServer.udpEngine;
     private final IsoWorld previousWorld = IsoWorld.instance;
     private final List<SafeHouse> previousHouses = new ArrayList<>(SafeHouse.getSafehouseList());
-
-    @BeforeAll
-    static void initializeGameRandomizer() {
-        RandStandard.INSTANCE.init();
-    }
 
     @BeforeEach
     void resetRegistry() {

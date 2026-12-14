@@ -61,9 +61,9 @@ a temporary zone that should disappear on restart. A key cannot be temporary and
 On a later start the cache is empty until `Regions.loadAsync(plugin, world)` restores the saved records for
 that world.
 
-`world` is the value of `Core.gameSaveWorld`, read on the game thread while a world is active. It is the
+`world` is the value of `Core.gameSaveWorld()`, read on the game thread while a world is active. It is the
 save name, not the map name: `Muldraugh, KY` is a map and is not a substitute. Capture it once
-(`String world = Core.gameSaveWorld;`) and pass it into your classes; never read `Core` from a database
+(`String world = Core.gameSaveWorld();`) and pass it into your classes; never read `Core` from a database
 callback. Save names can be reused after a wipe, so a new save with the same name sees the old saved
 regions when you call `loadAsync`.
 
@@ -163,7 +163,7 @@ that are not registered, saved or loaded:
 |:-------|:--------|:--------|
 | `Regions.get(owner, world, id)` | `Optional<Region>` | One region by world and id. |
 | `Regions.at(owner, world, x, y, z)` | `List<Region>` | Regions whose shape contains the point. |
-| `Regions.at(owner, player)` | `List<Region>` | Regions containing the player; world comes from `Core.gameSaveWorld`. |
+| `Regions.at(owner, player)` | `List<Region>` | Regions containing the player; world comes from `Core.gameSaveWorld()`. |
 | `Regions.intersecting(owner, world, shape)` | `List<Region>` | Regions whose shape intersects the given shape. |
 | `Regions.all(owner, world)` | `List<Region>` | Every cached region in the world, higher priority first, then by id. |
 
@@ -261,7 +261,7 @@ nothing was written. Let pending `saveAsync` calls finish before closing.
   Implement restrictions in your own game event handlers.
 - **Cache only.** Lookups see what was registered, saved or loaded in this process. After a restart, call
   `loadAsync` for each world you need before relying on saved regions.
-- **Save world.** Read `Core.gameSaveWorld` on the game thread while the world is active and pass it on; it
+- **Save world.** Read `Core.gameSaveWorld()` on the game thread while the world is active and pass it on; it
   is a save name, not a map name, and it can be reused after a wipe.
 - **No blocking calls.** Do not wait on `saveAsync`, `removeAsync` or `loadAsync` from the game thread; use
   callbacks or `thenAccept`, and use the [Scheduler](wiki-scheduler.md) to return results to the game thread.

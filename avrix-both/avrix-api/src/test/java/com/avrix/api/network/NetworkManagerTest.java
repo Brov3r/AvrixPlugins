@@ -2,10 +2,8 @@ package com.avrix.api.network;
 
 import com.avrix.api.events.EventManager;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import zombie.core.random.RandStandard;
 import zombie.core.raknet.UdpConnection;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
@@ -25,11 +23,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @DisplayName("Network Channel Manager")
 class NetworkManagerTest {
-
-    @BeforeEach
-    void initializeRandom() {
-        RandStandard.INSTANCE.init();
-    }
 
     @AfterEach
     void tearDown() {

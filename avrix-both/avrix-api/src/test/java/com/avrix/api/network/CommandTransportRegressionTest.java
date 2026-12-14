@@ -10,11 +10,11 @@ import zombie.core.network.ByteBufferReader;
 import zombie.core.network.ByteBufferWriter;
 import zombie.core.raknet.UdpConnection;
 import zombie.core.raknet.UdpEngine;
-import zombie.core.random.RandStandard;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
 import zombie.network.PacketTypes;
 import zombie.network.TableNetworkUtils;
+import zombie.network.anticheats.Result;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.anyByte;
 import static org.mockito.Mockito.anyInt;
 import static org.mockito.Mockito.doThrow;
@@ -49,7 +51,6 @@ class CommandTransportRegressionTest {
 
     @BeforeEach
     void setUp() {
-        RandStandard.INSTANCE.init();
         previousClient = GameClient.client;
         previousServer = GameServer.server;
         previousConnection = GameClient.connection;
@@ -128,6 +129,23 @@ class CommandTransportRegressionTest {
     }
 
     @Test
+    void dropsClientPacketsRejectedByTheRateLimit() {
+        GameServer.server = false;
+        GameClient.client = true;
+        IsoPlayer player = mock(IsoPlayer.class);
+        player.playerIndex = 2;
+        IsoPlayer.setInstance(player);
+        UdpConnection server = connection(ByteBuffer.allocate(CAPACITY));
+        when(server.validateRate(any(), anyLong())).thenReturn(Result.REJECT);
+        GameClient.connection = server;
+
+        assertThat(NetworkManager.channel("m").sendToServer("c", Map.of("value", true))).isTrue();
+        verify(server).validateRate(any(), anyLong());
+        verify(server).cancelPacket();
+        verify(server, never()).endPacket(anyInt(), anyInt(), anyByte());
+    }
+
+    @Test
     void rejectsAnOversizedBroadcastBeforeOpeningAnyRecipientBuffer() throws ReflectiveOperationException {
         UdpConnection recipient = connection(ByteBuffer.allocate(CAPACITY));
         when(recipient.isFullyConnected()).thenReturn(true);
@@ -192,6 +210,7 @@ class CommandTransportRegressionTest {
             writer.clear();
             return writer;
         });
+        when(connection.validateRate(any(), anyLong())).thenReturn(Result.ACCEPT);
         return connection;
     }
 

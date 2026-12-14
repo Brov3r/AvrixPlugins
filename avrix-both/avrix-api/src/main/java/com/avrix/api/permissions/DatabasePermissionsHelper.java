@@ -331,7 +331,7 @@ public final class DatabasePermissionsHelper {
                 ORDER BY CASE WHEN w.username = ? COLLATE NOCASE THEN 0 ELSE 1 END, w.rowid
                 LIMIT 1
                 """)) {
-            stat.setString(1, Core.gameSaveWorld);
+            stat.setString(1, Core.gameSaveWorld());
             stat.setString(2, key);
             stat.setString(3, key);
             stat.setString(4, key);
@@ -350,7 +350,7 @@ public final class DatabasePermissionsHelper {
                 FROM whitelist w LEFT JOIN role r ON r.id = w.role
                 WHERE w.world = ? ORDER BY w.rowid
                 """)) {
-            stat.setString(1, Core.gameSaveWorld);
+            stat.setString(1, Core.gameSaveWorld());
             try (ResultSet rs = stat.executeQuery()) {
                 while (rs.next()) {
                     if (key.equals(PermissionsManager.normalizeIdentifier(rs.getString("username")))) {

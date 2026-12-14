@@ -721,7 +721,7 @@ public final class WipeCommands {
                 if (server == null || server.isBlank()) {
                     throw new IOException("The server name is not available");
                 }
-                String world = Core.gameSaveWorld;
+                String world = Core.gameSaveWorld();
                 if (world == null || !world.equals(server)) {
                     throw new IOException(
                             "The running world '" + world + "' does not match server '" + server + "'");

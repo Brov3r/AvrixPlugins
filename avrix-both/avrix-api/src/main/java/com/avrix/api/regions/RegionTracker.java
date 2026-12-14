@@ -253,7 +253,7 @@ final class RegionTracker {
             forgetPresence();
             return;
         }
-        String world = Core.gameSaveWorld;
+        String world = Core.gameSaveWorld();
         if (world == null || world.isBlank()) {
             return;
         }

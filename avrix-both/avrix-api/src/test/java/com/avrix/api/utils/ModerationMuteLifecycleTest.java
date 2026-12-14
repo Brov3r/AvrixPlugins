@@ -10,11 +10,16 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import zombie.characters.IsoPlayer;
+import zombie.characters.SurvivorDesc;
 import zombie.core.Core;
+import zombie.core.network.ByteBufferReader;
 import zombie.core.network.ByteBufferWriter;
 import zombie.core.raknet.UdpConnection;
 import zombie.core.raknet.UdpEngine;
+import zombie.core.textures.ColorInfo;
+import zombie.network.GameClient;
 import zombie.network.GameServer;
+import zombie.scripting.objects.CharacterProfession;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -29,11 +34,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyByte;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -56,16 +59,17 @@ class ModerationMuteLifecycleTest {
     private UdpConnection connection;
     private final AtomicBoolean connectionMuted = new AtomicBoolean();
     private final List<WireMute> wire = new ArrayList<>();
+    private final List<Byte> wireFlags = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
         TemporaryModerationUtils.shutdown();
         previousRoot = System.getProperty(PLUGINS_ROOT);
-        previousWorld = Core.gameSaveWorld;
+        previousWorld = Core.gameSaveWorld();
         previousServer = GameServer.server;
         previousEngine = GameServer.udpEngine;
         System.setProperty(PLUGINS_ROOT, directory.resolve("plugins").toString());
-        Core.gameSaveWorld = "mute-regression";
+        Core.gameSaveWorld("mute-regression");
         GameServer.server = true;
 
         alice = player("Alice", (short) 1);
@@ -92,7 +96,7 @@ class ModerationMuteLifecycleTest {
         GameServer.PlayerToAddressMap.remove(bob);
         GameServer.udpEngine = previousEngine;
         GameServer.server = previousServer;
-        Core.gameSaveWorld = previousWorld;
+        Core.gameSaveWorld(previousWorld);
         if (previousRoot == null) {
             System.clearProperty(PLUGINS_ROOT);
         } else {
@@ -200,6 +204,59 @@ class ModerationMuteLifecycleTest {
         assertThat(wire).isEmpty();
     }
 
+    @Test
+    void muteSyncOverridesOnlyTheMuteFlagInSerializedPlayerStats() {
+        when(alice.isShowTag()).thenReturn(true);
+        when(alice.isFactionPvp()).thenReturn(true);
+
+        assertThat(ModerationActionUtils.syncPlayerStats(alice, connection, true)).isTrue();
+        assertThat(wire).containsExactly(new WireMute((short) 1, true));
+        assertThat(wireFlags).containsExactly((byte) (1 | 2 | 4));
+
+        wire.clear();
+        wireFlags.clear();
+        assertThat(ModerationActionUtils.syncPlayerStats(alice, connection, false)).isTrue();
+        assertThat(wire).containsExactly(new WireMute((short) 1, false));
+        assertThat(wireFlags).containsExactly((byte) (2 | 4));
+    }
+
+    @Test
+    void clientQueryAggregatesPerPlayerMuteFlagsAcrossLocalPlayers() {
+        IsoPlayer first = mock(IsoPlayer.class);
+        IsoPlayer second = mock(IsoPlayer.class);
+        when(first.isLocalPlayer()).thenReturn(true);
+        when(second.isLocalPlayer()).thenReturn(true);
+        when(first.isAllChatMuted()).thenReturn(false);
+        when(second.isAllChatMuted()).thenReturn(true);
+
+        IsoPlayer[] previousPlayers = IsoPlayer.players.clone();
+        int previousCount = IsoPlayer.numPlayers;
+        boolean previousClient = GameClient.client;
+        UdpConnection previousConnection = GameClient.connection;
+        try {
+            IsoPlayer.players[0] = first;
+            IsoPlayer.players[1] = second;
+            IsoPlayer.players[2] = null;
+            IsoPlayer.players[3] = null;
+            IsoPlayer.numPlayers = 2;
+            GameServer.server = false;
+            GameClient.client = true;
+            GameClient.connection = connection;
+
+            assertThat(ModerationActionUtils.isMuted(first)).isTrue();
+            assertThat(ModerationActionUtils.isMuted(second)).isTrue();
+
+            when(second.isAllChatMuted()).thenReturn(false);
+            assertThat(ModerationActionUtils.isMuted(first)).isFalse();
+        } finally {
+            GameServer.server = true;
+            GameClient.client = previousClient;
+            GameClient.connection = previousConnection;
+            System.arraycopy(previousPlayers, 0, IsoPlayer.players, 0, IsoPlayer.players.length);
+            IsoPlayer.numPlayers = previousCount;
+        }
+    }
+
     private void capturePackets() {
         AtomicReference<ByteBuffer> inProgress = new AtomicReference<>();
         when(connection.startPacket()).thenAnswer(invocation -> {
@@ -209,8 +266,16 @@ class ModerationMuteLifecycleTest {
         });
         doAnswer(invocation -> {
             ByteBuffer bytes = inProgress.get();
-            int muteOffset = bytes.position() - (1 + 3 * Float.BYTES + 2);
-            wire.add(new WireMute(bytes.getShort(3), bytes.get(muteOffset) != 0));
+            ByteBufferReader reader = new ByteBufferReader(
+                    bytes.duplicate().limit(bytes.position()).position(3));
+            short playerId = reader.getShort();
+            for (int field = 0; field < 5; field++) {
+                reader.getUTF();
+            }
+            byte flags = reader.getByte();
+            reader.getInt();
+            wire.add(new WireMute(playerId, (flags & 1) != 0));
+            wireFlags.add(flags);
             return null;
         }).when(connection).endPacket(anyInt(), anyInt(), anyByte());
     }
@@ -218,30 +283,25 @@ class ModerationMuteLifecycleTest {
     private static IsoPlayer player(String username, short onlineId) {
         IsoPlayer player = mock(IsoPlayer.class);
         AtomicBoolean permanent = new AtomicBoolean();
+        SurvivorDesc descriptor = mock(SurvivorDesc.class);
+        CharacterProfession profession = mock(CharacterProfession.class);
+        when(profession.toString()).thenReturn("base:unemployed");
+        when(descriptor.getForename()).thenReturn("Prénom");
+        when(descriptor.getSurname()).thenReturn("Surname");
+        when(descriptor.getCharacterProfession()).thenReturn(profession);
         when(player.getUsername()).thenReturn(username);
+        when(player.getOnlineID()).thenReturn(onlineId);
+        when(player.getDisplayName()).thenReturn(username);
+        when(player.getDescriptor()).thenReturn(descriptor);
+        when(player.getTagPrefix()).thenReturn("[tag]");
+        when(player.getTagColor()).thenReturn(new ColorInfo());
+        when(player.isShowTag()).thenReturn(true);
+        when(player.isFactionPvp()).thenReturn(false);
         when(player.isAllChatMuted()).thenAnswer(invocation -> permanent.get());
         doAnswer(invocation -> {
             permanent.set(invocation.getArgument(0));
             return null;
         }).when(player).setAllChatMuted(anyBoolean());
-        when(player.createPlayerStats(any(ByteBufferWriter.class), anyString())).thenAnswer(invocation -> {
-            ByteBufferWriter stats = invocation.getArgument(0);
-            stats.putShort(onlineId);
-            stats.putUTF(invocation.getArgument(1));
-            stats.putUTF(username);
-            stats.putUTF("Prénom");
-            stats.putUTF("Surname");
-            stats.putUTF("base:unemployed");
-            stats.putBoolean(true);
-            stats.putUTF("[tag]");
-            stats.putBoolean(permanent.get());
-            stats.putFloat(0.1f);
-            stats.putFloat(0.2f);
-            stats.putFloat(0.3f);
-            stats.putBoolean(false);
-            stats.putBoolean(false);
-            return stats;
-        });
         return player;
     }
 

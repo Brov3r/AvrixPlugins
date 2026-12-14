@@ -11,8 +11,8 @@ contacts:
   - "https://github.com/Brov3r"
 dependencies:
   avrix-loader: ">=2.7.0"
-  project-zomboid: ">=42.22"
-  avrix-api: ">=1.7.0"
+  project-zomboid: ">=42.23"
+  avrix-api: ">=1.7.1"
 entrypoints:
   main:
     - "io.github.brov3r.survivex.SurviveXPlugin"
