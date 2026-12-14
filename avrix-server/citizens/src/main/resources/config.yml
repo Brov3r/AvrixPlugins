@@ -1,0 +1,140 @@
+dialogue:
+  # Maximum distance in tiles for starting and continuing a citizen dialogue.
+  # Valid range: 1-20.
+  range: 4
+  # Inactivity timeout in seconds before an open dialogue session expires.
+  # Valid range: 5-3600.
+  timeoutSeconds: 60
+  # Localized dialogue messages, filled by the server administrator.
+  # Placeholders: {0} and {1} are substituted with positional values as described per key.
+  messages:
+    # Returned when the /talk command is run outside an in-game player context.
+    playerOnly: "This command must be run by an in-game player."
+    # Returned when no dialogue session is active for the player.
+    notTalking: "You are not in a dialogue."
+    # Returned when the current dialogue session ends or is cancelled.
+    dialogueEnded: "Dialogue ended."
+    # Returned when the dialogue cannot be started or accessed right now.
+    unavailable: "Dialogue is unavailable right now."
+    # Returned when the player's phrase matches several options.
+    ambiguous: "That choice is ambiguous. Please choose a number."
+    # Returned when the connection hosts multiple split-screen players.
+    splitScreen: "Dialogue is unavailable for split-screen connections."
+    # Shown when /talk is issued with missing or invalid arguments.
+    usage: "Usage: /talk <citizen name> | <number> | <phrase> | <text> | cancel"
+    # {0} is replaced with the citizen name supplied by the player.
+    noVisibleCitizen: "No visible citizen named '{0}' nearby."
+    # {0} is replaced with the number of available options.
+    choiceRange: "Choice must be between 1 and {0}."
+    # Returned when the player's input matches no option.
+    noMatchingOption: "No matching option."
+    # Returned when an empty reply is supplied on an input page.
+    enterReply: "Please enter a reply."
+    # Template for one option line; {0} is the one-based option number, {1} is the option label.
+    optionFormat: "{0}. {1}"
+    # Hint appended to pages that request free-form input.
+    inputHint: "(Type your reply with #> <text> or /talk <text>.)"
+  # Optional NPC bindings by display name (case-insensitive) or UUID.
+  # Example:
+  #   bindings:
+  #     Alice: "citizens:default"
+  #     00000000-0000-0000-0000-000000000001: "citizens:default"
+  bindings: {}
+  # Dialogue trees keyed by namespaced provider identifier.
+  # A node has text and exactly one of: options, input (next node id) or terminal: true.
+  # Options accept label, optional aliases, exactOnly, next (node id or namespaced provider id),
+  # condition (registered Java condition id) and action (registered Java action id).
+  trees:
+    "citizens:default":
+      start:
+        text: "Hello, survivor. How can I help you?"
+        options:
+          - label: "Who are you?"
+            aliases:
+              - who are you
+              - about yourself
+            exactOnly: false
+            next: about
+          - label: "Chat"
+            aliases:
+              - chat
+              - say something
+            next: smalltalk
+          - label: "Goodbye"
+            aliases:
+              - goodbye
+              - bye
+            next: farewell
+      about:
+        text: "I am just another survivor trying to get by."
+        options:
+          - label: "Back"
+            aliases:
+              - back
+            next: start
+      smalltalk:
+        text: "Something on your mind?"
+        input: reply
+      reply:
+        text: "Thanks for telling me. Take care."
+        terminal: true
+      farewell:
+        text: "Take care out there."
+        terminal: true
+
+# Independent autonomous behavior settings for stored citizens. Disabled by default.
+autonomy:
+  # Enables autonomous citizen decisions and schedule execution.
+  enabled: false
+  # Activation radius in tiles around real players.
+  # Valid range: 1-40.
+  radius: 36
+  # Maximum number of autonomous decisions evaluated per interval.
+  decisions: 8
+  # Maximum number of simultaneous navigation paths for autonomous movement.
+  maxPaths: 4
+  # Decision interval in milliseconds.
+  intervalMillis: 500
+  # Pause in seconds after /npc stop before the citizen resumes autonomy.
+  pauseSeconds: 60
+  # Schedules keyed by citizen UUID or display name -> list of intervals.
+  # Interval fields: optional from/until (HH:mm; equal times mean all day,
+  # ranges may cross midnight), priority (higher wins, ties use list order),
+  # loop (repeat steps), and steps (move, wait, action with optional condition).
+  # move uses [x, y, z] on the same floor and stops on an adjacent tile;
+  # wait is in seconds; conditions and actions use namespaced Java ids.
+  # Example:
+  # schedules:
+  #   Alice:
+  #     - from: "08:00"
+  #       until: "18:00"
+  #       priority: 1
+  #       loop: true
+  #       steps:
+  #         - move: [1024, 720, 0]
+  #         - wait: 10
+  #         - action: "ext:id"
+  #           condition: "ext:id"
+  schedules: {}
+
+# Independent automatic wandering group spawning. Disabled by default.
+population:
+  # Enables automatic spawning of wandering citizen groups.
+  enabled: false
+  # Maximum number of population-managed citizens alive at once.
+  maxCitizens: 12
+  # Maximum group size; each group spawns 1..groupSize citizens.
+  groupSize: 3
+  # Minimum spawn distance from a player in tiles.
+  minRadius: 24
+  # Maximum spawn distance from a player in tiles.
+  # Must not exceed 38.
+  maxRadius: 32
+  # Interval between population spawn checks in seconds.
+  intervalSeconds: 20
+  # Lifetime of a population-spawned citizen in seconds.
+  lifetimeSeconds: 600
+  # Maximum spawn placement attempts per group.
+  attempts: 4
+  # Name prefix for population-spawned citizens.
+  namePrefix: "Wanderer"

@@ -1,0 +1,30 @@
+schema: 2
+name: "Citizens"
+id: "citizens"
+description: "Adds friendly human survivor NPC citizens to the game."
+version: "%VERSION%"
+environment: "server"
+authors:
+  - "Brov3r"
+license: "MIT"
+contacts:
+  - "https://github.com/Brov3r/AvrixPlugins"
+dependencies:
+  avrix-api: ">=1.7.1"
+  avrix-loader: ">=2.7.1"
+  project-zomboid: ">=42.23"
+entrypoints:
+  main:
+    - "io.github.brov3r.citizens.Main"
+mixins:
+  server:
+    - "io.github.brov3r.citizens.mixins.PlayerDataRequestMixin"
+    - "io.github.brov3r.citizens.mixins.CitizenInteractionMixin"
+    - "io.github.brov3r.citizens.mixins.ZombieAttackMixin"
+    - "io.github.brov3r.citizens.mixins.CharacterIdAccessor"
+    - "io.github.brov3r.citizens.mixins.PlayerHitAccessor"
+    - "io.github.brov3r.citizens.mixins.HitAccessor"
+    - "io.github.brov3r.citizens.mixins.CitizenHitMixin"
+    - "io.github.brov3r.citizens.mixins.CitizenChatMixin"
+    - "io.github.brov3r.citizens.mixins.CitizenRadioMixin"
+    - "io.github.brov3r.citizens.mixins.ChatChannelsAccessor"
