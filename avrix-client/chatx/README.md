@@ -3,11 +3,11 @@
 </div>
 
 <p align="center">
-    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.22+-blue">
+    <img alt="PZ Version" src="https://img.shields.io/badge/Project_Zomboid-42.23+-blue">
     <img alt="Java Version" src="https://img.shields.io/badge/Java-25-orange">
     <img alt="Environment" src="https://img.shields.io/badge/Environment-client-green">
     <img alt="Avrix Loader" src="https://img.shields.io/badge/Avrix_Loader-2.6+-red">
-    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.6.0+-purple">
+    <img alt="Avrix API" src="https://img.shields.io/badge/Avrix_API-1.7.1+-purple">
 </p>
 
 **ChatX** is a client-side [Avrix](https://github.com/Brov3r/Avrix) plugin that replaces the default Project Zomboid
@@ -16,8 +16,8 @@ chat box with a customizable interface and rich message rendering.
 ## 🚀 Quick Start
 
 1. Install the [Avrix Loader](https://github.com/Brov3r/Avrix/releases) `2.6+` into the game root.
-2. Download [Avrix API](https://github.com/Brov3r/Avrix-API/releases) `1.6.0+` and
-   [ChatX](https://github.com/Brov3r/AvrixPlugins/releases) `1.1.0`, then place both JARs into `plugins/`.
+2. Download [Avrix API](https://github.com/Brov3r/Avrix-API/releases) `1.7.1+` and
+   [ChatX](https://github.com/Brov3r/AvrixPlugins/releases) `1.1.1`, then place both JARs into `plugins/`.
 3. Start Project Zomboid through the Avrix Loader.
 
 ## ✨ Features
@@ -62,8 +62,8 @@ chat box with a customizable interface and rich message rendering.
 ## 📦 Dependencies
 
 - [Avrix Loader](https://github.com/Brov3r/Avrix) `2.6+`
-- [Avrix API](https://github.com/Brov3r/Avrix-API) `1.6.0+`
-- Project Zomboid Build `42.22+`
+- [Avrix API](https://github.com/Brov3r/Avrix-API) `1.7.1+`
+- Project Zomboid Build `42.23+`
 - Java `25` (provided by the Avrix runtime)
 
 ## 🔨 Build
@@ -74,7 +74,7 @@ From the monorepo root:
 .\gradlew.bat :avrix-client:chatx:build
 ```
 
-The result is `avrix-client/chatx/build/libs/chatx-1.1.0.jar`. Avrix Loader, Avrix API, and Project Zomboid are declared
+The result is `avrix-client/chatx/build/libs/chatx-1.1.1.jar`. Avrix Loader, Avrix API, and Project Zomboid are declared
 `compileOnly`; their JARs are provided by the shared monorepo `libs/` directory.
 
 ## ⚖️ License
