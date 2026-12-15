@@ -17,6 +17,7 @@ import zombie.network.PacketTypes;
 import zombie.network.ServerMap;
 import zombie.network.packets.INetworkPacket;
 import zombie.network.packets.character.ZombieControlPacket;
+import zombie.network.packets.character.ZombiePacket;
 import zombie.network.packets.character.ZombieSynchronizationPacket;
 
 import java.util.ArrayList;
@@ -300,6 +301,7 @@ final class ZombieEncounters {
         Assignment prior = knownAssignment(zombieId, instanceId, now);
         boolean alreadyControlled = prior != null
                 && ZombieEncounterRules.isAssignmentActive(now, prior.sentAt);
+        long ownerGuid = validOwner ? owner.getConnectedGUID() : -1L;
         boolean busy = zombie.isAttacking() || zombie.isProne() || zombie.isClimbing();
         boolean realTarget = zombie.getTarget() != null;
         boolean packetHasTarget = zombie.zombiePacket != null
@@ -311,7 +313,6 @@ final class ZombieEncounters {
             if (!validOwner) {
                 return null;
             }
-            long ownerGuid = owner.getConnectedGUID();
             boolean packetTargetsPlayer = zombie.realState == NetworkVariables.ZombieState.Idle
                     && zombie.zombiePacket.target == playerId;
             boolean matchingPrior = packetTargetsPlayer
@@ -326,8 +327,29 @@ final class ZombieEncounters {
                 occupied = true;
             }
         }
+        boolean matchingPrior = prior != null
+                && prior.matches(ownerGuid, citizen.id(), playerId);
+        boolean earlyFirstRestore = false;
+        if (matchingPrior && prior.lastRestoreAt == 0L && prior.lastRestoreFailureAt == 0L
+                && ZombieEncounterRules.isAssignmentActive(now, prior.sentAt)) {
+            ZombiePacket snapshot = zombie.zombiePacket;
+            boolean freeTarget = !realTarget && !occupied && snapshot != null
+                    && ZombiePursuit.targetAllowsRestore(snapshot.target, playerId);
+            boolean freshStationaryIdle = zombie.realState == NetworkVariables.ZombieState.Idle
+                    && snapshot != null
+                    && snapshot.realState == NetworkVariables.ZombieState.Idle
+                    && ZombiePursuit.isRecentStationaryObservation(snapshot.id, zombieId,
+                            snapshot.health, snapshot.predictionType, zombie.lastRemoteUpdate,
+                            snapshot.realX, snapshot.realY, snapshot.realZ,
+                            zombie.getX(), zombie.getY(), zombie.getZ());
+            boolean freshStationaryFree = validOwner && freeTarget && freshStationaryIdle;
+            earlyFirstRestore = ZombieEncounterRules.allowEarlyFirstRestore(now, prior.sentAt,
+                    prior.lastRestoreAt, prior.lastRestoreFailureAt, matchingPrior,
+                    freshStationaryFree);
+        }
+        boolean activeControlBlock = alreadyControlled && !earlyFirstRestore;
         if (!ZombieEncounterRules.canAssignZombie(zombie.isAlive(), zombie.isDead(), zombie.isFakeDead(),
-                occupied, busy, validId, validOwner, alreadyControlled)) {
+                occupied, busy, validId, validOwner, activeControlBlock)) {
             return null;
         }
         if (!ZombieEncounterRules.sameFloor(zombie.getZ(), targetZ)) {
@@ -346,8 +368,8 @@ final class ZombieEncounters {
         }
         double dx = (double) zombie.getX() - citizen.x();
         double dy = (double) zombie.getY() - citizen.y();
-        return new Candidate(zombie, owner, zombieId, instanceId, owner.getConnectedGUID(), playerId,
-                dx * dx + dy * dy, restoreOnly);
+        return new Candidate(zombie, owner, zombieId, instanceId, ownerGuid, playerId,
+                dx * dx + dy * dy, restoreOnly, earlyFirstRestore);
     }
 
     private boolean attemptCandidate(Candidate candidate, Citizen citizen, IsoPlayer player,
@@ -364,14 +386,17 @@ final class ZombieEncounters {
                 && hasValidObservation(zombieId, instanceId, ownerGuid, targetId, citizen.id(), now);
         boolean activePrior = matchingPrior
                 && ZombieEncounterRules.isAssignmentActive(now, prior.sentAt);
-        boolean retry = !activePrior && (matchingPrior || observedRecovery);
-        long lastRestoreAt = matchingPrior && prior != null ? prior.lastRestoreAt : 0L;
-        long lastRestoreFailureAt = matchingPrior && prior != null ? prior.lastRestoreFailureAt : 0L;
+        boolean earlyActive = candidate.earlyRestore && activePrior;
+        boolean retry = (!activePrior && (matchingPrior || observedRecovery)) || earlyActive;
+        long lastRestoreAt = prior == null ? 0L : prior.lastRestoreAt;
+        long lastRestoreFailureAt = prior == null ? 0L : prior.lastRestoreFailureAt;
         long lastControlLogAt = matchingPrior && prior != null ? prior.lastControlLogAt : 0L;
+        boolean restoreSlotUsed = state.restoreUsed;
+        boolean suppressEarlyControl = earlyActive && restoreSlotUsed;
 
         boolean canRestore = retry
                 && zombie.realState == NetworkVariables.ZombieState.Idle
-                && !state.restoreUsed
+                && !restoreSlotUsed
                 && ZombieEncounterRules.allowRestore(now, lastRestoreAt)
                 && ZombieEncounterRules.allowRestoreFailureRetry(now, lastRestoreFailureAt);
         boolean restored = false;
@@ -391,7 +416,7 @@ final class ZombieEncounters {
         }
 
         boolean controlSent = false;
-        if (!restored && !candidate.restoreOnly) {
+        if (!restored && !candidate.restoreOnly && !suppressEarlyControl) {
             controlSent = sendControl(owner, zombie, player, zombieId);
             if (controlSent) {
                 if (retry) {
@@ -608,7 +633,8 @@ final class ZombieEncounters {
     }
 
     private record Candidate(IsoZombie zombie, UdpConnection owner, short zombieId, int zombieInstanceId,
-                             long ownerGuid, short targetId, double distanceSquared, boolean restoreOnly) {
+                             long ownerGuid, short targetId, double distanceSquared, boolean restoreOnly,
+                             boolean earlyRestore) {
     }
 
     private record Assignment(int zombieInstanceId, long ownerGuid, short targetId, UUID citizenId,

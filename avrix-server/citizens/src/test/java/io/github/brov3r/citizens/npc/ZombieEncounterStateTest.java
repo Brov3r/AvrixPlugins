@@ -108,6 +108,19 @@ class ZombieEncounterStateTest {
     }
 
     @Test
+    void earlyFirstRestoreIsClosedByEitherAttemptAndEndsWithControlWindow() {
+        long sentAt = 1_000L;
+
+        assertTrue(ZombieEncounterRules.allowEarlyFirstRestore(2_499L, sentAt, 0L, 0L, true, true));
+        assertFalse(ZombieEncounterRules.allowEarlyFirstRestore(2_500L, sentAt, 0L, 0L, true, true));
+        assertFalse(ZombieEncounterRules.allowEarlyFirstRestore(999L, sentAt, 0L, 0L, true, true));
+        assertFalse(ZombieEncounterRules.allowEarlyFirstRestore(2_000L, sentAt, 1_500L, 0L, true, true));
+        assertFalse(ZombieEncounterRules.allowEarlyFirstRestore(2_000L, sentAt, 0L, 1_500L, true, true));
+        assertFalse(ZombieEncounterRules.allowEarlyFirstRestore(2_000L, sentAt, 0L, 0L, false, true));
+        assertFalse(ZombieEncounterRules.allowEarlyFirstRestore(2_000L, sentAt, 0L, 0L, true, false));
+    }
+
+    @Test
     void observationAndRelevantDistanceRulesAreBounded() {
         long ttl = ZombieEncounterRules.OBSERVATION_TTL_MILLIS;
         assertTrue(ZombieEncounterRules.isObservationLive(10_000L + ttl - 1L, 10_000L));

@@ -198,6 +198,26 @@ final class ZombieEncounterRules {
     }
 
     /**
+     * Checks whether a first active encounter assignment may try its first pursuit restore
+     * immediately before the control assignment window expires.
+     *
+     * @param now current time in milliseconds
+     * @param sentAt time when the active control assignment was sent
+     * @param lastRestoreAt time of the last successful restore for the zombie instance, or zero when never restored
+     * @param lastRestoreFailureAt time of the last failed restore for the zombie instance, or zero when never failed
+     * @param matchingPrior whether the active assignment matches the current owner, citizen and target
+     * @param freshStationaryFree whether the cached snapshot is fresh, stationary, idle and free for this target
+     * @return true when the first pursuit restore may be attempted before the control window ends
+     */
+    static boolean allowEarlyFirstRestore(long now, long sentAt, long lastRestoreAt,
+                                          long lastRestoreFailureAt, boolean matchingPrior,
+                                          boolean freshStationaryFree) {
+        return matchingPrior && freshStationaryFree
+                && lastRestoreAt == 0L && lastRestoreFailureAt == 0L
+                && isAssignmentActive(now, sentAt);
+    }
+
+    /**
      * Checks whether a zombie may run an expensive pursuit restore at this time.
      *
      * @param now current time in milliseconds
