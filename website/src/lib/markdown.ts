@@ -6,9 +6,19 @@
  */
 
 import { esc } from './html';
+import { iconMarkup } from './icons';
 
 const SAFE_URL = /^(https?:\/\/|mailto:)/i;
 const README_IMAGE = /^!\[((?:\\.|[^\]\\])*)]\(\s*(?:<([^<>\r\n]+)>|((?:\\[^\r\n]|[^\s()\\])+))\s*(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*)?\)/;
+const ALERT_MARKER = /^ {0,3}> {0,4}\[!([a-z]+)\][ \t]*$/i;
+const ALERT_QUOTE = /^ {0,3}>[ \t]?(.*)$/;
+const ALERT_TYPES = new Map<string, { icon: string; title: string }>([
+    ['note', { icon: 'info', title: 'Note' }],
+    ['tip', { icon: 'lightbulb', title: 'Tip' }],
+    ['important', { icon: 'message-square', title: 'Important' }],
+    ['warning', { icon: 'alert-triangle', title: 'Warning' }],
+    ['caution', { icon: 'flame', title: 'Caution' }],
+]);
 
 export interface MarkdownOptions {
     resolveLink?: (url: string) => string;
@@ -312,13 +322,18 @@ function inlineLine(line: string, resolveLink?: (url: string) => string): string
  * Renders a Markdown document with a small supported subset of syntax.
  *
  * Supported: headings, paragraphs, emphasis, inline code, fenced code,
- * ordered and unordered lists, tables, blockquotes, horizontal rules and links.
+ * ordered and unordered lists, tables, blockquotes, GitHub alerts,
+ * horizontal rules and links.
  *
  * @param source raw Markdown text
  * @param options optional relative link resolver and README-only block support
  * @returns safe HTML
  */
 export function renderMarkdown(source: string, options: MarkdownOptions = {}): string {
+    return renderBlocks(source, options, true);
+}
+
+function renderBlocks(source: string, options: MarkdownOptions, allowAlerts: boolean): string {
     const { resolveLink } = options;
     const text = String(source ?? '').replace(/\r\n?/g, '\n');
     if (!text.trim()) return '';
@@ -453,6 +468,33 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): s
 
         const quote = /^&gt;\s?(.*)$/.exec(trimmed);
         if (quote) {
+            const listQuote = lists.length > 0 && line.length - line.trimStart().length >= lists[0].contentIndent;
+            const topLevelQuote = !listQuote && (index === 0 || !/^ {0,3}>/.test(rawLines[index - 1]));
+            const marker = allowAlerts && topLevelQuote ? ALERT_MARKER.exec(rawLines[index]) : null;
+            const type = marker?.[1].toLowerCase();
+            const alert = type ? ALERT_TYPES.get(type) : undefined;
+            if (type && alert) {
+                const body: string[] = [];
+                let end = index;
+                for (let next = index + 1; next < rawLines.length; next += 1) {
+                    const quoted = ALERT_QUOTE.exec(rawLines[next]);
+                    if (!quoted) break;
+                    body.push(quoted[1]);
+                    end = next;
+                }
+                if (body.some((line) => line.trim())) {
+                    flushParagraph();
+                    flushList();
+                    const content = renderBlocks(body.join('\n'), options, false);
+                    html.push(
+                        `<div class="markdown-alert markdown-alert--${type}"><p class="markdown-alert-title" lang="en">`
+                        + `${iconMarkup(alert.icon, 'size-4 shrink-0')}${alert.title}</p>`
+                        + `${content}</div>`
+                    );
+                    index = end;
+                    continue;
+                }
+            }
             flushParagraph();
             flushList();
             html.push(`<blockquote>${inline(quote[1], resolveLink)}</blockquote>`);

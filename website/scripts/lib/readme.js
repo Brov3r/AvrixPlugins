@@ -34,7 +34,7 @@ function extractIntro(lines) {
 
         let end = start + 1;
         while (end < lines.length && lines[end].trim()
-            && !/^ {0,3}(?:#{1,6}\s|`{3,}|~{3,})/.test(lines[end])) end += 1;
+            && !/^ {0,3}(?:#{1,6}\s|`{3,}|~{3,}|>)/.test(lines[end])) end += 1;
         return { text: lines.slice(start, end).join('\n'), start, end };
     }
     return { text: '', start: 0, end: 0 };

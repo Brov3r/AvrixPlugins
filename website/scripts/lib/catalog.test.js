@@ -143,6 +143,15 @@ test('keeps short original README introductions and all author sections', () => 
     ]);
 });
 
+test('does not swallow a GitHub alert into the README introduction', () => {
+    const result = parseReadme('First line\ncontinued.\n> [!TIP]\n> Keep this.\n\n## Usage\nSteps');
+    expect(result.intro).toBe('First line\ncontinued.');
+    expect(result.sections).toEqual([
+        { title: '', markdown: '> [!TIP]\n> Keep this.' },
+        { title: 'Usage', markdown: 'Steps' }
+    ]);
+});
+
 test('reads only the author-configured README path without searching for translations', async () => {
     const fetchMock = vi.fn(async () => new Response('# Author title\n\nOriginal English wording.'));
     vi.stubGlobal('fetch', fetchMock);

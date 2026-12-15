@@ -58,6 +58,77 @@ describe('Markdown blocks', () => {
     });
 });
 
+describe('Markdown alerts', () => {
+    it('renders the README warning alert with a single body paragraph', () => {
+        const html = renderMarkdown(
+            '> [!WARNING]\n> False positives are possible, and Protegon cannot guarantee 100% protection.',
+            { readme: true }
+        );
+
+        expect(html).toMatch(
+            /^<div class="markdown-alert markdown-alert--warning"><p class="markdown-alert-title" lang="en">[\s\S]*?Warning<\/p><p>False positives are possible, and Protegon cannot guarantee 100% protection\.<\/p><\/div>$/
+        );
+        expect(html).not.toContain('[!WARNING]');
+        expect(html).not.toContain('<blockquote');
+    });
+
+    it.each([
+        ['NOTE', 'note', 'Note'],
+        ['TIP', 'tip', 'Tip'],
+        ['IMPORTANT', 'important', 'Important'],
+        ['CAUTION', 'caution', 'Caution'],
+    ])('renders %s alerts with their own variant in default release mode', (marker, variant, title) => {
+        const html = renderMarkdown(`> [!${marker}]\n> Alert body.`);
+
+        expect(html).toMatch(
+            new RegExp(
+                `^<div class="markdown-alert markdown-alert--${variant}"><p class="markdown-alert-title" lang="en">[\\s\\S]*?${title}</p><p>Alert body\\.</p></div>$`
+            )
+        );
+        expect(html).not.toContain(`[!${marker}]`);
+        expect(html).not.toContain('<blockquote');
+    });
+
+    it('handles CRLF quoted paragraphs, inline formatting, relative links and single HTML escaping', () => {
+        const source = [
+            '> [!NOTE]',
+            '> First **bold** line',
+            '>',
+            '> Second [link](docs/guide.md) <tag>',
+            'Outside paragraph.',
+        ].join('\r\n');
+
+        const html = renderMarkdown(source, {
+            resolveLink: (url) => `https://example.com/${url}`,
+        });
+
+        expect(html).toMatch(
+            /^<div class="markdown-alert markdown-alert--note"><p class="markdown-alert-title" lang="en">[\s\S]*?<\/p><p>First <strong>bold<\/strong> line<\/p>\s*<p>Second <a href="https:\/\/example\.com\/docs\/guide\.md" target="_blank" rel="noopener noreferrer">link<\/a> &lt;tag&gt;<\/p><\/div>\s*<p>Outside paragraph\.<\/p>$/
+        );
+        expect(html).toContain('&lt;tag&gt;');
+        expect(html).not.toContain('&amp;lt;');
+        expect(html).not.toContain('[!NOTE]');
+        expect(html).not.toContain('<blockquote');
+    });
+
+    it.each([
+        ['an ordinary quote', '> Just a quote', '<blockquote>Just a quote</blockquote>'],
+        ['an unknown marker', '> [!UNKNOWN]\n> Body text', '<blockquote>[!UNKNOWN]</blockquote>'],
+        ['a marker in the middle of a quote', '> Intro text\n> [!WARNING]\n> Body text', '<blockquote>[!WARNING]</blockquote>'],
+        ['a lone marker', '> [!TIP]', '<blockquote>[!TIP]</blockquote>'],
+        ['a nested quote', '> > [!CAUTION]\n> > Body text', '<blockquote>&gt; [!CAUTION]</blockquote>'],
+        ['a marker with trailing text', '> [!IMPORTANT] trailing text\n> Body text', '<blockquote>[!IMPORTANT] trailing text</blockquote>'],
+        ['a quoted marker inside a list item', '- Item\n  > [!NOTE]\n  > Text', '<blockquote>[!NOTE]</blockquote>'],
+        ['a code-indented marker inside a quote', '>     [!WARNING]\n>     code example', '[!WARNING]'],
+        ['a fenced code example', '```\n> [!NOTE]\n> Body text\n```', '<pre><code>&gt; [!NOTE]\n&gt; Body text</code></pre>'],
+    ])('keeps %s literal instead of rendering an alert', (_label, source, preserved) => {
+        const html = renderMarkdown(source);
+
+        expect(html).toContain(preserved);
+        expect(html).not.toContain('markdown-alert');
+    });
+});
+
 describe('Markdown tables', () => {
     it('keeps escaped pipes inside inline code without dropping later cells', () => {
         const source = [
