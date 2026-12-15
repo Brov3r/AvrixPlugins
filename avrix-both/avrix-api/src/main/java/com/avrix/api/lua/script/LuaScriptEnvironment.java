@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import se.krka.kahlua.integration.LuaReturn;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
+import se.krka.kahlua.vm.ChunkOrigin;
 import se.krka.kahlua.vm.JavaFunction;
 import se.krka.kahlua.vm.KahluaTable;
 import se.krka.kahlua.vm.KahluaThread;
@@ -231,7 +232,7 @@ public final class LuaScriptEnvironment {
             LuaClosure closure;
             try (InputStream input = module.source().open(module.path());
                     Reader reader = openReader(input)) {
-                closure = compile(reader, module.id());
+                closure = compile(reader, module);
             }
 
             LuaReturn luaReturn = LuaManager.caller.protectedCall(thread, closure, new Object[0]);
@@ -353,11 +354,14 @@ public final class LuaScriptEnvironment {
         return result;
     }
 
-    private LuaClosure compile(Reader reader, String moduleId) throws IOException {
+    private LuaClosure compile(Reader reader, LuaScriptModule module) throws IOException {
         boolean previousRewriteEvents = LuaCompiler.rewriteEvents;
         LuaCompiler.rewriteEvents = false;
         try {
-            return LuaCompiler.loadis(reader, moduleId, luaEnvironment);
+            String path = module.path();
+            String filename = path.substring(path.lastIndexOf('/') + 1);
+            ChunkOrigin origin = new ChunkOrigin(filename, module.id(), null);
+            return LuaCompiler.loadis(reader, module.id(), luaEnvironment, origin);
         } finally {
             LuaCompiler.rewriteEvents = previousRewriteEvents;
         }

@@ -157,6 +157,37 @@ class LuaScriptLoaderTest {
     }
 
     @Test
+    @DisplayName("Should keep distinct origin filenames for same relative path in different sources")
+    void shouldKeepDistinctOriginFilenames(@TempDir Path directory) throws IOException {
+        Path events = directory.resolve("events");
+        Files.createDirectories(events);
+        Files.writeString(events.resolve("handler.lua"), "DirectoryHandler = function() end",
+                StandardCharsets.UTF_8);
+
+        Path jar = createJar(directory, Map.of(
+                "lua/events/handler.lua", "JarHandler = function() end"));
+
+        LuaScriptSource directorySource = LuaScriptSource.directory(directory);
+        LuaScriptSource jarSource = LuaScriptSource.jar(jar, "lua");
+        LuaScriptLoader.load(directorySource, "events/handler.lua");
+        LuaScriptLoader.load(jarSource, "events/handler.lua");
+        LuaScriptLoader.onGameBoot();
+
+        LuaClosure directoryCallback = (LuaClosure) environment.rawget("DirectoryHandler");
+        LuaClosure jarCallback = (LuaClosure) environment.rawget("JarHandler");
+        assertThat(directoryCallback.prototype.origin.file()).isEqualTo("handler.lua");
+        assertThat(jarCallback.prototype.origin.file()).isEqualTo("handler.lua");
+        assertThat(directoryCallback.prototype.origin.filename())
+                .isNotBlank()
+                .startsWith(directorySource.id())
+                .endsWith("events/handler.lua");
+        assertThat(jarCallback.prototype.origin.filename())
+                .isNotBlank()
+                .startsWith(jarSource.id())
+                .endsWith("events/handler.lua");
+    }
+
+    @Test
     @DisplayName("Should load a JAR directory as a group root")
     void shouldLoadJarGroupRoot(@TempDir Path directory) throws IOException {
         Map<String, String> entries = new LinkedHashMap<>();
