@@ -553,6 +553,7 @@ public final class ModerationActionUtils {
                 disconnectBannedSessions(Kind.USER, cleanName, reason);
             }
             logAccountBan(account.username(), reason);
+            ModerationEventDispatch.ban(ModerationEvent.Target.USERNAME, account.username(), ban, null);
             return recordAction("user", account.username(), reason, ban);
         } catch (SQLException | RuntimeException ex) {
             LOGGER.error("Failed to {} user '{}'", ban ? "ban" : "unban", cleanName, ex);
@@ -591,6 +592,7 @@ public final class ModerationActionUtils {
             if (ban) {
                 disconnectBannedSessions(Kind.STEAM, cleanSteamId, reason);
             }
+            ModerationEventDispatch.ban(ModerationEvent.Target.STEAM_ID, cleanSteamId, ban, null);
             return recordAction("SteamID", cleanSteamId, reason, ban);
         } catch (SQLException | RuntimeException ex) {
             LOGGER.error("Failed to {} SteamID '{}'", ban ? "ban" : "unban", cleanSteamId, ex);
@@ -633,6 +635,7 @@ public final class ModerationActionUtils {
             if (!changed) {
                 return ModerationResult.failure(ban ? "Address is already banned" : "No address-only ban for this IP");
             }
+            ModerationEventDispatch.ban(ModerationEvent.Target.IP, cleanIp, ban, null);
             return recordAction("IP", cleanIp, reason, ban);
         } catch (SQLException | RuntimeException ex) {
             LOGGER.error("Failed to {} IP '{}'", ban ? "ban" : "unban", cleanIp, ex);
@@ -680,6 +683,7 @@ public final class ModerationActionUtils {
             } else if (!ModerationDatabase.removeAccountIpBans(database, accountName)) {
                 return ModerationResult.failure("No associated IP ban for this account");
             }
+            ModerationEventDispatch.ban(ModerationEvent.Target.ACCOUNT_IP, accountName, ban, null);
             return recordAction("account IP", accountName, reason, ban);
         } catch (SQLException | RuntimeException ex) {
             LOGGER.error("Failed to {} IP for user '{}'", ban ? "ban" : "unban", cleanName, ex);

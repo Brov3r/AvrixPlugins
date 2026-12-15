@@ -226,6 +226,7 @@ public final class TemporaryModerationUtils {
             UNCONNECTED_MUTES.put(player, key);
             player.setAllChatMuted(true);
         }
+        ModerationEventDispatch.temporary(key, true, expires);
         return true;
     }
 
@@ -260,11 +261,15 @@ public final class TemporaryModerationUtils {
      */
     public static synchronized boolean unmutePlayer(String username) {
         Key key = key(Kind.MUTE, username);
-        if (!GameServer.server || key == null || !ensureState() || !entries.containsKey(key)
-                || !commitEntry(key, null)) {
+        if (!GameServer.server || key == null || !ensureState()) {
+            return false;
+        }
+        Entry previous = entries.get(key);
+        if (previous == null || !commitEntry(key, null)) {
             return false;
         }
         refreshMutes(Instant.now());
+        ModerationEventDispatch.temporary(key, false, previous.expiresAt());
         return true;
     }
 
@@ -423,6 +428,7 @@ public final class TemporaryModerationUtils {
     }
 
     static synchronized void updatePermanentMute(IsoPlayer player, boolean muted, UdpConnection connection) {
+        boolean priorPermanent = player.isAllChatMuted() && !UNCONNECTED_MUTES.containsKey(player);
         UNCONNECTED_MUTES.remove(player);
         if (connection != null) {
             ConnectionMute state = CONNECTION_MUTES.get(connection);
@@ -437,6 +443,9 @@ public final class TemporaryModerationUtils {
         player.setAllChatMuted(muted);
         if (connection != null) {
             refreshMute(connection, Instant.now(), false, player);
+        }
+        if (priorPermanent != muted) {
+            ModerationEventDispatch.mute(player.getUsername(), muted, null);
         }
     }
 
@@ -549,17 +558,24 @@ public final class TemporaryModerationUtils {
         if (entry.isActive(Instant.now())) {
             ModerationActionUtils.disconnectBannedSessions(kind, key.target(), entry.reason());
         }
+        ModerationEventDispatch.temporary(key, true, entry.expiresAt());
         return ModerationResult.success("Temporary ban set for " + target.strip());
     }
 
     private static synchronized ModerationResult unban(Kind kind, String target) {
         Key key = key(kind, target);
-        if (!GameServer.server || key == null || !ensureState() || !entries.containsKey(key)) {
+        if (!GameServer.server || key == null || !ensureState()) {
             return ModerationResult.failure("No owned temporary ban for this target");
         }
-        return commitEntry(key, null)
-                ? ModerationResult.success("Temporary ban removed for " + target.strip())
-                : ModerationResult.failure("Could not save removal of temporary ban");
+        Entry previous = entries.get(key);
+        if (previous == null) {
+            return ModerationResult.failure("No owned temporary ban for this target");
+        }
+        if (!commitEntry(key, null)) {
+            return ModerationResult.failure("Could not save removal of temporary ban");
+        }
+        ModerationEventDispatch.temporary(key, false, previous.expiresAt());
+        return ModerationResult.success("Temporary ban removed for " + target.strip());
     }
 
     private static void refreshMutes(Instant now) {

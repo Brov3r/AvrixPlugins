@@ -1,5 +1,9 @@
 package com.avrix.api.utils;
 
+import com.avrix.api.events.AvrixEvents;
+import com.avrix.api.events.EventManager;
+import com.avrix.api.events.SubscribeEvent;
+import com.avrix.api.scheduler.SchedulerRuntime;
 import com.avrix.api.utils.TemporarySanctionStore.Entry;
 import com.avrix.api.utils.TemporarySanctionStore.Key;
 import com.avrix.api.utils.TemporarySanctionStore.Kind;
@@ -30,10 +34,12 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyByte;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -60,6 +66,7 @@ class ModerationMuteLifecycleTest {
     private final AtomicBoolean connectionMuted = new AtomicBoolean();
     private final List<WireMute> wire = new ArrayList<>();
     private final List<Byte> wireFlags = new ArrayList<>();
+    private final ModerationListener listener = new ModerationListener();
 
     @BeforeEach
     void setUp() {
@@ -257,6 +264,49 @@ class ModerationMuteLifecycleTest {
         }
     }
 
+    @Test
+    void muteAndUnmuteTransitionsPublishOneDeferredEventPerStateChangeWithoutLocks() {
+        TemporaryModerationUtils.startServer();
+        try {
+            EventManager.register(this, listener);
+            assertThat(ModerationActionUtils.mutePlayer(alice)).isTrue();
+            assertThat(alice.isAllChatMuted()).isTrue();
+            assertThat(ModerationActionUtils.mutePlayer(alice)).isTrue();
+            assertThat(TemporaryModerationUtils.mutePlayer(bob, Duration.ofHours(1))).isTrue();
+            Optional<Instant> bobDeadline = TemporaryModerationUtils.getMuteExpiration("Bob");
+            assertThat(bobDeadline).isPresent();
+            assertThat(ModerationActionUtils.unmutePlayer(alice)).isTrue();
+            assertThat(alice.isAllChatMuted()).isFalse();
+            assertThat(connectionMuted).isTrue();
+            assertThat(TemporaryModerationUtils.unmutePlayer(bob)).isTrue();
+            assertThat(TemporaryModerationUtils.unmutePlayer(bob)).isFalse();
+            assertThat(connectionMuted).isFalse();
+            assertThat(listener.observed).isEmpty();
+
+            SchedulerRuntime.gameTick();
+
+            assertThat(listener.observed)
+                    .extracting(observation -> observation.muted(),
+                            observation -> observation.event().target(),
+                            observation -> observation.event().targetId(),
+                            observation -> observation.event().expiresAt())
+                    .containsExactly(
+                            tuple(true, ModerationEvent.Target.USERNAME, "alice", Optional.empty()),
+                            tuple(true, ModerationEvent.Target.USERNAME, "bob", bobDeadline),
+                            tuple(false, ModerationEvent.Target.USERNAME, "alice", Optional.empty()),
+                            tuple(false, ModerationEvent.Target.USERNAME, "bob", bobDeadline));
+            assertThat(listener.observed).allSatisfy(observation -> {
+                assertThat(observation.thread()).isSameAs(Thread.currentThread());
+                assertThat(observation.moderationMonitorHeld()).isFalse();
+                assertThat(observation.actionMonitorHeld()).isFalse();
+            });
+            SchedulerRuntime.gameTick();
+            assertThat(listener.observed).hasSize(4);
+        } finally {
+            EventManager.unregisterAll(this);
+        }
+    }
+
     private void capturePackets() {
         AtomicReference<ByteBuffer> inProgress = new AtomicReference<>();
         when(connection.startPacket()).thenAnswer(invocation -> {
@@ -303,6 +353,35 @@ class ModerationMuteLifecycleTest {
             return null;
         }).when(player).setAllChatMuted(anyBoolean());
         return player;
+    }
+
+    private final class ModerationListener {
+        private final List<Observation> observed = new ArrayList<>();
+
+        @SubscribeEvent(AvrixEvents.PLAYER_MUTED)
+        private void onPlayerMuted(ModerationEvent event) {
+            observed.add(observe(true, event));
+        }
+
+        @SubscribeEvent(AvrixEvents.PLAYER_UNMUTED)
+        private void onPlayerUnmuted(ModerationEvent event) {
+            observed.add(observe(false, event));
+        }
+
+        private Observation observe(boolean muted, ModerationEvent event) {
+            return new Observation(muted, event, Thread.currentThread(),
+                    Thread.holdsLock(TemporaryModerationUtils.class),
+                    Thread.holdsLock(ModerationActionUtils.class));
+        }
+    }
+
+    private record Observation(
+            boolean muted,
+            ModerationEvent event,
+            Thread thread,
+            boolean moderationMonitorHeld,
+            boolean actionMonitorHeld
+    ) {
     }
 
     private record WireMute(short playerId, boolean muted) {

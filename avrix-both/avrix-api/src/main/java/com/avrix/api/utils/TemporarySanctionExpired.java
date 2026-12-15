@@ -53,7 +53,7 @@ public record TemporarySanctionExpired(Kind kind, String targetId, Instant expir
         CHAT_MUTE
     }
 
-    private static final class IpAlias {
+    static final class IpAlias {
         private static final String ALGORITHM = "HmacSHA256";
         private static final SecretKeySpec SECRET = generateKey();
 
@@ -67,7 +67,7 @@ public record TemporarySanctionExpired(Kind kind, String targetId, Instant expir
             return new SecretKeySpec(key, ALGORITHM);
         }
 
-        private static String forAddress(String address) {
+        static String forAddress(String address) {
             try {
                 Mac mac = Mac.getInstance(ALGORITHM);
                 mac.init(SECRET);

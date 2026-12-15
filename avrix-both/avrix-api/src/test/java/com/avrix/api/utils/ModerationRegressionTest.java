@@ -1,5 +1,8 @@
 package com.avrix.api.utils;
 
+import com.avrix.api.events.AvrixEvents;
+import com.avrix.api.events.EventManager;
+import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.scheduler.SchedulerRuntime;
 import com.avrix.api.utils.TemporarySanctionStore.Entry;
 import com.avrix.api.utils.TemporarySanctionStore.Key;
@@ -26,7 +29,10 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,6 +50,7 @@ class ModerationRegressionTest {
     private static final String PLUGINS_ROOT = "avrix.plugins.root";
     private static final String USERNAME = "Survivor";
     private static final String IP = "203.0.113.10";
+    private static final String PRIVATE_REASON = "private moderation note";
     private static final Key USER = new Key(Kind.USER, "survivor");
     private static final Key MUTE = new Key(Kind.MUTE, "survivor");
 
@@ -57,6 +64,7 @@ class ModerationRegressionTest {
     private UdpEngine previousEngine;
     private ServerWorldDatabase previousDatabase;
     private Connection database;
+    private final ModerationListener listener = new ModerationListener();
 
     @BeforeEach
     void setUp() throws Exception {
@@ -237,6 +245,100 @@ class ModerationRegressionTest {
     }
 
     @Test
+    void publishesPermanentIpChangesOnceAfterTickWithOpaqueAlias() throws Exception {
+        EventManager.register(this, listener);
+        try {
+            assertThat(ModerationActionUtils.banIp(IP, PRIVATE_REASON).success()).isTrue();
+            assertThat(ModerationActionUtils.banIp(IP, PRIVATE_REASON).success()).isFalse();
+            assertThat(listener.banned).isEmpty();
+            assertThat(listener.unbanned).isEmpty();
+
+            assertThat(ModerationActionUtils.unbanIp(IP).success()).isTrue();
+            assertThat(ModerationActionUtils.unbanIp(IP).success()).isFalse();
+            assertThat(listener.banned).isEmpty();
+            assertThat(listener.unbanned).isEmpty();
+
+            SchedulerRuntime.gameTick();
+
+            assertThat(listener.banned).hasSize(1);
+            assertThat(listener.unbanned).hasSize(1);
+            ModerationEvent ban = listener.banned.get(0);
+            ModerationEvent unban = listener.unbanned.get(0);
+            assertThat(ban.target()).isEqualTo(ModerationEvent.Target.IP);
+            assertThat(unban.target()).isEqualTo(ModerationEvent.Target.IP);
+            assertThat(ban.targetId()).matches("ip:[0-9a-f]{64}");
+            assertThat(unban.targetId()).isEqualTo(ban.targetId());
+            assertThat(ban.expiresAt()).isEmpty();
+            assertThat(unban.expiresAt()).isEmpty();
+            assertThat(ban.toString()).doesNotContain(IP, PRIVATE_REASON);
+            assertThat(unban.toString()).doesNotContain(IP, PRIVATE_REASON);
+        } finally {
+            EventManager.unregisterAll(this);
+        }
+    }
+
+    @Test
+    void publishesTemporaryUsernameChangesAndManualRemovalButNotExpiry() throws Exception {
+        EventManager.register(this, listener);
+        try {
+            TemporaryModerationUtils.startServer();
+            assertThat(TemporaryModerationUtils.banPlayer(USERNAME, "Initial", Duration.ofHours(1)).success()).isTrue();
+            Instant firstExpiration = TemporaryModerationUtils.getBanExpiration(USERNAME).orElseThrow();
+            assertThat(TemporaryModerationUtils.banPlayer(USERNAME, "Renewed", Duration.ofHours(3)).success()).isTrue();
+            Instant latestExpiration = TemporaryModerationUtils.getBanExpiration(USERNAME).orElseThrow();
+            assertThat(latestExpiration).isAfter(firstExpiration);
+            assertThat(TemporaryModerationUtils.unbanPlayer(USERNAME).success()).isTrue();
+
+            assertThat(listener.banned).isEmpty();
+            assertThat(listener.unbanned).isEmpty();
+            SchedulerRuntime.gameTick();
+
+            assertThat(listener.banned).hasSize(2);
+            assertThat(listener.banned).allSatisfy(event -> {
+                assertThat(event.target()).isEqualTo(ModerationEvent.Target.USERNAME);
+                assertThat(event.targetId()).isEqualTo("survivor");
+            });
+            assertThat(listener.banned).extracting(ModerationEvent::expiresAt)
+                    .containsExactlyInAnyOrder(Optional.of(firstExpiration), Optional.of(latestExpiration));
+            assertThat(listener.unbanned).hasSize(1);
+            ModerationEvent removal = listener.unbanned.get(0);
+            assertThat(removal.target()).isEqualTo(ModerationEvent.Target.USERNAME);
+            assertThat(removal.targetId()).isEqualTo("survivor");
+            assertThat(removal.expiresAt()).contains(latestExpiration);
+
+            assertThat(TemporaryModerationUtils.banPlayer("OtherPlayer", "Other", Duration.ofHours(2)).success())
+                    .isTrue();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).hasSize(3);
+            TemporaryModerationUtils.processExpired(Instant.now().plus(Duration.ofHours(5)));
+            SchedulerRuntime.gameTick();
+
+            assertThat(listener.unbanned).hasSize(1);
+            assertThat(listener.unbanned.get(0).targetId()).isEqualTo("survivor");
+        } finally {
+            EventManager.unregisterAll(this);
+        }
+    }
+
+    @Test
+    void publishesNoModerationEventWhenTemporaryWriteFails() throws Exception {
+        EventManager.register(this, listener);
+        try {
+            TemporaryModerationUtils.startServer();
+            Path state = TemporaryModerationUtils.stateFile();
+            Files.createDirectories(state);
+
+            TemporaryModerationUtils.banPlayer(USERNAME, "", Duration.ofHours(1));
+            SchedulerRuntime.gameTick();
+
+            assertThat(listener.banned).isEmpty();
+            assertThat(listener.unbanned).isEmpty();
+        } finally {
+            EventManager.unregisterAll(this);
+        }
+    }
+
+    @Test
     void cancelsTheOwnersPacketWhenPlayerStatsSerializationFails() {
         UdpConnection owner = mock(UdpConnection.class);
         IsoPlayer target = mock(IsoPlayer.class);
@@ -248,6 +350,21 @@ class ModerationRegressionTest {
 
         verify(owner).cancelPacket();
         verify(owner, never()).endPacket(anyInt(), anyInt(), anyByte());
+    }
+
+    private final class ModerationListener {
+        private final List<ModerationEvent> banned = new ArrayList<>();
+        private final List<ModerationEvent> unbanned = new ArrayList<>();
+
+        @SubscribeEvent(AvrixEvents.PLAYER_BANNED)
+        private void onBanned(ModerationEvent event) {
+            banned.add(event);
+        }
+
+        @SubscribeEvent(AvrixEvents.PLAYER_UNBANNED)
+        private void onUnbanned(ModerationEvent event) {
+            unbanned.add(event);
+        }
     }
 
     private void execute(String sql) throws Exception {

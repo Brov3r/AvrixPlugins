@@ -9,6 +9,7 @@ import com.avrix.api.network.PlayerKickedEvent;
 import com.avrix.api.network.ServerDisconnectRequestedEvent;
 import com.avrix.api.permissions.PermissionEvents;
 import com.avrix.api.ui.OverlayAvailabilityReason;
+import com.avrix.api.utils.ModerationEvent;
 import com.avrix.api.utils.TemporarySanctionExpired;
 import com.lixui.render.Viewport;
 
@@ -135,6 +136,51 @@ public final class AvrixEvents {
      * </ol>
      */
     public static final String PLAYER_KICKED = "Avrix_PlayerKicked";
+
+    /**
+     * Published on the following server game tick after an API ban is applied or renewed by username, SteamID,
+     * IP address, or account-linked IP. Kicks do not publish this event. Independent sanctions may remain, and
+     * natural expiry is reported by {@link #TEMPORARY_SANCTION_EXPIRED}.
+     * <ol>
+     * <li>{@code ModerationEvent event} — The {@link ModerationEvent} contains the target kind, normalized
+     * identifier or opaque IP alias, and the optional expiry deadline, present when the ban is temporary.</li>
+     * </ol>
+     */
+    public static final String PLAYER_BANNED = "Avrix_PlayerBanned";
+
+    /**
+     * Published on the following server game tick after a manual API unban removes a username, SteamID,
+     * IP address, or account-linked IP ban. Independent sanctions may remain, and natural expiry is reported
+     * by {@link #TEMPORARY_SANCTION_EXPIRED}.
+     * <ol>
+     * <li>{@code ModerationEvent event} — The {@link ModerationEvent} contains the target kind, normalized
+     * identifier or opaque IP alias, and the optional expiry deadline, which on removal is the original expiry
+     * of the temporary sanction.</li>
+     * </ol>
+     */
+    public static final String PLAYER_UNBANNED = "Avrix_PlayerUnbanned";
+
+    /**
+     * Published on the following server game tick after an API all-chat mute is applied or renewed by username.
+     * Natural expiry is reported by {@link #TEMPORARY_SANCTION_EXPIRED}, and independent sanctions may remain.
+     * <ol>
+     * <li>{@code ModerationEvent event} — The {@link ModerationEvent} contains the {@code USERNAME} target
+     * kind, normalized username, and the optional expiry deadline, present when the mute is temporary.</li>
+     * </ol>
+     */
+    public static final String PLAYER_MUTED = "Avrix_PlayerMuted";
+
+    /**
+     * Published on the following server game tick after a manual API unmute removes an all-chat mute by
+     * username. The shared connection may remain muted for other local players, independent sanctions may
+     * remain, and natural expiry is reported by {@link #TEMPORARY_SANCTION_EXPIRED}.
+     * <ol>
+     * <li>{@code ModerationEvent event} — The {@link ModerationEvent} contains the {@code USERNAME} target
+     * kind, normalized username, and the optional expiry deadline, which on removal is the original expiry of
+     * the temporary mute.</li>
+     * </ol>
+     */
+    public static final String PLAYER_UNMUTED = "Avrix_PlayerUnmuted";
 
     /**
      * Published on the server game thread once per tracked temporary sanction removed and persisted at or after
