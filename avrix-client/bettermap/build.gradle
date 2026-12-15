@@ -1,0 +1,34 @@
+version = '1.0.0'
+
+def pluginVersion = version.toString()
+
+dependencies {
+    // Avrix API is built from the local module and supplied at runtime by its own plugin JAR.
+    compileOnly project(':avrix-both:avrix-api')
+}
+
+processResources {
+    filteringCharset = 'UTF-8'
+    inputs.property('pluginVersion', pluginVersion)
+
+    filesMatching('**/metadata.yml') {
+        filter { String line -> line.replace('%VERSION%', pluginVersion) }
+    }
+}
+
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    mergeServiceFiles()
+
+    manifest {
+        attributes(
+                'Implementation-Title': 'bettermap',
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': 'Brov3r'
+        )
+    }
+}
+
+tasks.named('jar') {
+    enabled = false
+}
