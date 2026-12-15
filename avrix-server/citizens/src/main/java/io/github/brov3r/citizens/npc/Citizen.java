@@ -5,6 +5,7 @@ import io.github.brov3r.citizens.movement.Gait;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Immutable profile and world position of a citizen NPC.
@@ -14,7 +15,9 @@ import java.util.UUID;
  * {@code zombieVisible} controls whether zombies can target the citizen, {@code mortal} marks
  * whether the citizen can die, {@code health} is its current hit points, and {@code loot} lists
  * item identifiers dropped by the citizen. The clothing and loot lists are copied defensively and
- * cannot be modified.
+ * cannot be modified. {@code personalityId} holds an optional lowercase namespaced personality
+ * identifier and is empty when no explicit personality is assigned, while {@code appearanceSeed}
+ * is a nonnegative seed that deterministically selects the citizen appearance.
  *
  * @param id unique citizen identifier
  * @param name display name accepted by {@link #validName(String)}
@@ -30,10 +33,13 @@ import java.util.UUID;
  * @param mortal whether the citizen can die
  * @param health current hit points between 1 and {@link #MAX_HEALTH}
  * @param loot immutable list of loot item identifiers
+ * @param personalityId empty string or a lowercase namespaced personality identifier
+ * @param appearanceSeed nonnegative seed used to derive the citizen appearance
  */
 public record Citizen(UUID id, String name, boolean female, List<String> clothing, String hand,
                       float x, float y, int z, float angle, Gait gait, boolean zombieVisible,
-                      boolean mortal, int health, List<String> loot) {
+                      boolean mortal, int health, List<String> loot, String personalityId,
+                      int appearanceSeed) {
 
     /**
      * Maximum hit points a citizen can have.
@@ -47,6 +53,9 @@ public record Citizen(UUID id, String name, boolean female, List<String> clothin
 
     private static final int MIN_NAME_LENGTH = 1;
     private static final int MAX_NAME_LENGTH = 24;
+    private static final int MAX_PERSONALITY_ID_LENGTH = 96;
+    private static final Pattern PERSONALITY_ID_PATTERN =
+            Pattern.compile("[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*");
 
     /**
      * Creates an immutable citizen and validates all profile, position and survival fields.
@@ -65,12 +74,16 @@ public record Citizen(UUID id, String name, boolean female, List<String> clothin
      * @param mortal whether the citizen can die
      * @param health current hit points between 1 and {@link #MAX_HEALTH}
      * @param loot list of loot item identifiers, copied into an immutable list
-     * @throws NullPointerException if id, name, clothing, hand, gait, loot, or any clothing or
-     *                              loot element is null
+     * @param personalityId empty string or a lowercase namespaced personality identifier
+     * @param appearanceSeed nonnegative seed used to derive the citizen appearance
+     * @throws NullPointerException if id, name, clothing, hand, gait, loot, personalityId, or
+     *                              any clothing or loot element is null
      * @throws IllegalArgumentException if the name is invalid, x, y, or angle is not finite,
      *                                  health is outside 1..{@link #MAX_HEALTH}, loot holds more
-     *                                  than {@link #MAX_LOOT} items, or a loot item is blank or
-     *                                  contains a line break
+     *                                  than {@link #MAX_LOOT} items, a loot item is blank or
+     *                                  contains a line break, personalityId is non-empty and
+     *                                  not a valid namespaced identifier, or appearanceSeed is
+     *                                  negative
      */
     public Citizen {
         Objects.requireNonNull(id, "id");
@@ -112,6 +125,48 @@ public record Citizen(UUID id, String name, boolean female, List<String> clothin
             }
         }
         loot = List.copyOf(loot);
+        Objects.requireNonNull(personalityId, "personalityId");
+        if (!personalityId.isEmpty() && !validPersonalityId(personalityId)) {
+            throw new IllegalArgumentException(
+                    "Personality id must be empty or a lowercase namespaced identifier: "
+                            + personalityId);
+        }
+        if (appearanceSeed < 0) {
+            throw new IllegalArgumentException(
+                    "Appearance seed must be nonnegative: " + appearanceSeed);
+        }
+    }
+
+    /**
+     * Creates an immutable citizen from a legacy profile without an explicit personality
+     * assignment, using the deterministic appearance seed derived from the citizen identifier.
+     *
+     * @param id unique citizen identifier
+     * @param name display name accepted by {@link #validName(String)}
+     * @param female whether the citizen uses the female body model
+     * @param clothing list of clothing identifiers, copied into an immutable list
+     * @param hand item identifier held in hand, or an empty string when no item is held
+     * @param x world x coordinate
+     * @param y world y coordinate
+     * @param z world z level
+     * @param angle facing direction in radians
+     * @param gait movement gait of the citizen
+     * @param zombieVisible whether zombies can target the citizen
+     * @param mortal whether the citizen can die
+     * @param health current hit points between 1 and {@link #MAX_HEALTH}
+     * @param loot list of loot item identifiers, copied into an immutable list
+     * @throws NullPointerException if id, name, clothing, hand, gait, loot, or any clothing or
+     *                              loot element is null
+     * @throws IllegalArgumentException if the name is invalid, x, y, or angle is not finite,
+     *                                  health is outside 1..{@link #MAX_HEALTH}, loot holds more
+     *                                  than {@link #MAX_LOOT} items, or a loot item is blank or
+     *                                  contains a line break
+     */
+    public Citizen(UUID id, String name, boolean female, List<String> clothing, String hand,
+                   float x, float y, int z, float angle, Gait gait, boolean zombieVisible,
+                   boolean mortal, int health, List<String> loot) {
+        this(id, name, female, clothing, hand, x, y, z, angle, gait, zombieVisible, mortal, health,
+                loot, "", defaultAppearanceSeed(id));
     }
 
     /**
@@ -211,8 +266,39 @@ public record Citizen(UUID id, String name, boolean female, List<String> clothin
     }
 
     /**
-     * Returns a copy of this citizen with the same profile, gait, visibility, mortality, health
-     * and loot at the given position and angle.
+     * Checks whether a personality identifier is a valid lowercase namespaced identifier.
+     * <p>
+     * A valid identifier is non-empty, at most 96 characters long, and consists of two segments
+     * separated by a single colon. Each segment starts with a lowercase ASCII letter or digit and
+     * continues with lowercase ASCII letters, digits, dots, underscores, or hyphens. The empty
+     * string is not considered a valid explicit identifier.
+     *
+     * @param personalityId personality identifier to validate, may be null
+     * @return true if the identifier is non-empty and valid, false otherwise
+     */
+    static boolean validPersonalityId(String personalityId) {
+        if (personalityId == null || personalityId.isEmpty()
+                || personalityId.length() > MAX_PERSONALITY_ID_LENGTH) {
+            return false;
+        }
+        return PERSONALITY_ID_PATTERN.matcher(personalityId).matches();
+    }
+
+    /**
+     * Computes the deterministic default appearance seed for a citizen identifier.
+     *
+     * @param id unique citizen identifier
+     * @return nonnegative seed derived from the identifier hash code
+     * @throws NullPointerException if id is null
+     */
+    static int defaultAppearanceSeed(UUID id) {
+        Objects.requireNonNull(id, "id");
+        return Math.floorMod(id.hashCode(), Integer.MAX_VALUE);
+    }
+
+    /**
+     * Returns a copy of this citizen with the same profile, gait, visibility, mortality, health,
+     * loot, personality and appearance seed at the given position and angle.
      *
      * @param x world x coordinate of the new position
      * @param y world y coordinate of the new position
@@ -223,12 +309,12 @@ public record Citizen(UUID id, String name, boolean female, List<String> clothin
      */
     public Citizen at(float x, float y, int z, float angle) {
         return new Citizen(id, name, female, clothing, hand, x, y, z, angle, gait, zombieVisible,
-                mortal, health, loot);
+                mortal, health, loot, personalityId, appearanceSeed);
     }
 
     /**
-     * Returns a copy of this citizen with the same profile, position, angle and state at the
-     * given gait.
+     * Returns a copy of this citizen with the same profile, position, angle, state, personality
+     * and appearance seed at the given gait.
      *
      * @param gait movement gait of the new citizen
      * @return a new citizen with the requested gait
@@ -237,36 +323,37 @@ public record Citizen(UUID id, String name, boolean female, List<String> clothin
     public Citizen withGait(Gait gait) {
         Objects.requireNonNull(gait, "gait");
         return new Citizen(id, name, female, clothing, hand, x, y, z, angle, gait, zombieVisible,
-                mortal, health, loot);
+                mortal, health, loot, personalityId, appearanceSeed);
     }
 
     /**
-     * Returns a copy of this citizen with the same profile, position, angle, gait and state and
-     * the requested zombie visibility.
+     * Returns a copy of this citizen with the same profile, position, angle, gait, personality
+     * and appearance seed and the requested zombie visibility. All other survival state is
+     * preserved.
      *
      * @param zombieVisible whether zombies can target the new citizen
      * @return a new citizen with the requested zombie visibility
      */
     public Citizen withZombieVisible(boolean zombieVisible) {
         return new Citizen(id, name, female, clothing, hand, x, y, z, angle, gait, zombieVisible,
-                mortal, health, loot);
+                mortal, health, loot, personalityId, appearanceSeed);
     }
 
     /**
      * Returns a copy of this citizen with the same profile, position, angle, gait, visibility,
-     * health and loot and the requested mortality flag.
+     * health, loot, personality and appearance seed and the requested mortality flag.
      *
      * @param mortal whether the new citizen can die
      * @return a new citizen with the requested mortality flag
      */
     public Citizen withMortal(boolean mortal) {
         return new Citizen(id, name, female, clothing, hand, x, y, z, angle, gait, zombieVisible,
-                mortal, health, loot);
+                mortal, health, loot, personalityId, appearanceSeed);
     }
 
     /**
      * Returns a copy of this citizen with the same profile, position, angle, gait, visibility,
-     * mortality and loot and the requested health.
+     * mortality, loot, personality and appearance seed and the requested health.
      *
      * @param health current hit points between 1 and {@link #MAX_HEALTH}
      * @return a new citizen with the requested health
@@ -274,7 +361,40 @@ public record Citizen(UUID id, String name, boolean female, List<String> clothin
      */
     public Citizen withHealth(int health) {
         return new Citizen(id, name, female, clothing, hand, x, y, z, angle, gait, zombieVisible,
-                mortal, health, loot);
+                mortal, health, loot, personalityId, appearanceSeed);
+    }
+
+    /**
+     * Returns a copy of this citizen with the same profile, position, angle, state, appearance
+     * seed and clothing and the requested personality identifier.
+     *
+     * @param personalityId empty string to clear the explicit assignment, or a lowercase
+     *                      namespaced personality identifier such as {@code citizens:default}
+     * @return a new citizen with the requested personality identifier
+     * @throws NullPointerException if personalityId is null
+     * @throws IllegalArgumentException if personalityId is non-empty and not a valid namespaced
+     *                                  identifier
+     */
+    public Citizen withPersonalityId(String personalityId) {
+        Objects.requireNonNull(personalityId, "personalityId");
+        return new Citizen(id, name, female, clothing, hand, x, y, z, angle, gait, zombieVisible,
+                mortal, health, loot, personalityId, appearanceSeed);
+    }
+
+    /**
+     * Returns a copy of this citizen with the same identity, position, angle, gait, state,
+     * loot and personality and the requested appearance seed, clothing and held item.
+     *
+     * @param seed nonnegative appearance seed
+     * @param clothing list of clothing identifiers, copied into an immutable list
+     * @param hand item identifier held in hand, or an empty string when no item is held
+     * @return a new citizen with the requested appearance seed, clothing and held item
+     * @throws NullPointerException if clothing, hand, or any clothing element is null
+     * @throws IllegalArgumentException if seed is negative
+     */
+    public Citizen withAppearance(int seed, List<String> clothing, String hand) {
+        return new Citizen(id, name, female, clothing, hand, x, y, z, angle, gait, zombieVisible,
+                mortal, health, loot, personalityId, seed);
     }
 
     /**
@@ -401,5 +521,24 @@ public record Citizen(UUID id, String name, boolean female, List<String> clothin
      */
     public List<String> loot() {
         return loot;
+    }
+
+    /**
+     * Returns the optional personality identifier.
+     *
+     * @return lowercase namespaced personality identifier, or an empty string when no explicit
+     *         personality is assigned
+     */
+    public String personalityId() {
+        return personalityId;
+    }
+
+    /**
+     * Returns the appearance seed.
+     *
+     * @return nonnegative seed used to derive the citizen appearance
+     */
+    public int appearanceSeed() {
+        return appearanceSeed;
     }
 }
