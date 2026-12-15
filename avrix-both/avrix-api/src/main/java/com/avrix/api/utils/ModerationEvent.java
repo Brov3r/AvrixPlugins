@@ -9,6 +9,8 @@ import java.util.Optional;
  * Describes one explicit moderation change for a ban or all-chat mute.
  * <p>
  * The server publishes it to Java listeners on the game thread on the next server tick.
+ * Each instance is a snapshot of the reported change, not the current sanction state; for a short-lived
+ * sanction, natural expiry may already have been delivered before this event is published.
  * Natural expiry is reported separately by {@link TemporarySanctionExpired}.
  * The payload omits the moderation reason and actor, and raw IP addresses are never exposed.
  *

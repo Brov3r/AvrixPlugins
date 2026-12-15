@@ -138,24 +138,30 @@ public final class AvrixEvents {
     public static final String PLAYER_KICKED = "Avrix_PlayerKicked";
 
     /**
-     * Published on the following server game tick after an API ban is applied or renewed by username, SteamID,
-     * IP address, or account-linked IP. Kicks do not publish this event. Independent sanctions may remain, and
-     * natural expiry is reported by {@link #TEMPORARY_SANCTION_EXPIRED}.
+     * Published on the following server game tick after an Avrix API ban is applied or renewed by username,
+     * SteamID, IP address, or account-linked IP, or after a vanilla manual server command or admin panel action
+     * changes the primary target's username role, SteamID, IP, or account-linked IP ban. One event is published
+     * per operation, not per linked account. Anti-cheat actions and extra kicks do not publish this event.
+     * Independent sanctions may remain, and natural expiry is reported by
+     * {@link #TEMPORARY_SANCTION_EXPIRED}.
      * <ol>
      * <li>{@code ModerationEvent event} — The {@link ModerationEvent} contains the target kind, normalized
-     * identifier or opaque IP alias, and the optional expiry deadline, present when the ban is temporary.</li>
+     * identifier or opaque IP alias, and the optional expiry deadline, present when the Avrix API ban is
+     * temporary.</li>
      * </ol>
      */
     public static final String PLAYER_BANNED = "Avrix_PlayerBanned";
 
     /**
-     * Published on the following server game tick after a manual API unban removes a username, SteamID,
-     * IP address, or account-linked IP ban. Independent sanctions may remain, and natural expiry is reported
-     * by {@link #TEMPORARY_SANCTION_EXPIRED}.
+     * Published on the following server game tick after a manual Avrix API unban, vanilla manual server command,
+     * or admin panel action removes the primary target's username role, SteamID, IP, or account-linked IP ban.
+     * One event is published per operation, not per linked account. Anti-cheat actions and extra kicks do not
+     * publish this event. Independent sanctions may remain, and natural expiry is reported by
+     * {@link #TEMPORARY_SANCTION_EXPIRED}.
      * <ol>
      * <li>{@code ModerationEvent event} — The {@link ModerationEvent} contains the target kind, normalized
      * identifier or opaque IP alias, and the optional expiry deadline, which on removal is the original expiry
-     * of the temporary sanction.</li>
+     * of the temporary Avrix API sanction.</li>
      * </ol>
      */
     public static final String PLAYER_UNBANNED = "Avrix_PlayerUnbanned";

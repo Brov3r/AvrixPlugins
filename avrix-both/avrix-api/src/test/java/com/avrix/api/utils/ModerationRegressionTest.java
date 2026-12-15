@@ -11,7 +11,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
 import zombie.characters.IsoPlayer;
+import zombie.characters.Role;
+import zombie.characters.Roles;
 import zombie.core.Core;
 import zombie.core.network.ByteBufferWriter;
 import zombie.core.raknet.UdpConnection;
@@ -33,14 +36,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyByte;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -339,6 +346,193 @@ class ModerationRegressionTest {
     }
 
     @Test
+    void observesOfflineUsernameBanOnceAndUnbanInCurrentWorld() throws Exception {
+        EventManager.register(this, listener);
+        try {
+            Role bannedRole = mock(Role.class);
+            when(bannedRole.getId()).thenReturn(42);
+            try (MockedStatic<Roles> roles = mockStatic(Roles.class)) {
+                roles.when(Roles::getDefaultForBanned).thenReturn(bannedRole);
+
+                sql("INSERT INTO whitelist (username, world, role) VALUES ('Survivor', 'other-world', 42)");
+                String banResult = VanillaBanObservation.observe(ModerationEvent.Target.USERNAME, USERNAME, true,
+                        () -> sql("INSERT INTO whitelist (username, world, role)"
+                                + " VALUES ('Survivor', 'test-world', 42)"));
+                assertThat(banResult).isEmpty();
+
+                String duplicate = VanillaBanObservation.observe(ModerationEvent.Target.USERNAME, USERNAME, true,
+                        () -> "Banned Survivor");
+                assertThat(duplicate).isEqualTo("Banned Survivor");
+
+                String unbanResult = VanillaBanObservation.observe(ModerationEvent.Target.USERNAME, USERNAME, false,
+                        () -> sql("UPDATE whitelist SET role = 0"
+                                + " WHERE username = 'Survivor' AND world = 'test-world'"));
+                assertThat(unbanResult).isEmpty();
+                assertThat(listener.banned).isEmpty();
+                assertThat(listener.unbanned).isEmpty();
+                SchedulerRuntime.gameTick();
+
+                assertThat(listener.banned).hasSize(1);
+                assertThat(listener.unbanned).hasSize(1);
+                assertThat(listener.banned.get(0)).isEqualTo(new ModerationEvent(
+                        ModerationEvent.Target.USERNAME, "survivor", Optional.empty()));
+                assertThat(listener.unbanned.get(0)).isEqualTo(new ModerationEvent(
+                        ModerationEvent.Target.USERNAME, "survivor", Optional.empty()));
+                assertThat(selectInt("SELECT count(*) FROM whitelist"
+                        + " WHERE username = 'Survivor' AND world = 'other-world' AND role = 42")).isEqualTo(1);
+            }
+        } finally {
+            EventManager.unregisterAll(this);
+        }
+    }
+
+    @Test
+    void observesCompoundAccountIpChangesOnceAcrossMultipleRows() throws Exception {
+        EventManager.register(this, listener);
+        try {
+            String banResult = VanillaBanObservation.observe(ModerationEvent.Target.ACCOUNT_IP, USERNAME, true,
+                    () -> sql("INSERT INTO bannedip (ip, username, reason) VALUES"
+                            + " ('203.0.113.10', 'Survivor', ''), ('203.0.113.11', 'Survivor', '')"));
+            assertThat(banResult).isEmpty();
+            assertThat(listener.banned).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).hasSize(1);
+            assertThat(listener.unbanned).isEmpty();
+            assertThat(listener.banned.get(0)).isEqualTo(new ModerationEvent(
+                    ModerationEvent.Target.ACCOUNT_IP, "survivor", Optional.empty()));
+
+            String unbanResult = VanillaBanObservation.observe(ModerationEvent.Target.ACCOUNT_IP, USERNAME, false,
+                    () -> sql("DELETE FROM bannedip WHERE username = 'Survivor'"));
+            assertThat(unbanResult).isEmpty();
+            assertThat(listener.unbanned).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).hasSize(1);
+            assertThat(listener.unbanned).hasSize(1);
+            assertThat(listener.unbanned.get(0)).isEqualTo(new ModerationEvent(
+                    ModerationEvent.Target.ACCOUNT_IP, "survivor", Optional.empty()));
+            assertThat(selectInt("SELECT count(*) FROM bannedip")).isZero();
+        } finally {
+            EventManager.unregisterAll(this);
+        }
+    }
+
+    @Test
+    void observesSteamIdChangesWithCanonicalId() throws Exception {
+        String steamId = "76561198000000001";
+        EventManager.register(this, listener);
+        try {
+            String banResult = VanillaBanObservation.observe(ModerationEvent.Target.STEAM_ID, steamId, true,
+                    () -> sql("INSERT INTO bannedid VALUES ('" + steamId + "', 'note')"));
+            assertThat(banResult).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).hasSize(1);
+            assertThat(listener.unbanned).isEmpty();
+            assertThat(listener.banned.get(0)).isEqualTo(new ModerationEvent(
+                    ModerationEvent.Target.STEAM_ID, steamId, Optional.empty()));
+
+            String unbanResult = VanillaBanObservation.observe(ModerationEvent.Target.STEAM_ID, steamId, false,
+                    () -> sql("DELETE FROM bannedid WHERE steamid = '" + steamId + "'"));
+            assertThat(unbanResult).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).hasSize(1);
+            assertThat(listener.unbanned).hasSize(1);
+            assertThat(listener.unbanned.get(0)).isEqualTo(new ModerationEvent(
+                    ModerationEvent.Target.STEAM_ID, steamId, Optional.empty()));
+            assertThat(selectInt("SELECT count(*) FROM bannedid")).isZero();
+
+            VanillaBanObservation.observe(ModerationEvent.Target.STEAM_ID, steamId, false, () -> "No ban");
+            SchedulerRuntime.gameTick();
+            assertThat(listener.unbanned).hasSize(1);
+        } finally {
+            EventManager.unregisterAll(this);
+        }
+    }
+
+    @Test
+    void observesNoIpEventWithoutRowChangeOrOnOperationFailureButPublishesSuccess() throws Exception {
+        EventManager.register(this, listener);
+        try {
+            AtomicInteger calls = new AtomicInteger();
+            String unchanged = VanillaBanObservation.observe(ModerationEvent.Target.IP, IP, true, () -> {
+                calls.incrementAndGet();
+                return "unchanged";
+            });
+            assertThat(unchanged).isEqualTo("unchanged");
+            assertThat(calls.get()).isEqualTo(1);
+
+            IllegalStateException failure = new IllegalStateException("native failure");
+            assertThatThrownBy(() -> VanillaBanObservation.observe(ModerationEvent.Target.IP, IP, true, () -> {
+                calls.incrementAndGet();
+                throw failure;
+            })).isSameAs(failure);
+            assertThat(calls.get()).isEqualTo(2);
+            assertThat(listener.banned).isEmpty();
+            assertThat(listener.unbanned).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).isEmpty();
+            assertThat(listener.unbanned).isEmpty();
+
+            String result = VanillaBanObservation.observe(ModerationEvent.Target.IP, IP, true,
+                    () -> sql("INSERT INTO bannedip VALUES ('203.0.113.10', '', 'note')"));
+            assertThat(result).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).hasSize(1);
+            assertThat(listener.unbanned).isEmpty();
+            assertThat(listener.banned.get(0).target()).isEqualTo(ModerationEvent.Target.IP);
+            assertThat(listener.banned.get(0).targetId()).matches("ip:[0-9a-f]{64}");
+            assertThat(listener.banned.get(0).expiresAt()).isEmpty();
+            assertThat(listener.banned.get(0).toString()).doesNotContain(IP);
+        } finally {
+            EventManager.unregisterAll(this);
+        }
+    }
+
+    @Test
+    void ignoresForeignWriterChangesAndPartialFailuresForIpObservation() throws Exception {
+        EventManager.register(this, listener);
+        try {
+            String denied = VanillaBanObservation.observe(ModerationEvent.Target.IP, IP, true, () -> {
+                CompletableFuture.runAsync(
+                        () -> sql("INSERT INTO bannedip VALUES ('203.0.113.10', '', 'other writer')")).join();
+                return "denied";
+            });
+            assertThat(denied).isEqualTo("denied");
+            assertThat(selectInt("SELECT count(*) FROM bannedip WHERE ip = '203.0.113.10'")).isEqualTo(1);
+            assertThat(listener.banned).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).isEmpty();
+            assertThat(listener.unbanned).isEmpty();
+
+            IllegalStateException failure = new IllegalStateException("partial native failure");
+            assertThatThrownBy(() -> VanillaBanObservation.observe(ModerationEvent.Target.IP, IP, false, () -> {
+                sql("DELETE FROM bannedip WHERE ip = '203.0.113.10'");
+                throw failure;
+            })).isSameAs(failure);
+            assertThat(selectInt("SELECT count(*) FROM bannedip WHERE ip = '203.0.113.10'")).isZero();
+            assertThat(listener.unbanned).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.unbanned).isEmpty();
+            assertThat(listener.banned).isEmpty();
+
+            String result = VanillaBanObservation.observe(ModerationEvent.Target.IP, IP, true,
+                    () -> sql("INSERT INTO bannedip VALUES ('203.0.113.10', '', 'normal')"));
+            assertThat(result).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).hasSize(1);
+            assertThat(listener.unbanned).isEmpty();
+            ModerationEvent ban = listener.banned.get(0);
+            assertThat(ban.target()).isEqualTo(ModerationEvent.Target.IP);
+            assertThat(ban.targetId()).matches("ip:[0-9a-f]{64}");
+            assertThat(ban.expiresAt()).isEmpty();
+            SchedulerRuntime.gameTick();
+            assertThat(listener.banned).hasSize(1);
+            assertThat(listener.unbanned).isEmpty();
+        } finally {
+            EventManager.unregisterAll(this);
+        }
+    }
+
+    @Test
     void cancelsTheOwnersPacketWhenPlayerStatsSerializationFails() {
         UdpConnection owner = mock(UdpConnection.class);
         IsoPlayer target = mock(IsoPlayer.class);
@@ -364,6 +558,15 @@ class ModerationRegressionTest {
         @SubscribeEvent(AvrixEvents.PLAYER_UNBANNED)
         private void onUnbanned(ModerationEvent event) {
             unbanned.add(event);
+        }
+    }
+
+    private String sql(String sqlText) {
+        try {
+            execute(sqlText);
+            return "";
+        } catch (Exception ex) {
+            throw new AssertionError("Could not execute test SQL", ex);
         }
     }
 
