@@ -74,6 +74,40 @@ class DialogueTextTest {
     }
 
     @Test
+    void addresseeCandidatesResolveConfiguredPrefixAndRawExactNameInOrder() {
+        assertEquals(List.of("Alice"), DialogueText.addresseeCandidates("Alice", "NPC_"));
+        assertEquals(List.of("Alice", "NPC_Alice"),
+                DialogueText.addresseeCandidates("NPC_Alice", "NPC_"));
+        assertEquals(List.of("alice", "npc_alice"),
+                DialogueText.addresseeCandidates("npc_alice, hello", "NPC_"));
+        assertEquals(List.of("NPC_Alice"),
+                DialogueText.addresseeCandidates("NPC_Alice", "Citizen_"));
+        assertEquals(List.of("NPC_Alice"), DialogueText.addresseeCandidates("NPC_Alice", ""));
+        assertEquals(List.of("Alice", "Cit"),
+                DialogueText.addresseeCandidates("Cit Alice", "Cit "));
+        assertEquals(List.of("NPC_"), DialogueText.addresseeCandidates("NPC_", "NPC_"));
+        assertTrue(DialogueText.addresseeCandidates("NPC_Alice's", "NPC_").isEmpty());
+        assertTrue(DialogueText.addresseeCandidates(" , hello", "NPC_").isEmpty());
+        assertTrue(DialogueText.addresseeCandidates(null, "NPC_").isEmpty());
+    }
+
+    @Test
+    void exactNameCandidatesRequireTheWholeTrimmedText() {
+        assertEquals(List.of("Alice", "NPC_Alice"),
+                DialogueText.exactNameCandidates("  NPC_Alice  ", "NPC_"));
+        assertEquals(List.of("Alice"), DialogueText.exactNameCandidates("Alice", "NPC_"));
+        assertEquals(List.of("NPC_Alice"),
+                DialogueText.exactNameCandidates("NPC_Alice", "Citizen_"));
+        assertEquals(List.of("Alice"),
+                DialogueText.exactNameCandidates("Cit Alice", "Cit "));
+        assertTrue(DialogueText.exactNameCandidates("Alice, hello", "NPC_").isEmpty());
+        assertTrue(DialogueText.exactNameCandidates("Alice hello", "NPC_").isEmpty());
+        assertTrue(DialogueText.exactNameCandidates("#> Alice", "NPC_").isEmpty());
+        assertTrue(DialogueText.exactNameCandidates("NPC_Alice's", "NPC_").isEmpty());
+        assertTrue(DialogueText.exactNameCandidates("", "NPC_").isEmpty());
+    }
+
+    @Test
     void formatPageNumbersOptionsAndMentionsInputPrefix() {
         DialoguePage options = DialoguePage.withOptions("Choose", List.of(
                 new DialogueOption("First", "first"),

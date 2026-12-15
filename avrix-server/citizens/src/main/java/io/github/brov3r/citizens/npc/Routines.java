@@ -8,6 +8,7 @@ import org.spongepowered.configurate.ConfigurationNode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -15,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -86,29 +88,108 @@ final class Routines {
      * @throws IllegalArgumentException if an autonomy schedule is structurally invalid
      */
     Routines(ConfigurationNode root, RoutineRegistry registry) {
+        this(Objects.requireNonNull(root, "root"),
+                Objects.requireNonNull(registry, "registry"), loadSettings(root));
+    }
+
+    /**
+     * Creates routines from pre-parsed settings and the schedules under the given root.
+     * <p>
+     * Settings are reused without reading them from the configuration again; schedules are still
+     * parsed and validated strictly.
+     *
+     * @param root configuration root containing the routine schedules
+     * @param registry external registry used to test routine conditions and execute routine actions
+     * @param settings previously loaded autonomy settings
+     * @throws NullPointerException if root, registry or settings is null
+     * @throws IllegalArgumentException if an autonomy schedule is structurally invalid
+     */
+    Routines(ConfigurationNode root, RoutineRegistry registry, Settings settings) {
         Objects.requireNonNull(root, "root");
         this.registry = Objects.requireNonNull(registry, "registry");
-        boolean nested = root.hasChild("autonomy");
-        ConfigurationNode autonomyNode = nested ? root.node("autonomy") : root;
-        if (nested && !autonomyNode.isMap() && !autonomyNode.virtual() && !autonomyNode.isNull()) {
-            throw new IllegalArgumentException("autonomy must be a mapping");
-        }
-        this.enabled = readBoolean(autonomyNode.node("enabled"), false);
-        this.radius = readClampedInt(autonomyNode.node("radius"),
-                DEFAULT_RADIUS, MIN_RADIUS, MAX_RADIUS);
-        this.decisions = readClampedInt(autonomyNode.node("decisions"),
-                DEFAULT_DECISIONS, MIN_DECISIONS, MAX_DECISIONS);
-        this.maxPaths = readClampedInt(autonomyNode.node("maxPaths"),
-                DEFAULT_MAX_PATHS, MIN_MAX_PATHS, MAX_MAX_PATHS);
-        this.intervalMillis = readClampedLong(autonomyNode.node("intervalMillis"),
-                DEFAULT_INTERVAL_MILLIS, MIN_INTERVAL_MILLIS, MAX_INTERVAL_MILLIS);
-        this.pauseSeconds = readClampedInt(autonomyNode.node("pauseSeconds"),
-                DEFAULT_PAUSE_SECONDS, MIN_PAUSE_SECONDS, MAX_PAUSE_SECONDS);
+        Objects.requireNonNull(settings, "settings");
+        this.enabled = settings.enabled();
+        this.radius = settings.radius();
+        this.decisions = settings.decisions();
+        this.maxPaths = settings.maxPaths();
+        this.intervalMillis = settings.intervalMillis();
+        this.pauseSeconds = settings.pauseSeconds();
         Map<UUID, Schedule> byId = new HashMap<>();
         Map<String, Schedule> byName = new HashMap<>();
-        parseSchedules(autonomyNode, byId, byName);
+        parseSchedules(resolveAutonomy(root), byId, byName);
         this.schedulesById = byId;
         this.schedulesByName = byName;
+    }
+
+    /**
+     * Creates enabled routines without personal schedules for fallback personality schedules.
+     * <p>
+     * The supplied settings still govern activation radius, decision budget, path budget,
+     * interval and pause duration, while the enabled flag is always treated as true and no
+     * citizen UUID or name schedule is installed.
+     *
+     * @param registry external registry used to test routine conditions and execute routine actions
+     * @param settings previously loaded autonomy settings whose limits are shared
+     * @throws NullPointerException if registry or settings is null
+     */
+    Routines(RoutineRegistry registry, Settings settings) {
+        this.registry = Objects.requireNonNull(registry, "registry");
+        Objects.requireNonNull(settings, "settings");
+        this.enabled = true;
+        this.radius = settings.radius();
+        this.decisions = settings.decisions();
+        this.maxPaths = settings.maxPaths();
+        this.intervalMillis = settings.intervalMillis();
+        this.pauseSeconds = settings.pauseSeconds();
+        this.schedulesById = new HashMap<>();
+        this.schedulesByName = new HashMap<>();
+    }
+
+    /**
+     * Loads autonomy settings from the given configuration root without reading schedules.
+     *
+     * @param root configuration root containing an {@code autonomy} section or the section itself
+     * @return parsed and normalized autonomy settings
+     * @throws NullPointerException if root is null
+     * @throws IllegalArgumentException if the autonomy section is not a mapping
+     */
+    static Settings loadSettings(ConfigurationNode root) {
+        ConfigurationNode autonomy = resolveAutonomy(root);
+        boolean loadedEnabled = readBoolean(autonomy.node("enabled"), false);
+        int loadedRadius = readClampedInt(autonomy.node("radius"),
+                DEFAULT_RADIUS, MIN_RADIUS, MAX_RADIUS);
+        int loadedDecisions = readClampedInt(autonomy.node("decisions"),
+                DEFAULT_DECISIONS, MIN_DECISIONS, MAX_DECISIONS);
+        int loadedMaxPaths = readClampedInt(autonomy.node("maxPaths"),
+                DEFAULT_MAX_PATHS, MIN_MAX_PATHS, MAX_MAX_PATHS);
+        long loadedIntervalMillis = readClampedLong(autonomy.node("intervalMillis"),
+                DEFAULT_INTERVAL_MILLIS, MIN_INTERVAL_MILLIS, MAX_INTERVAL_MILLIS);
+        int loadedPauseSeconds = readClampedInt(autonomy.node("pauseSeconds"),
+                DEFAULT_PAUSE_SECONDS, MIN_PAUSE_SECONDS, MAX_PAUSE_SECONDS);
+        return new Settings(loadedEnabled, loadedRadius, loadedDecisions, loadedMaxPaths,
+                loadedIntervalMillis, loadedPauseSeconds);
+    }
+
+    /**
+     * Reads only whether autonomy is enabled in the given configuration root.
+     *
+     * @param root configuration root containing an {@code autonomy} section or the section itself
+     * @return true if autonomy is explicitly enabled, false otherwise
+     * @throws NullPointerException if root is null
+     * @throws IllegalArgumentException if the autonomy section is not a mapping
+     */
+    static boolean configured(ConfigurationNode root) {
+        return readBoolean(resolveAutonomy(root).node("enabled"), false);
+    }
+
+    private static ConfigurationNode resolveAutonomy(ConfigurationNode root) {
+        Objects.requireNonNull(root, "root");
+        boolean nested = root.hasChild("autonomy");
+        ConfigurationNode autonomy = nested ? root.node("autonomy") : root;
+        if (nested && !autonomy.isMap() && !autonomy.virtual() && !autonomy.isNull()) {
+            throw new IllegalArgumentException("autonomy must be a mapping");
+        }
+        return autonomy;
     }
 
     /**
@@ -166,17 +247,19 @@ final class Routines {
     }
 
     /**
-     * Advances the routine of the given citizen by at most one effective step.
-     * <p>
-     * The method returns null immediately when autonomy is disabled, the citizen has no schedule,
-     * no interval is active at the given minute, the citizen is paused or the routine is already
-     * moving. At most {@link #decisions()} steps are inspected per call, conditions that evaluate
-     * to false and movement targets on another floor are skipped without producing a target, and
-     * a move step is not started while {@link #maxPaths()} movement paths are already active. A
-     * move step returns its target once and marks the routine as moving; further calls return null
-     * until {@link #finished(UUID, boolean, long)} reports the movement outcome. Wait and action
-     * steps return null. If a condition or action fails, the routine stops and is paused with
-     * backoff.
+     * Returns whether the given citizen currently has a reserved movement path.
+     *
+     * @param id identifier of the citizen
+     * @return true if the citizen is currently moving, false otherwise
+     * @throws NullPointerException if id is null
+     */
+    boolean moving(UUID id) {
+        Objects.requireNonNull(id, "id");
+        return moving.contains(id);
+    }
+
+    /**
+     * Advances the routine of the given citizen as if a movement path is available.
      *
      * @param npc citizen whose routine should be advanced
      * @param minuteOfDay local time of day in minutes, normalized to a 24-hour clock
@@ -185,11 +268,63 @@ final class Routines {
      * @throws NullPointerException if npc is null and autonomy is enabled
      */
     Target decide(Citizen npc, int minuteOfDay, long nowMillis) {
+        return decide(npc, minuteOfDay, nowMillis, true);
+    }
+
+    /**
+     * Advances the routine of the given citizen by at most one effective step.
+     * <p>
+     * The method returns null immediately when autonomy is disabled, the citizen has no schedule,
+     * no interval is active at the given minute, the citizen is paused or the routine is already
+     * moving. At most {@link #decisions()} steps are inspected per call and at most one pass over
+     * the interval steps is performed, so a looping interval with only skipped steps stops after
+     * that pass. Conditions that evaluate to false and movement targets on another floor are
+     * skipped without producing a target, and a move step is not started while
+     * {@link #maxPaths()} movement paths are already active or {@code pathAvailable} is false; a
+     * blocked move remains pending without backoff. A move step returns its target once and marks
+     * the routine as moving; further calls return null until
+     * {@link #finished(UUID, boolean, long)} reports the movement outcome. Wait and action steps
+     * return null. If a condition or action fails, the routine stops and is paused with backoff.
+     *
+     * @param npc citizen whose routine should be advanced
+     * @param minuteOfDay local time of day in minutes, normalized to a 24-hour clock
+     * @param nowMillis current wall-clock time in milliseconds
+     * @param pathAvailable whether a movement path slot is currently available
+     * @return the next movement destination, or null when no movement should start right now
+     * @throws NullPointerException if npc is null and autonomy is enabled
+     */
+    Target decide(Citizen npc, int minuteOfDay, long nowMillis, boolean pathAvailable) {
+        return decide(npc, minuteOfDay, nowMillis, pathAvailable, null);
+    }
+
+    /**
+     * Advances the routine of the given citizen using a fallback schedule when no personal
+     * schedule is configured for the citizen.
+     * <p>
+     * A UUID or name schedule bound in the autonomy configuration always takes precedence over
+     * the fallback, including when none of its intervals is active at the given minute. The
+     * fallback is used only when no personal schedule exists and is otherwise handled with the
+     * same rules as {@link #decide(Citizen, int, long, boolean)}.
+     *
+     * @param npc citizen whose routine should be advanced
+     * @param minuteOfDay local time of day in minutes, normalized to a 24-hour clock
+     * @param nowMillis current wall-clock time in milliseconds
+     * @param pathAvailable whether a movement path slot is currently available
+     * @param fallback fallback schedule to use when the citizen has no personal schedule, may be
+     *                 null
+     * @return the next movement destination, or null when no movement should start right now
+     * @throws NullPointerException if npc is null and autonomy is enabled
+     */
+    Target decide(Citizen npc, int minuteOfDay, long nowMillis, boolean pathAvailable,
+                  Schedule fallback) {
         if (!enabled) {
             return null;
         }
         Objects.requireNonNull(npc, "npc");
         Schedule schedule = findSchedule(npc);
+        if (schedule == null) {
+            schedule = fallback;
+        }
         if (schedule == null) {
             return null;
         }
@@ -218,6 +353,7 @@ final class Routines {
             return null;
         }
         List<Step> steps = interval.steps();
+        int budget = Math.min(decisions, steps.size());
         int inspected = 0;
         while (true) {
             if (state.stepIndex >= steps.size()) {
@@ -226,13 +362,16 @@ final class Routines {
                 }
                 state.stepIndex = 0;
             }
-            Step step = steps.get(state.stepIndex);
-            if (inspected >= decisions) {
+            if (inspected >= budget) {
                 return null;
             }
+            Step step = steps.get(state.stepIndex);
             inspected++;
             if (step.condition() != null) {
                 Boolean holds = conditionHolds(step.condition(), npc, state, nowMillis);
+                if (states.get(npc.id()) != state) {
+                    return null;
+                }
                 if (holds == null) {
                     return null;
                 }
@@ -251,22 +390,23 @@ final class Routines {
                     return null;
                 }
                 case ACTION -> {
-                    if (!executeAction(step.action(), npc, state, nowMillis)) {
+                    boolean executed = executeAction(step.action(), npc, state, nowMillis);
+                    if (states.get(npc.id()) != state || !executed) {
                         return null;
                     }
                     state.stepIndex++;
                     return null;
                 }
-                case MOVE -> {
+                case MOVE, APPROACH -> {
                     if (!moveAllowed(npc, step)) {
                         state.stepIndex++;
                         continue;
                     }
-                    if (moving.size() >= maxPaths) {
+                    if (!pathAvailable || moving.size() >= maxPaths) {
                         return null;
                     }
                     moving.add(npc.id());
-                    return new Target(step.x(), step.y());
+                    return new Target(step.x(), step.y(), step.kind() == Kind.APPROACH);
                 }
                 default -> throw new IllegalStateException(
                         "Unknown routine step kind: " + step.kind());
@@ -289,8 +429,11 @@ final class Routines {
      */
     void finished(UUID id, boolean arrived, long nowMillis) {
         Objects.requireNonNull(id, "id");
+        if (!moving.remove(id)) {
+            return;
+        }
         State state = states.get(id);
-        if (state == null || !moving.remove(id)) {
+        if (state == null) {
             return;
         }
         if (arrived) {
@@ -326,12 +469,61 @@ final class Routines {
      */
     void deactivate(UUID id, long nowMillis) {
         Objects.requireNonNull(id, "id");
-        State state = states.computeIfAbsent(id, key -> new State());
-        state.interval = null;
-        state.stepIndex = 0;
-        state.failures = 0;
-        state.pausedUntil = nowMillis + pauseSeconds * MILLIS_PER_SECOND;
+        states.put(id, freshPausedState(nowMillis));
         moving.remove(id);
+    }
+
+    /**
+     * Resets routines of citizens that are no longer active to a fresh paused state.
+     * <p>
+     * Moving citizens are skipped because climbs are handled elsewhere. Already deactivated
+     * states are not paused again and are removed once their pause has elapsed. Remaining
+     * inactive states are replaced with a fresh paused state whose pause expires once.
+     *
+     * @param active predicate returning true for citizens that are currently active
+     * @param nowMillis current wall-clock time in milliseconds
+     * @throws NullPointerException if active is null
+     */
+    void deactivateInactive(Predicate<UUID> active, long nowMillis) {
+        Objects.requireNonNull(active, "active");
+        Iterator<Map.Entry<UUID, State>> iterator = states.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<UUID, State> entry = iterator.next();
+            UUID id = entry.getKey();
+            if (moving.contains(id)) {
+                continue;
+            }
+            State state = entry.getValue();
+            if (state.interval == null) {
+                if (nowMillis >= state.pausedUntil) {
+                    iterator.remove();
+                }
+                continue;
+            }
+            if (active.test(id)) {
+                continue;
+            }
+            entry.setValue(freshPausedState(nowMillis));
+        }
+    }
+
+    private State freshPausedState(long nowMillis) {
+        State state = new State();
+        state.pausedUntil = nowMillis + pauseSeconds * MILLIS_PER_SECOND;
+        return state;
+    }
+
+    /**
+     * Checks whether the citizen has a UUID or name schedule bound in the autonomy configuration.
+     *
+     * @param npc citizen to check, may be null
+     * @return true when a personal schedule is configured for the citizen, false otherwise
+     */
+    boolean hasSchedule(Citizen npc) {
+        if (npc == null) {
+            return false;
+        }
+        return findSchedule(npc) != null;
     }
 
     private Schedule findSchedule(Citizen npc) {
@@ -436,7 +628,7 @@ final class Routines {
         }
     }
 
-    private static Schedule parseSchedule(ConfigurationNode node, String path) {
+    static Schedule parseSchedule(ConfigurationNode node, String path) {
         if (node == null || !node.isList()) {
             throw new IllegalArgumentException(path + " must be a list of intervals");
         }
@@ -500,14 +692,16 @@ final class Routines {
 
     private static Step parseStep(ConfigurationNode node, String path) {
         Map<String, ConfigurationNode> fields = mapping(node, path);
-        rejectUnknown(fields, Set.of("move", "wait", "action", "condition"), path);
+        rejectUnknown(fields, Set.of("move", "approach", "wait", "action", "condition"), path);
         boolean hasMove = fields.containsKey("move");
+        boolean hasApproach = fields.containsKey("approach");
         boolean hasWait = fields.containsKey("wait");
         boolean hasAction = fields.containsKey("action");
-        int kinds = (hasMove ? 1 : 0) + (hasWait ? 1 : 0) + (hasAction ? 1 : 0);
+        int kinds = (hasMove ? 1 : 0) + (hasApproach ? 1 : 0) + (hasWait ? 1 : 0)
+                + (hasAction ? 1 : 0);
         if (kinds != 1) {
             throw new IllegalArgumentException(
-                    path + " must define exactly one of move, wait or action");
+                    path + " must define exactly one of move, approach, wait or action");
         }
         String condition = null;
         if (fields.containsKey("condition")) {
@@ -517,6 +711,11 @@ final class Routines {
             int[] coordinates = parseMove(fields.get("move"), path + ".move");
             return new Step(Kind.MOVE, coordinates[0], coordinates[1], coordinates[2], 0, null,
                     condition);
+        }
+        if (hasApproach) {
+            int[] coordinates = parseMove(fields.get("approach"), path + ".approach");
+            return new Step(Kind.APPROACH, coordinates[0], coordinates[1], coordinates[2], 0,
+                    null, condition);
         }
         if (hasWait) {
             int seconds = requireBoundedInt(fields.get("wait"), path + ".wait",
@@ -541,7 +740,7 @@ final class Routines {
         return new int[]{x, y, z};
     }
 
-    private static boolean readBoolean(ConfigurationNode node, boolean fallback) {
+    static boolean readBoolean(ConfigurationNode node, boolean fallback) {
         if (node == null || node.virtual() || node.isNull() || node.isMap() || node.isList()) {
             return fallback;
         }
@@ -549,8 +748,8 @@ final class Routines {
         return raw instanceof Boolean value ? value : fallback;
     }
 
-    private static int readClampedInt(ConfigurationNode node, int fallback,
-                                      int minimum, int maximum) {
+    static int readClampedInt(ConfigurationNode node, int fallback,
+                              int minimum, int maximum) {
         Long value = integralValue(node);
         if (value == null) {
             return fallback;
@@ -559,8 +758,8 @@ final class Routines {
         return (int) clamped;
     }
 
-    private static long readClampedLong(ConfigurationNode node, long fallback,
-                                        long minimum, long maximum) {
+    static long readClampedLong(ConfigurationNode node, long fallback,
+                                long minimum, long maximum) {
         Long value = integralValue(node);
         if (value == null) {
             return fallback;
@@ -583,7 +782,7 @@ final class Routines {
         return number.longValue();
     }
 
-    private static UUID parseUuid(String value) {
+    static UUID parseUuid(String value) {
         try {
             return UUID.fromString(value);
         } catch (IllegalArgumentException e) {
@@ -591,7 +790,7 @@ final class Routines {
         }
     }
 
-    private static Map<String, ConfigurationNode> mapping(ConfigurationNode node, String path) {
+    static Map<String, ConfigurationNode> mapping(ConfigurationNode node, String path) {
         if (node == null || node.virtual() || !node.isMap()) {
             throw new IllegalArgumentException(path + " must be a mapping");
         }
@@ -606,8 +805,8 @@ final class Routines {
         return result;
     }
 
-    private static void rejectUnknown(Map<String, ConfigurationNode> fields, Set<String> allowed,
-                                      String path) {
+    static void rejectUnknown(Map<String, ConfigurationNode> fields, Set<String> allowed,
+                              String path) {
         for (String key : fields.keySet()) {
             if (!allowed.contains(key)) {
                 throw new IllegalArgumentException("Unknown field '" + key + "' at " + path);
@@ -615,7 +814,7 @@ final class Routines {
         }
     }
 
-    private static String requireString(ConfigurationNode node, String path) {
+    static String requireString(ConfigurationNode node, String path) {
         if (node == null || node.virtual() || node.isNull() || node.isMap() || node.isList()) {
             throw new IllegalArgumentException(path + " must be a non-blank string");
         }
@@ -626,7 +825,7 @@ final class Routines {
         return value;
     }
 
-    private static boolean requireBoolean(ConfigurationNode node, String path) {
+    static boolean requireBoolean(ConfigurationNode node, String path) {
         if (node == null || node.virtual() || node.isNull() || node.isMap() || node.isList()) {
             throw new IllegalArgumentException(path + " must be a boolean");
         }
@@ -637,8 +836,8 @@ final class Routines {
         return value;
     }
 
-    private static int requireBoundedInt(ConfigurationNode node, String path,
-                                         int minimum, int maximum) {
+    static int requireBoundedInt(ConfigurationNode node, String path,
+                                 int minimum, int maximum) {
         int value = requireInt(node, path);
         if (value < minimum || value > maximum) {
             throw new IllegalArgumentException(
@@ -647,7 +846,7 @@ final class Routines {
         return value;
     }
 
-    private static int requireInt(ConfigurationNode node, String path) {
+    static int requireInt(ConfigurationNode node, String path) {
         Long value = integralValue(node);
         if (value == null || value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
             throw new IllegalArgumentException(path + " must be an integer");
@@ -656,17 +855,44 @@ final class Routines {
     }
 
     /**
+     * Immutable autonomy settings shared with callers that schedule routine decisions.
+     *
+     * @param enabled whether routine decisions are enabled
+     * @param radius activation radius around real players in tiles
+     * @param decisions maximum step inspections performed per decision call
+     * @param maxPaths maximum simultaneous movement paths across citizens
+     * @param intervalMillis recommended delay between scheduler decisions
+     * @param pauseSeconds base pause in seconds applied after a stop or failed step
+     */
+    record Settings(boolean enabled, int radius, int decisions, int maxPaths,
+                    long intervalMillis, int pauseSeconds) {
+    }
+
+    /**
      * Movement destination on a single floor returned by {@link #decide(Citizen, int, long)}.
      *
      * @param x target world x coordinate
      * @param y target world y coordinate
+     * @param approach true when the target came from an {@code approach} step for furniture
      */
-    record Target(int x, int y) {
+    record Target(int x, int y, boolean approach) {
+
+        /**
+         * Creates a non-approach movement destination.
+         *
+         * @param x target world x coordinate
+         * @param y target world y coordinate
+         */
+        Target(int x, int y) {
+            this(x, y, false);
+        }
     }
 
     private enum Kind {
         /** Moves the citizen toward a target tile. */
         MOVE,
+        /** Moves the citizen toward an approach tile for furniture interaction. */
+        APPROACH,
         /** Pauses the routine for a configured duration. */
         WAIT,
         /** Invokes a registered routine action. */
@@ -700,7 +926,7 @@ final class Routines {
         }
     }
 
-    private record Schedule(List<Interval> intervals) {
+    record Schedule(List<Interval> intervals) {
     }
 
     private static final class State {

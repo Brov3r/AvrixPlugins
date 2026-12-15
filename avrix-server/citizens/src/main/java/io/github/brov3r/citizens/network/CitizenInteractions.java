@@ -1,5 +1,6 @@
 package io.github.brov3r.citizens.network;
 
+import com.avrix.api.utils.WorldDistanceUtils;
 import io.github.brov3r.citizens.Main;
 import io.github.brov3r.citizens.api.CitizenInteraction;
 import io.github.brov3r.citizens.npc.Citizen;
@@ -188,6 +189,10 @@ public final class CitizenInteractions {
         }
         if (!Double.isFinite(range) || range <= 0.0) {
             return false;
+        }
+        float floatRange = (float) range;
+        if ((double) floatRange == range) {
+            return WorldDistanceUtils.isWithinRadius(playerX, playerY, npcX, npcY, floatRange);
         }
         double dx = (double) npcX - (double) playerX;
         double dy = (double) npcY - (double) playerY;

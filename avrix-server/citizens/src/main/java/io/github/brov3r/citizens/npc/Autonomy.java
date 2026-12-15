@@ -1,5 +1,6 @@
 package io.github.brov3r.citizens.npc;
 
+import io.github.brov3r.citizens.api.CitizenActivity;
 import io.github.brov3r.citizens.api.RoutineRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Coordinates routine decisions, temporary population groups, budgets and pauses for the service.
@@ -24,16 +27,26 @@ final class Autonomy {
     private static final int MAX_BACKOFF_SHIFT = 3;
     private static final long MAX_BACKOFF_SECONDS = 3600L;
     private static final long MILLIS_PER_SECOND = 1000L;
+    private static final long RETREAT_INTERVAL_MILLIS = 1000L;
+    private static final long DANGER_REPORT_INTERVAL_MILLIS = 1000L;
 
+    private final RoutineRegistry registry;
+    private final Routines.Settings settings;
     private final Routines routines;
     private final Wanderers wanderers;
     private final Map<UUID, Long> pausedUntil = new HashMap<>();
     private final Map<UUID, Long> backoffUntil = new HashMap<>();
     private final Map<UUID, Integer> failures = new HashMap<>();
+    private final Map<UUID, Long> wanderAttempts = new HashMap<>();
+    private final Map<UUID, Long> retreatAttempts = new HashMap<>();
+    private final Map<UUID, DangerMark> dangerReports = new HashMap<>();
 
     private boolean cycleStarted;
     private long lastCycleMillis;
     private int rotation;
+    private int fullRotation;
+    private Plan currentClaim;
+    private Routines temporaryRoutines;
 
     /**
      * Creates autonomy coordination around the configured routines and wanderers components.
@@ -43,18 +56,57 @@ final class Autonomy {
      * @throws NullPointerException if root or registry is null
      */
     Autonomy(ConfigurationNode root, RoutineRegistry registry) {
+        this(root, registry, Routines.configured(Objects.requireNonNull(root, "root")),
+                Wanderers.configured(root));
+    }
+
+    private Autonomy(ConfigurationNode root, RoutineRegistry registry, boolean routinesConfigured,
+                     boolean wanderersConfigured) {
         Objects.requireNonNull(root, "root");
-        Objects.requireNonNull(registry, "registry");
-        this.routines = new Routines(root, registry);
-        this.wanderers = new Wanderers(root);
+        this.registry = Objects.requireNonNull(registry, "registry");
+        this.settings = Routines.loadSettings(root);
+        this.routines = routinesConfigured ? new Routines(root, registry, settings) : null;
+        this.wanderers = wanderersConfigured ? new Wanderers(root) : null;
+    }
+
+    /**
+     * Creates autonomy when at least one component is configured.
+     *
+     * @param root     configuration root containing autonomy and population sections
+     * @param registry shared routine registry used to resolve routine actions and conditions
+     * @return configured autonomy coordinator, or null when an argument is null or neither
+     *         component is enabled
+     */
+    static Autonomy create(ConfigurationNode root, RoutineRegistry registry) {
+        if (root == null || registry == null) {
+            return null;
+        }
+        boolean routinesConfigured = Routines.configured(root);
+        boolean wanderersConfigured = Wanderers.configured(root);
+        if (!routinesConfigured && !wanderersConfigured) {
+            return null;
+        }
+        return new Autonomy(root, registry, routinesConfigured, wanderersConfigured);
     }
 
     boolean routinesEnabled() {
-        return routines.enabled();
+        return routines != null && routines.enabled();
     }
 
     boolean populationEnabled() {
-        return wanderers.enabled();
+        return wanderers != null && wanderers.enabled();
+    }
+
+    /**
+     * Checks whether temporary population citizens may be mortal.
+     * <p>
+     * Temporary mortality is opt-in and is allowed only when population generation is enabled and
+     * {@code population.mortal} is configured as true.
+     *
+     * @return true when temporary citizens are allowed to be mortal, false otherwise
+     */
+    boolean temporaryMortalityAllowed() {
+        return populationEnabled() && wanderers.mortal();
     }
 
     boolean enabled() {
@@ -62,27 +114,27 @@ final class Autonomy {
     }
 
     int radius() {
-        return routines.radius();
+        return settings.radius();
     }
 
     int decisions() {
-        return routines.decisions();
+        return settings.decisions();
     }
 
     int maxPaths() {
-        return routines.maxPaths();
+        return settings.maxPaths();
     }
 
     long intervalMillis() {
-        return routines.intervalMillis();
+        return settings.intervalMillis();
     }
 
     int pauseSeconds() {
-        return routines.pauseSeconds();
+        return settings.pauseSeconds();
     }
 
     boolean hidden(Citizen citizen) {
-        if (citizen == null) {
+        if (citizen == null || wanderers == null) {
             return false;
         }
         try {
@@ -90,6 +142,19 @@ final class Autonomy {
         } catch (RuntimeException e) {
             LOGGER.warn("Failed to evaluate temporary citizen visibility for {} ({})",
                     citizen.name(), citizen.id(), e);
+            return false;
+        }
+    }
+
+    boolean hiddenGroup(List<Citizen> group) {
+        if (group == null || group.isEmpty() || wanderers == null) {
+            return false;
+        }
+        try {
+            return wanderers.hiddenGroup(group);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to evaluate temporary citizen group visibility for {} member(s)",
+                    group.size(), e);
             return false;
         }
     }
@@ -102,7 +167,7 @@ final class Autonomy {
     }
 
     boolean temporary(UUID id) {
-        if (id == null) {
+        if (id == null || wanderers == null) {
             return false;
         }
         try {
@@ -113,12 +178,28 @@ final class Autonomy {
         }
     }
 
+    boolean scheduled(Citizen citizen, Personalities.Profile profile) {
+        if (citizen == null) {
+            return false;
+        }
+        boolean personal = profile != null && profile.schedule() != null;
+        if (temporary(citizen.id())) {
+            return personal;
+        }
+        return routinesEnabled() && (routines.hasSchedule(citizen) || personal);
+    }
+
     Routines.Target routineTarget(Citizen citizen, int minuteOfDay, long now) {
-        if (citizen == null || !routines.enabled()) {
+        return routineTarget(citizen, minuteOfDay, now, true);
+    }
+
+    Routines.Target routineTarget(Citizen citizen, int minuteOfDay, long now,
+                                  boolean pathAvailable) {
+        if (citizen == null || routines == null || !routines.enabled()) {
             return null;
         }
         try {
-            return routines.decide(citizen, minuteOfDay, now);
+            return routines.decide(citizen, minuteOfDay, now, pathAvailable);
         } catch (RuntimeException e) {
             LOGGER.error("Routine decision failed for citizen {} ({})",
                     citizen.name(), citizen.id(), e);
@@ -126,9 +207,190 @@ final class Autonomy {
         }
     }
 
-    Routines.Target populationTarget(Citizen citizen, long now) {
-        if (citizen == null || !wanderers.enabled()) {
+    Routines.Target routineTarget(Citizen citizen, int minuteOfDay, long now,
+                                  boolean pathAvailable, Personalities.Profile profile) {
+        if (citizen == null) {
             return null;
+        }
+        Routines.Schedule schedule = profile == null ? null : profile.schedule();
+        if (temporary(citizen.id())) {
+            if (schedule == null) {
+                return null;
+            }
+            try {
+                return temporaryRoutines().decide(citizen, minuteOfDay, now, pathAvailable, schedule);
+            } catch (RuntimeException e) {
+                LOGGER.error("Routine decision failed for citizen {} ({})",
+                        citizen.name(), citizen.id(), e);
+                return null;
+            }
+        }
+        if (routines == null || !routines.enabled()) {
+            return null;
+        }
+        try {
+            return routines.decide(citizen, minuteOfDay, now, pathAvailable, schedule);
+        } catch (RuntimeException e) {
+            LOGGER.error("Routine decision failed for citizen {} ({})",
+                    citizen.name(), citizen.id(), e);
+            return null;
+        }
+    }
+
+    /**
+     * Checks whether temporary wanderers enable survival goal behavior.
+     *
+     * @return true when temporary survival behavior is enabled, false otherwise
+     */
+    boolean survivalEnabled() {
+        if (wanderers == null) {
+            return false;
+        }
+        try {
+            return wanderers.survivalEnabled();
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to check temporary survival mode", e);
+            return false;
+        }
+    }
+
+    /**
+     * Returns the tracked group members of a temporary citizen.
+     *
+     * @param id citizen identifier, may be null
+     * @return immutable list of group member identifiers, possibly empty
+     */
+    List<UUID> members(UUID id) {
+        if (id == null || wanderers == null) {
+            return List.of();
+        }
+        try {
+            List<UUID> members = wanderers.members(id);
+            return members == null ? List.of() : List.copyOf(members);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to resolve temporary group members for {}", id, e);
+            return List.of();
+        }
+    }
+
+    /**
+     * Requests the temporary survival goal through the wanderers component.
+     * <p>
+     * The profile wander interval is honored before delegating and when a movement target is
+     * returned. The callback is invoked by the wanderers component to start a simulated
+     * household activity; a null callback never allows simulation.
+     *
+     * @param citizen citizen requesting a goal, may be null
+     * @param now current time in milliseconds
+     * @param profile personality profile providing wander interval and behavior settings
+     * @param index citizen index used by the wanderers component for occupancy checks
+     * @param perform simulation callback returning true when an activity started
+     * @return movement target, or null when the citizen is busy or no target is available
+     */
+    Routines.Target goal(Citizen citizen, long now, Personalities.Profile profile,
+                         CitizenIndex index, Predicate<CitizenActivity> perform) {
+        if (citizen == null || index == null || wanderers == null || !wanderers.enabled()
+                || !survivalEnabled()) {
+            return null;
+        }
+        UUID id = citizen.id();
+        long interval = profile == null ? 0L : profile.wanderIntervalMillis();
+        if (interval > 0L && wanderPaused(id, now, interval)) {
+            return null;
+        }
+        Predicate<CitizenActivity> callback = perform;
+        if (callback == null) {
+            callback = activity -> false;
+        }
+        try {
+            Routines.Target target = wanderers.goal(citizen, now, profile, index, callback);
+            if (target != null && interval > 0L) {
+                wanderAttempts.put(id, now);
+            }
+            return target;
+        } catch (RuntimeException e) {
+            LOGGER.error("Temporary survival goal failed for citizen {} ({})",
+                    citizen.name(), citizen.id(), e);
+            return null;
+        }
+    }
+
+    /**
+     * Reports a danger position for a temporary citizen when survival mode is enabled.
+     * <p>
+     * Repeated reports with unchanged coordinates are throttled to one per second per citizen.
+     *
+     * @param id citizen identifier, may be null
+     * @param x danger tile x coordinate
+     * @param y danger tile y coordinate
+     * @param now current time in milliseconds
+     */
+    void danger(UUID id, int x, int y, long now) {
+        if (id == null || wanderers == null || !survivalEnabled()) {
+            return;
+        }
+        DangerMark previous = dangerReports.get(id);
+        if (previous != null && previous.x() == x && previous.y() == y
+                && now >= previous.at() && now - previous.at() < DANGER_REPORT_INTERVAL_MILLIS) {
+            return;
+        }
+        dangerReports.put(id, new DangerMark(x, y, now));
+        try {
+            wanderers.danger(id, x, y, now);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to report danger for temporary citizen {}", id, e);
+        }
+    }
+
+    /**
+     * Checks whether a critical retreat attempt was made recently for the citizen.
+     *
+     * @param id citizen identifier, may be null
+     * @param now current time in milliseconds
+     * @return true while a recent retreat attempt still throttles a new attempt
+     */
+    boolean retreatPaused(UUID id, long now) {
+        if (id == null) {
+            return false;
+        }
+        Long last = retreatAttempts.get(id);
+        if (last == null) {
+            return false;
+        }
+        if (now >= last && now - last < RETREAT_INTERVAL_MILLIS) {
+            return true;
+        }
+        retreatAttempts.remove(id);
+        return false;
+    }
+
+    /**
+     * Records a critical retreat attempt for throttling repeated attempts.
+     *
+     * @param id citizen identifier, ignored when null
+     * @param now current time in milliseconds
+     */
+    void retreatAttempted(UUID id, long now) {
+        if (id != null) {
+            retreatAttempts.put(id, now);
+        }
+    }
+
+    Routines.Target populationTarget(Citizen citizen, long now) {
+        return populationTarget(citizen, now, null);
+    }
+
+    Routines.Target populationTarget(Citizen citizen, long now, Personalities.Profile profile) {
+        if (citizen == null || wanderers == null || !wanderers.enabled()) {
+            return null;
+        }
+        UUID id = citizen.id();
+        long interval = profile == null ? 0L : profile.wanderIntervalMillis();
+        if (interval > 0L) {
+            if (wanderPaused(id, now, interval)) {
+                return null;
+            }
+            wanderAttempts.put(id, now);
         }
         try {
             return wanderers.target(citizen, now);
@@ -139,8 +401,16 @@ final class Autonomy {
         }
     }
 
+    boolean wanderPaused(UUID id, long now, long interval) {
+        if (id == null || interval <= 0L) {
+            return false;
+        }
+        Long lastAttempt = wanderAttempts.get(id);
+        return lastAttempt != null && now >= lastAttempt && now - lastAttempt < interval;
+    }
+
     List<Citizen> propose(long now, CitizenIndex index) {
-        if (!wanderers.enabled()) {
+        if (wanderers == null || !wanderers.enabled()) {
             return List.of();
         }
         try {
@@ -156,18 +426,23 @@ final class Autonomy {
         if (group == null || group.isEmpty()) {
             return;
         }
-        wanderers.accepted(List.copyOf(group), now);
+        if (wanderers != null) {
+            wanderers.accepted(group, now);
+        }
         for (Citizen citizen : group) {
             if (citizen == null || citizen.id() == null) {
                 continue;
             }
             failures.remove(citizen.id());
             backoffUntil.remove(citizen.id());
+            wanderAttempts.remove(citizen.id());
+            retreatAttempts.remove(citizen.id());
+            dangerReports.remove(citizen.id());
         }
     }
 
     List<UUID> expired(long now, CitizenIndex index) {
-        if (!wanderers.enabled()) {
+        if (wanderers == null || !wanderers.enabled()) {
             return List.of();
         }
         try {
@@ -183,7 +458,7 @@ final class Autonomy {
         if (!enabled()) {
             return false;
         }
-        long interval = Math.max(1L, routines.intervalMillis());
+        long interval = Math.max(1L, settings.intervalMillis());
         if (!cycleStarted) {
             return true;
         }
@@ -192,22 +467,27 @@ final class Autonomy {
 
     Plan planCycle(List<UUID> activeIds, long now, int activeAutoCount) {
         List<UUID> source = activeIds == null ? List.of() : activeIds;
-        int size = source.size();
-        int budget = Math.max(0, decisions());
-        int pathSlots = Math.max(0, maxPaths() - Math.max(0, activeAutoCount));
-        int limit = pathSlots <= 0 || size == 0
-                ? 0
-                : Math.min(Math.min(budget, size), MAX_ITERATIONS);
-        List<UUID> candidates = new ArrayList<>(limit);
-        int start = size == 0 ? 0 : Math.floorMod(rotation, size);
-        for (int index = 0; index < limit; index++) {
-            UUID id = source.get((start + index) % size);
-            if (id != null) {
-                candidates.add(id);
-            }
+        return buildPlan(source, now, activeAutoCount, false);
+    }
+
+    Plan planCycle(Supplier<List<UUID>> allActive, Predicate<UUID> active, long now,
+                   int activeAutoCount) {
+        return planCycle(allActive, active, now, activeAutoCount, false);
+    }
+
+    Plan planCycle(Supplier<List<UUID>> allActive, Predicate<UUID> active, long now,
+                   int activeAutoCount, boolean processWhenFull) {
+        List<UUID> source;
+        if (routinesEnabled()) {
+            List<UUID> supplied = allActive == null ? null : allActive.get();
+            source = supplied == null ? List.of() : supplied;
+        } else {
+            List<UUID> tracked = wanderers == null || active == null
+                    ? null
+                    : wanderers.activeIds(active);
+            source = tracked == null ? List.of() : tracked;
         }
-        int nextRotation = size == 0 ? 0 : (start + limit) % size;
-        return new Plan(now, List.copyOf(candidates), nextRotation);
+        return buildPlan(source, now, activeAutoCount, processWhenFull);
     }
 
     boolean claim(Plan plan) {
@@ -216,12 +496,54 @@ final class Autonomy {
         }
         cycleStarted = true;
         lastCycleMillis = plan.now();
-        rotation = plan.nextRotation();
+        if (plan.fullPaths()) {
+            fullRotation = plan.nextRotation();
+        } else {
+            rotation = plan.nextRotation();
+        }
+        currentClaim = plan;
         return true;
     }
 
+    /**
+     * Moves rotation directly after a candidate whose start filled the last path slot.
+     *
+     * @param plan           plan claimed for the current cycle
+     * @param candidateIndex zero-based position of the started candidate in its plan
+     */
+    void started(Plan plan, int candidateIndex) {
+        if (plan == null || plan != currentClaim || candidateIndex < 0) {
+            return;
+        }
+        int size = plan.sourceSize();
+        if (size <= 0) {
+            return;
+        }
+        rotation = Math.floorMod(plan.start() + candidateIndex + 1, size);
+    }
+
+    void deactivateInactive(Predicate<UUID> active, long nowMillis) {
+        if (active == null) {
+            return;
+        }
+        if (routines != null && routines.enabled()) {
+            try {
+                routines.deactivateInactive(active, nowMillis);
+            } catch (RuntimeException e) {
+                LOGGER.error("Failed to deactivate inactive routine citizens", e);
+            }
+        }
+        if (temporaryRoutines != null) {
+            try {
+                temporaryRoutines.deactivateInactive(active, nowMillis);
+            } catch (RuntimeException e) {
+                LOGGER.error("Failed to deactivate inactive temporary routine citizens", e);
+            }
+        }
+    }
+
     void pause(UUID id, long now) {
-        if (id == null) {
+        if (id == null || !relevant(id)) {
             return;
         }
         long seconds = Math.max(0, pauseSeconds());
@@ -267,14 +589,25 @@ final class Autonomy {
         if (id == null) {
             return;
         }
-        if (routines.enabled() && !temporary(id)) {
+        boolean routineMove = false;
+        if (temporary(id)) {
+            if (temporaryRoutines != null) {
+                try {
+                    routineMove = temporaryRoutines.moving(id);
+                    temporaryRoutines.finished(id, arrived, now);
+                } catch (RuntimeException e) {
+                    LOGGER.error("Failed to finish temporary routine movement for citizen {}", id, e);
+                }
+            }
+        } else if (routines != null && routines.enabled()) {
             try {
+                routineMove = routines.moving(id);
                 routines.finished(id, arrived, now);
             } catch (RuntimeException e) {
                 LOGGER.error("Failed to finish routine movement for citizen {}", id, e);
             }
         }
-        if (arrived) {
+        if (arrived || routineMove) {
             failures.remove(id);
             backoffUntil.remove(id);
         } else {
@@ -286,7 +619,19 @@ final class Autonomy {
         if (id == null) {
             return;
         }
-        if (routines.enabled() && !temporary(id)) {
+        boolean temporary = temporary(id);
+        if (!routinesEnabled() && !temporary) {
+            return;
+        }
+        if (temporary) {
+            if (temporaryRoutines != null) {
+                try {
+                    temporaryRoutines.deactivate(id, now);
+                } catch (RuntimeException e) {
+                    LOGGER.error("Failed to deactivate temporary routine for citizen {}", id, e);
+                }
+            }
+        } else if (routines != null) {
             try {
                 routines.deactivate(id, now);
             } catch (RuntimeException e) {
@@ -298,23 +643,34 @@ final class Autonomy {
         backoffUntil.remove(id);
     }
 
+    void interrupt(UUID id) {
+        if (id == null) {
+            return;
+        }
+        forgetRoutineState(id);
+        failures.remove(id);
+        backoffUntil.remove(id);
+        wanderAttempts.remove(id);
+    }
+
     void forget(UUID id) {
         if (id == null) {
             return;
         }
-        try {
-            routines.forget(id);
-        } catch (RuntimeException e) {
-            LOGGER.warn("Failed to forget routine state for citizen {}", id, e);
-        }
-        try {
-            wanderers.forget(id);
-        } catch (RuntimeException e) {
-            LOGGER.warn("Failed to forget population state for citizen {}", id, e);
+        forgetRoutineState(id);
+        if (wanderers != null) {
+            try {
+                wanderers.forget(id);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to forget population state for citizen {}", id, e);
+            }
         }
         pausedUntil.remove(id);
         backoffUntil.remove(id);
         failures.remove(id);
+        wanderAttempts.remove(id);
+        retreatAttempts.remove(id);
+        dangerReports.remove(id);
     }
 
     boolean eligible(Citizen citizen) {
@@ -322,6 +678,58 @@ final class Autonomy {
             return false;
         }
         return loaded(citizen) && nearby(citizen, radius());
+    }
+
+    private Plan buildPlan(List<UUID> source, long now, int activeAutoCount,
+                           boolean processWhenFull) {
+        int size = source.size();
+        if (!enabled()) {
+            return new Plan(now, List.of(), 0, 0, size, false);
+        }
+        int budget = Math.max(0, decisions());
+        int pathSlots = Math.max(0, maxPaths() - Math.max(0, activeAutoCount));
+        boolean fullPaths = pathSlots <= 0;
+        int requested = Math.min(Math.min(budget, size), MAX_ITERATIONS);
+        int limit = !fullPaths || routinesEnabled() || processWhenFull ? requested : 0;
+        int base = fullPaths ? fullRotation : rotation;
+        int start = size == 0 ? 0 : Math.floorMod(base, size);
+        List<UUID> candidates = new ArrayList<>(limit);
+        for (int index = 0; index < limit; index++) {
+            UUID id = source.get((start + index) % size);
+            if (id != null) {
+                candidates.add(id);
+            }
+        }
+        int nextRotation = size == 0 ? 0 : (start + limit) % size;
+        return new Plan(now, List.copyOf(candidates), nextRotation, start, size, fullPaths);
+    }
+
+    private Routines temporaryRoutines() {
+        if (temporaryRoutines == null) {
+            temporaryRoutines = new Routines(registry, settings);
+        }
+        return temporaryRoutines;
+    }
+
+    private void forgetRoutineState(UUID id) {
+        if (routines != null) {
+            try {
+                routines.forget(id);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to forget routine state for citizen {}", id, e);
+            }
+        }
+        if (temporaryRoutines != null) {
+            try {
+                temporaryRoutines.forget(id);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to forget temporary routine state for citizen {}", id, e);
+            }
+        }
+    }
+
+    private boolean relevant(UUID id) {
+        return routinesEnabled() || temporary(id);
     }
 
     private boolean nearby(Citizen citizen, int radius) {
@@ -365,6 +773,10 @@ final class Autonomy {
         backoffUntil.put(id, now + delay);
     }
 
-    record Plan(long now, List<UUID> candidates, int nextRotation) {
+    record Plan(long now, List<UUID> candidates, int nextRotation, int start, int sourceSize,
+                boolean fullPaths) {
+    }
+
+    private record DangerMark(int x, int y, long at) {
     }
 }

@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -59,6 +60,27 @@ class ConfiguredDialoguesTest {
             dialogue:
               bindings:
                 "ALICE": "citizens:second"
+                "00000000-0000-0000-0000-000000000009": "citizens:third"
+              trees:
+                citizens:default:
+                  start:
+                    text: "Default"
+                    terminal: true
+                citizens:second:
+                  start:
+                    text: "Second"
+                    terminal: true
+                citizens:third:
+                  start:
+                    text: "Third"
+                    terminal: true
+            """;
+
+    private static final String PROFILE_BINDINGS_YAML = """
+            dialogue:
+              bindings:
+                "ALICE": "citizens:second"
+                "DEFAULTED": "citizens:default"
                 "00000000-0000-0000-0000-000000000009": "citizens:third"
               trees:
                 citizens:default:
@@ -163,6 +185,33 @@ class ConfiguredDialoguesTest {
         assertEquals("citizens:third", configured.providerId(citizen(boundUuid, "Alice")));
         assertEquals("citizens:default", configured.providerId(citizen("Bob")));
         assertEquals("citizens:default", configured.providerId(null));
+    }
+
+    @Test
+    void providerIdUsesLazyProfileFallbackAfterBindingsAndNullFallsBackToDefault()
+            throws Exception {
+        DialogueRegistry registry = new DialogueRegistry();
+        ConfiguredDialogues configured = new ConfiguredDialogues(yaml(PROFILE_BINDINGS_YAML),
+                registry);
+        UUID boundUuid = UUID.fromString("00000000-0000-0000-0000-000000000009");
+        AtomicInteger fallbackCalls = new AtomicInteger();
+        Supplier<String> fallback = () -> {
+            fallbackCalls.incrementAndGet();
+            return "citizens:profile";
+        };
+
+        assertEquals("citizens:second", configured.providerId(citizen("alice"), fallback));
+        assertEquals("citizens:third", configured.providerId(citizen(boundUuid, "Bob"), fallback));
+        assertEquals("citizens:default", configured.providerId(citizen("defaulted"), fallback));
+        assertEquals(0, fallbackCalls.get());
+
+        assertEquals("citizens:profile", configured.providerId(citizen("Bob"), fallback));
+        assertEquals(1, fallbackCalls.get());
+        assertEquals("citizens:default", configured.providerId(citizen("Bob"), () -> null));
+        assertEquals("citizens:default", configured.providerId(citizen("Bob"), null));
+        assertEquals("citizens:default", configured.providerId(null, fallback));
+        assertEquals(1, fallbackCalls.get());
+        assertEquals("citizens:default", configured.providerId(citizen("Bob")));
     }
 
     @Test

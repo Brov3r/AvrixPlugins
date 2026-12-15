@@ -151,6 +151,77 @@ class DialogueSessionsTest {
     }
 
     @Test
+    void greetingAvailabilityRequiresFreeParticipantTargetAndNoPendingStart() {
+        AtomicLong clock = new AtomicLong(1_000L);
+        DialogueSessions<Object, Object> sessions = new DialogueSessions<>(clock::get);
+        Object connectionOne = new Object();
+        Object connectionTwo = new Object();
+        Object playerOne = new Object();
+        Object playerTwo = new Object();
+        UUID npcOne = UUID.randomUUID();
+        UUID npcTwo = UUID.randomUUID();
+
+        assertTrue(sessions.availableForGreeting(connectionOne, playerOne, npcOne));
+        assertFalse(sessions.availableForGreeting(null, playerOne, npcOne));
+
+        DialogueSessions.Session<Object, Object> session =
+                sessions.start(connectionOne, playerOne, npcOne, optionsPage("Hello"));
+        assertFalse(sessions.availableForGreeting(connectionOne, playerOne, npcOne));
+        assertFalse(sessions.availableForGreeting(connectionOne, playerOne, npcTwo));
+        assertFalse(sessions.availableForGreeting(connectionTwo, playerTwo, npcOne));
+        assertTrue(sessions.availableForGreeting(connectionTwo, playerTwo, npcTwo));
+        sessions.end(session);
+        assertTrue(sessions.availableForGreeting(connectionOne, playerOne, npcOne));
+
+        sessions.enqueue(connectionOne, playerOne, npcOne, null,
+                DialogueSessions.ActionKind.START, 0, "");
+        assertFalse(sessions.availableForGreeting(connectionTwo, playerTwo, npcOne));
+        assertFalse(sessions.availableForGreeting(connectionOne, playerOne, npcTwo));
+        assertTrue(sessions.availableForGreeting(connectionTwo, playerTwo, npcTwo));
+        sessions.pollPending(10);
+        assertTrue(sessions.availableForGreeting(connectionOne, playerOne, npcOne));
+
+        sessions.enqueue(connectionOne, playerOne, npcTwo, null,
+                DialogueSessions.ActionKind.CHOICE, 1, "");
+        assertFalse(sessions.availableForGreeting(connectionOne, playerOne, npcOne));
+        assertTrue(sessions.availableForGreeting(connectionTwo, playerTwo, npcTwo));
+        sessions.pollPending(10);
+        assertTrue(sessions.availableForGreeting(connectionOne, playerOne, npcOne));
+    }
+
+    @Test
+    void activeForNpcReturnsOnlyUnexpiredSessionsTargetingCitizen() {
+        AtomicLong clock = new AtomicLong(1_000L);
+        DialogueSessions<Object, Object> sessions = new DialogueSessions<>(clock::get, 5_000L);
+        Object connectionOne = new Object();
+        Object connectionTwo = new Object();
+        Object connectionThree = new Object();
+        Object playerOne = new Object();
+        Object playerTwo = new Object();
+        Object playerThree = new Object();
+        UUID target = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+
+        DialogueSessions.Session<Object, Object> first = sessions.start(
+                connectionOne, playerOne, target, optionsPage("One"));
+        DialogueSessions.Session<Object, Object> second = sessions.start(
+                connectionTwo, playerTwo, target, optionsPage("Two"));
+        sessions.start(connectionThree, playerThree, other, optionsPage("Other"));
+
+        List<DialogueSessions.Session<Object, Object>> active =
+                sessions.activeForNpc(target);
+        assertEquals(2, active.size());
+        assertSame(first, active.get(0));
+        assertSame(second, active.get(1));
+
+        clock.set(5_999L);
+        assertEquals(2, sessions.activeForNpc(target).size());
+        clock.set(6_000L);
+        assertTrue(sessions.activeForNpc(target).isEmpty());
+        assertTrue(sessions.activeForNpc(null).isEmpty());
+    }
+
+    @Test
     void rangeRequiresSameFloorAndAtMostFourTiles() {
         assertTrue(DialogueSessions.withinRange(0f, 0f, 0, 4f, 0f, 0));
         assertTrue(DialogueSessions.withinRange(0f, 0f, 0, 0f, -4f, 0));

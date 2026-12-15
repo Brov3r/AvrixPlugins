@@ -37,14 +37,17 @@ public final class CitizensEvents {
      * Published after a non-lethal hit reduced a citizen's health and requested persistence.
      * <p>
      * The single argument is the immutable {@code Citizen} snapshot with the remaining health.
-     * Lethal hits publish {@link #DIED} instead.
+     * Reduced health of temporary citizens is not persisted. Lethal hits publish {@link #DIED}
+     * instead.
      */
     public static final String DAMAGED = "Citizens_Damaged";
 
     /**
-     * Published after a citizen died from lethal damage and its death presentation started.
+     * Published after a citizen died from lethal damage.
      * <p>
-     * The single argument is the immutable {@code Citizen} snapshot at the time of death.
+     * The single argument is the immutable {@code Citizen} snapshot at the time of death. For
+     * permanent citizens the death presentation starts; lethal death of a temporary citizen also
+     * publishes this event, but no corpse is spawned and no death animation plays.
      */
     public static final String DIED = "Citizens_Died";
 
@@ -61,6 +64,24 @@ public final class CitizensEvents {
      * The single argument is the immutable {@code Citizen} snapshot at its last position.
      */
     public static final String PATH_FAILED = "Citizens_PathFailed";
+
+    /**
+     * Published after a citizen successfully struck a combat target.
+     * <p>
+     * The single argument is the immutable {@code Citizen} snapshot of the attacking citizen after
+     * the strike succeeded. Strikes are abstract close or ranged RPG attacks: no held item or
+     * ammunition is consumed. Failed or rejected attacks publish no event.
+     */
+    public static final String ATTACKED = "Citizens_Attacked";
+
+    /**
+     * Published after a citizen gained health from healing.
+     * <p>
+     * The single argument is the immutable {@code Citizen} snapshot with the increased health.
+     * Healing attempts that do not increase health, including manual bandaging gestures, publish
+     * no event.
+     */
+    public static final String HEALED = "Citizens_Healed";
 
     /**
      * Published when a citizen starts a dialogue.

@@ -54,7 +54,7 @@ final class PlayerView {
 
     /**
      * Validates the citizen profile and creates a detached remote player with its appearance and
-     * cosmetic items.
+     * cosmetic items using the default name prefix.
      *
      * @param citizen citizen profile used to configure the visual player
      * @param id temporary online identifier assigned to the remote player
@@ -63,6 +63,21 @@ final class PlayerView {
      * @throws IllegalStateException if the created player has no role
      */
     PlayerView(Citizen citizen, short id) {
+        this(citizen, id, CitizenNames.DEFAULT_PREFIX);
+    }
+
+    /**
+     * Validates the citizen profile and creates a detached remote player with its appearance,
+     * cosmetic items and configured name prefix.
+     *
+     * @param citizen citizen profile used to configure the visual player
+     * @param id temporary online identifier assigned to the remote player
+     * @param prefix name prefix used for both username and display name
+     * @throws NullPointerException if citizen is null
+     * @throws IllegalArgumentException if a clothing or hand item is invalid
+     * @throws IllegalStateException if the created player has no role
+     */
+    PlayerView(Citizen citizen, short id, String prefix) {
         PreparedItems items = prepareItems(citizen, false);
         SurvivorDesc descriptor = createDescriptor(citizen);
         this.player = new IsoPlayer(null, descriptor, 0, 0, 0);
@@ -72,8 +87,9 @@ final class PlayerView {
             throw new IllegalStateException("Created citizen player has no role");
         }
         this.player.setOnlineID(id);
-        this.player.setUsername("NPC_" + citizen.name());
-        this.player.setDisplayName("[NPC] " + citizen.name());
+        String formattedName = CitizenNames.format(prefix, citizen.name());
+        this.player.setUsername(formattedName);
+        this.player.setDisplayName(formattedName);
         this.movementPacket = new MovementPacket(this.player);
         update(citizen, 0f, citizen.angle(), citizen.gait().resolve(0f));
         try {
@@ -186,6 +202,18 @@ final class PlayerView {
     }
 
     /**
+     * Updates whether the detached player is currently performing a player actions state activity.
+     *
+     * <p>The cached movement packet is updated immediately so heartbeats and joins to new
+     * observers preserve the client action state.</p>
+     *
+     * @param performingAction true while a player actions state activity is active
+     */
+    void setPerformingAction(boolean performingAction) {
+        this.movementPacket.setPerformingAction(performingAction);
+    }
+
+    /**
      * Notifies one connection that the citizen is no longer available.
      *
      * @param connection server connection that should receive the timeout packet
@@ -233,8 +261,8 @@ final class PlayerView {
     }
 
     /**
-     * Creates a survivor descriptor with deterministic appearance derived from the persisted
-     * citizen UUID.
+     * Creates a survivor descriptor with deterministic appearance derived from the citizen
+     * appearance seed.
      *
      * @param citizen citizen profile providing name, gender, and appearance inputs
      * @return configured survivor descriptor
@@ -245,7 +273,7 @@ final class PlayerView {
         descriptor.setTorso(citizen.female() ? FEMALE_TORSO : MALE_TORSO);
         descriptor.setForename(citizen.name());
         descriptor.setSurname("");
-        int seed = Math.floorMod(citizen.id().hashCode(), Integer.MAX_VALUE);
+        int seed = citizen.appearanceSeed();
         applyAppearance(descriptor.getHumanVisual(), citizen.female(), seed);
         return descriptor;
     }

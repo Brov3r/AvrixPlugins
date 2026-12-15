@@ -1,6 +1,7 @@
 package io.github.brov3r.citizens.npc;
 
 import io.github.brov3r.citizens.api.RoutineRegistry;
+import io.github.brov3r.citizens.npc.Routines.Settings;
 import io.github.brov3r.citizens.npc.Routines.Target;
 import org.junit.jupiter.api.Test;
 import org.spongepowered.configurate.ConfigurationNode;
@@ -9,7 +10,9 @@ import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -681,6 +684,281 @@ class RoutinesTest {
         assertNull(deactivated.decide(bob, 12 * 60, now));
         deactivated.deactivate(alice.id(), now);
         assertEquals(new Target(2, 0), deactivated.decide(bob, 12 * 60, now + 500L));
+    }
+
+    @Test
+    void sharedSettingsLoadAndConfiguredDoNotReadSchedules() throws Exception {
+        ConfigurationNode root = yaml("""
+                autonomy:
+                  enabled: true
+                  radius: 100
+                  decisions: 0
+                  maxPaths: 2
+                  intervalMillis: 1
+                  pauseSeconds: 10
+                  schedules:
+                    Alice: []
+                """);
+        assertTrue(Routines.configured(root));
+        Settings settings = Routines.loadSettings(root);
+        assertTrue(settings.enabled());
+        assertEquals(40, settings.radius());
+        assertEquals(1, settings.decisions());
+        assertEquals(2, settings.maxPaths());
+        assertEquals(100L, settings.intervalMillis());
+        assertEquals(10, settings.pauseSeconds());
+        assertThrows(IllegalArgumentException.class,
+                () -> new Routines(root, new RoutineRegistry()));
+        assertFalse(Routines.configured(yaml("autonomy:\n  enabled: \"true\"")));
+        assertThrows(IllegalArgumentException.class,
+                () -> Routines.configured(yaml("autonomy: broken")));
+        Routines reused = new Routines(yaml("""
+                autonomy:
+                  enabled: false
+                  schedules:
+                    Alice:
+                      - steps:
+                          - move: [1, 0, 0]
+                """), new RoutineRegistry(), settings);
+        assertTrue(reused.enabled());
+        assertEquals(40, reused.radius());
+        assertEquals(new Target(1, 0),
+                reused.decide(citizen(uuid(1), "Alice"), 12 * 60, 60_000L));
+    }
+
+    @Test
+    void forgetFromMoveConditionLeavesPathSlotFreeForAnother() throws Exception {
+        RoutineRegistry registry = new RoutineRegistry();
+        AtomicReference<Routines> holder = new AtomicReference<>();
+        registry.registerCondition(new Object(), "test:forget", npc -> {
+            holder.get().forget(npc.id());
+            return true;
+        });
+        Routines routines = new Routines(yaml("""
+                autonomy:
+                  enabled: true
+                  maxPaths: 1
+                  schedules:
+                    Alice:
+                      - steps:
+                          - move: [1, 0, 0]
+                            condition: "test:forget"
+                    Bob:
+                      - steps:
+                          - move: [2, 0, 0]
+                """), registry);
+        holder.set(routines);
+        Citizen alice = citizen(uuid(1), "Alice");
+
+        assertNull(routines.decide(alice, 12 * 60, 60_000L));
+        assertFalse(routines.moving(alice.id()));
+        assertEquals(new Target(2, 0),
+                routines.decide(citizen(uuid(2), "Bob"), 12 * 60, 60_000L));
+    }
+
+    @Test
+    void stopFromConditionCancelsActionUntilPause() throws Exception {
+        RoutineRegistry registry = new RoutineRegistry();
+        List<String> executed = new ArrayList<>();
+        AtomicReference<Routines> holder = new AtomicReference<>();
+        AtomicBoolean once = new AtomicBoolean(true);
+        registry.registerCondition(new Object(), "test:stop", npc -> {
+            if (once.getAndSet(false)) {
+                holder.get().deactivate(npc.id(), 60_000L);
+            }
+            return true;
+        });
+        registry.registerAction(new Object(), "test:a", npc -> {
+            executed.add("test:a");
+            return true;
+        });
+        Routines routines = new Routines(yaml("""
+                autonomy:
+                  enabled: true
+                  pauseSeconds: 5
+                  schedules:
+                    Alice:
+                      - loop: false
+                        steps:
+                          - action: "test:a"
+                            condition: "test:stop"
+                """), registry);
+        holder.set(routines);
+        Citizen alice = citizen(uuid(1), "Alice");
+
+        assertNull(routines.decide(alice, 12 * 60, 60_000L));
+        assertNull(routines.decide(alice, 12 * 60, 64_999L));
+        assertTrue(executed.isEmpty());
+        assertNull(routines.decide(alice, 12 * 60, 65_000L));
+        assertEquals(List.of("test:a"), executed);
+    }
+
+    @Test
+    void actionCallingDeactivateDoesNotSkipFirstStep() throws Exception {
+        RoutineRegistry registry = new RoutineRegistry();
+        List<String> executed = new ArrayList<>();
+        AtomicReference<Routines> holder = new AtomicReference<>();
+        AtomicBoolean once = new AtomicBoolean(true);
+        registry.registerAction(new Object(), "test:deactivate", npc -> {
+            executed.add("test:deactivate");
+            if (once.getAndSet(false)) {
+                holder.get().deactivate(npc.id(), 60_000L);
+            }
+            return true;
+        });
+        registry.registerAction(new Object(), "test:second", npc -> {
+            executed.add("test:second");
+            return true;
+        });
+        Routines routines = new Routines(yaml("""
+                autonomy:
+                  enabled: true
+                  pauseSeconds: 2
+                  schedules:
+                    Alice:
+                      - loop: false
+                        steps:
+                          - action: "test:deactivate"
+                          - action: "test:second"
+                """), registry);
+        holder.set(routines);
+        Citizen alice = citizen(uuid(1), "Alice");
+
+        assertNull(routines.decide(alice, 12 * 60, 60_000L));
+        assertNull(routines.decide(alice, 12 * 60, 61_999L));
+        assertEquals(List.of("test:deactivate"), executed);
+        assertNull(routines.decide(alice, 12 * 60, 62_000L));
+        assertEquals(List.of("test:deactivate", "test:deactivate"), executed);
+        assertNull(routines.decide(alice, 12 * 60, 62_500L));
+        assertEquals(List.of("test:deactivate", "test:deactivate", "test:second"),
+                executed);
+    }
+
+    @Test
+    void blockedPathBudgetAllowsActionAndLeavesMovePending() throws Exception {
+        RoutineRegistry registry = new RoutineRegistry();
+        List<String> executed = new ArrayList<>();
+        registry.registerAction(new Object(), "test:a", npc -> {
+            executed.add("test:a");
+            return true;
+        });
+        Routines routines = new Routines(yaml("""
+                autonomy:
+                  enabled: true
+                  maxPaths: 1
+                  schedules:
+                    Alice:
+                      - steps:
+                          - move: [1, 0, 0]
+                    Bob:
+                      - loop: false
+                        steps:
+                          - action: "test:a"
+                          - move: [2, 0, 0]
+                """), registry);
+        Citizen alice = citizen(uuid(1), "Alice");
+        Citizen bob = citizen(uuid(2), "Bob");
+        long now = 60_000L;
+
+        assertEquals(new Target(1, 0), routines.decide(alice, 12 * 60, now));
+        assertNull(routines.decide(bob, 12 * 60, now + 500L));
+        assertEquals(List.of("test:a"), executed);
+        assertNull(routines.decide(bob, 12 * 60, now + 1_000L));
+        routines.finished(alice.id(), true, now + 1_500L);
+        assertNull(routines.decide(bob, 12 * 60, now + 1_500L, false));
+        assertFalse(routines.moving(bob.id()));
+        assertEquals(new Target(2, 0),
+                routines.decide(bob, 12 * 60, now + 1_500L, true));
+        assertEquals(List.of("test:a"), executed);
+    }
+
+    @Test
+    void deactivateInactiveResetsToFirstStepAndPauseIsNotRefreshed() throws Exception {
+        RoutineRegistry registry = new RoutineRegistry();
+        List<String> executed = new ArrayList<>();
+        registry.registerAction(new Object(), "test:first", npc -> {
+            executed.add("test:first");
+            return true;
+        });
+        registry.registerAction(new Object(), "test:second", npc -> {
+            executed.add("test:second");
+            return true;
+        });
+        Routines routines = new Routines(yaml("""
+                autonomy:
+                  enabled: true
+                  pauseSeconds: 2
+                  schedules:
+                    Alice:
+                      - loop: false
+                        steps:
+                          - action: "test:first"
+                          - action: "test:second"
+                """), registry);
+        Citizen alice = citizen(uuid(1), "Alice");
+        UUID id = alice.id();
+
+        assertNull(routines.decide(alice, 12 * 60, 60_000L));
+        routines.deactivateInactive(other -> true, 60_250L);
+        assertNull(routines.decide(alice, 12 * 60, 60_500L));
+        assertEquals(List.of("test:first", "test:second"), executed);
+        routines.deactivateInactive(other -> !other.equals(id), 61_000L);
+        routines.deactivateInactive(other -> !other.equals(id), 62_500L);
+        assertNull(routines.decide(alice, 12 * 60, 62_999L));
+        assertEquals(List.of("test:first", "test:second"), executed);
+        assertNull(routines.decide(alice, 12 * 60, 63_000L));
+        assertEquals(List.of("test:first", "test:second", "test:first"), executed);
+    }
+
+    @Test
+    void deactivateInactiveLeavesPendingMovementUndisturbed() throws Exception {
+        Routines routines = new Routines(yaml("""
+                autonomy:
+                  enabled: true
+                  pauseSeconds: 2
+                  schedules:
+                    Alice:
+                      - loop: false
+                        steps:
+                          - move: [1, 0, 0]
+                          - move: [2, 0, 0]
+                """), new RoutineRegistry());
+        Citizen alice = citizen(uuid(1), "Alice");
+        UUID id = alice.id();
+
+        assertEquals(new Target(1, 0), routines.decide(alice, 12 * 60, 60_000L));
+        routines.deactivateInactive(other -> !other.equals(id), 60_500L);
+        assertTrue(routines.moving(id));
+        routines.finished(id, true, 61_000L);
+        assertEquals(new Target(2, 0), routines.decide(alice, 12 * 60, 61_000L));
+    }
+
+    @Test
+    void skippedConditionsInLoopingIntervalAreInspectedOncePerPass() throws Exception {
+        RoutineRegistry registry = new RoutineRegistry();
+        AtomicInteger conditionCalls = new AtomicInteger();
+        registry.registerCondition(new Object(), "test:off", npc -> {
+            conditionCalls.incrementAndGet();
+            return false;
+        });
+        Routines routines = new Routines(yaml("""
+                autonomy:
+                  enabled: true
+                  decisions: 8
+                  schedules:
+                    Alice:
+                      - steps:
+                          - move: [1, 0, 0]
+                            condition: "test:off"
+                          - move: [2, 0, 0]
+                            condition: "test:off"
+                """), registry);
+        Citizen alice = citizen(uuid(1), "Alice");
+
+        assertNull(routines.decide(alice, 12 * 60, 60_000L));
+        assertEquals(2, conditionCalls.get());
+        assertNull(routines.decide(alice, 12 * 60, 60_500L));
+        assertEquals(4, conditionCalls.get());
     }
 
     private static Target targetAt(String text, RoutineRegistry registry, Citizen citizen,

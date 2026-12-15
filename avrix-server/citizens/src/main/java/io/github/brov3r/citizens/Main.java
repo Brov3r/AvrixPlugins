@@ -586,6 +586,9 @@ public final class Main implements Plugin {
                             api.routines(), id -> {
                                 DialogueService current = dialogueHolder[0];
                                 return current != null && current.talking(id);
+                            }, (player, npc) -> {
+                                DialogueService current = dialogueHolder[0];
+                                return current != null && current.greet(player, npc);
                             });
                     candidateDialogue = new DialogueService(dialogues, candidate, currentRoot);
                     dialogueHolder[0] = candidateDialogue;

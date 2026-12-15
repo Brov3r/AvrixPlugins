@@ -44,7 +44,10 @@ final class CombatMemory {
         PLAYER,
 
         /** Threat came from a zombie. */
-        ZOMBIE
+        ZOMBIE,
+
+        /** Threat came from another citizen NPC. */
+        CITIZEN
     }
 
     /**
@@ -121,11 +124,29 @@ final class CombatMemory {
      * @throws NullPointerException if citizen is null
      */
     Reaction reaction(Citizen citizen, long nowMillis) {
+        return reaction(citizen, nowMillis, LOW_HEALTH_THRESHOLD);
+    }
+
+    /**
+     * Computes an abstract reaction to the remembered attacker using a custom retreat threshold.
+     * <p>
+     * Returns {@link Reaction#IDLE} when no fresh target exists, {@link Reaction#RETREAT} when
+     * the citizen health is at or below {@code retreatHealth}, {@link Reaction#DEFEND} on another
+     * floor, {@link Reaction#MELEE} within close range, {@link Reaction#RANGED} within ranged range
+     * only with remembered ranged capability, and {@link Reaction#DEFEND} otherwise.
+     *
+     * @param citizen citizen evaluating the threat, providing position, floor, and current health
+     * @param nowMillis current time in milliseconds
+     * @param retreatHealth inclusive health threshold at or below which retreat is selected
+     * @return abstract reaction state for the game
+     * @throws NullPointerException if citizen is null
+     */
+    Reaction reaction(Citizen citizen, long nowMillis, int retreatHealth) {
         Objects.requireNonNull(citizen, "citizen");
         if (expired(nowMillis)) {
             return Reaction.IDLE;
         }
-        if (citizen.health() <= LOW_HEALTH_THRESHOLD) {
+        if (citizen.health() <= retreatHealth) {
             return Reaction.RETREAT;
         }
         if (attackerZ != citizen.z()) {
@@ -139,6 +160,33 @@ final class CombatMemory {
             return Reaction.RANGED;
         }
         return Reaction.DEFEND;
+    }
+
+    /**
+     * Returns the last remembered attacker world x coordinate.
+     *
+     * @return remembered attacker x coordinate, or zero when no target was remembered
+     */
+    float attackerX() {
+        return attackerX;
+    }
+
+    /**
+     * Returns the last remembered attacker world y coordinate.
+     *
+     * @return remembered attacker y coordinate, or zero when no target was remembered
+     */
+    float attackerY() {
+        return attackerY;
+    }
+
+    /**
+     * Returns the last remembered attacker floor level.
+     *
+     * @return remembered attacker z level, or zero when no target was remembered
+     */
+    int attackerZ() {
+        return attackerZ;
     }
 
     /**

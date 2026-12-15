@@ -1,11 +1,13 @@
 package io.github.brov3r.citizens.dialogue;
 
 import com.avrix.api.events.EventManager;
+import com.avrix.api.utils.PlayerLookupUtils;
 import io.github.brov3r.citizens.api.CitizensEvents;
 import io.github.brov3r.citizens.api.DialogueContext;
 import io.github.brov3r.citizens.api.DialoguePage;
 import io.github.brov3r.citizens.api.DialogueProvider;
 import io.github.brov3r.citizens.api.DialogueRegistry;
+import io.github.brov3r.citizens.network.CitizenNames;
 import io.github.brov3r.citizens.npc.Citizen;
 import io.github.brov3r.citizens.npc.CitizenService;
 import org.slf4j.Logger;
@@ -50,6 +52,7 @@ public final class DialogueService {
     private static final int DEFAULT_TIMEOUT_SECONDS = 60;
     private static final int MIN_TIMEOUT_SECONDS = 5;
     private static final int MAX_TIMEOUT_SECONDS = 3600;
+    private static final int MAX_PENDING_GREETINGS = 32;
     private static final Map<String, String> DEFAULT_MESSAGES = createDefaultMessages();
 
     private final DialogueRegistry registry;
@@ -61,6 +64,10 @@ public final class DialogueService {
     private final DefaultDialogueProvider builtinProvider = new DefaultDialogueProvider();
     private final Settings settings;
     private final ConfiguredDialogues configured;
+    private final String speechPrefix;
+    private final DialogueGreetingQueue<UdpConnection, IsoPlayer> pendingGreetings =
+            new DialogueGreetingQueue<>(MAX_PENDING_GREETINGS);
+    private long gameTick;
     private boolean closed;
 
     /**
@@ -90,6 +97,7 @@ public final class DialogueService {
         this.citizens = Objects.requireNonNull(citizens, "citizens");
         ConfigurationNode configRoot = Objects.requireNonNull(root, "root");
         this.settings = loadSettings(configRoot);
+        this.speechPrefix = CitizenNames.prefix(configRoot);
         this.sessions = new DialogueSessions<>(System::currentTimeMillis, settings.timeoutMillis());
         this.configured = new ConfiguredDialogues(configRoot, registry);
         this.configured.install(BUILTIN_OWNER);
@@ -131,11 +139,16 @@ public final class DialogueService {
                 endSessionAndPublish(session);
             }
         }
+        boolean hasPendingGreetings;
         synchronized (lock) {
             if (closed) {
                 return;
             }
             actions = sessions.pollPending(MAX_PENDING_PER_TICK);
+            hasPendingGreetings = !pendingGreetings.isEmpty();
+            if (hasPendingGreetings) {
+                gameTick++;
+            }
         }
         for (DialogueSessions.Pending<UdpConnection, IsoPlayer> action : actions) {
             if (action.kind() == DialogueSessions.ActionKind.START) {
@@ -144,6 +157,9 @@ public final class DialogueService {
             } else {
                 processAction(action);
             }
+        }
+        if (hasPendingGreetings) {
+            processPendingGreetings();
         }
     }
 
@@ -174,6 +190,7 @@ public final class DialogueService {
                 }
             }
             states.clear();
+            pendingGreetings.clear();
         }
         for (DialogueContext context : ended) {
             publishEnded(context);
@@ -199,6 +216,7 @@ public final class DialogueService {
                     ended.add(state.context());
                 }
             }
+            pendingGreetings.removeConnection(connection);
         }
         for (DialogueContext context : ended) {
             publishEnded(context);
@@ -304,6 +322,12 @@ public final class DialogueService {
      * <p>
      * Supports starting a dialogue with a nearby visible citizen name, selecting a numbered or
      * phrase option, supplying free-form input on an input page, and cancelling the dialogue.
+     * A visible citizen named by the complete command argument is started preferentially while
+     * another dialogue is active; naming the active citizen redisplays its current page instead
+     * of submitting the name as an answer. Accepted citizen names may use the configured network
+     * name prefix or the bare logical name. Explicit hash forms keep their priority. Spoken page
+     * text is delivered through overhead citizen speech while the returned string carries only
+     * option lines or a terminal status, preventing duplicate system copies of the spoken text.
      *
      * @param connection connection that issued the command
      * @param player actual player object that issued the command
@@ -327,6 +351,7 @@ public final class DialogueService {
         if (!validOnlinePlayer(connection, player)) {
             return settings.message("unavailable");
         }
+        cancelPendingGreetings(connection, player);
         DialogueSessions.Session<UdpConnection, IsoPlayer> session =
                 activeSession(connection, player);
         if (trimmed.isEmpty()) {
@@ -334,11 +359,13 @@ public final class DialogueService {
                 return settings.message("usage");
             }
             SessionState state = sessionState(session);
-            if (state == null || !validateSession(session, state)) {
+            DialogueContext freshContext = state == null ? null : validatedContext(session, state);
+            if (freshContext == null) {
                 endSessionAndPublish(session);
                 return settings.message("dialogueEnded");
             }
-            return settings.formatPage(session.currentPage());
+            DialoguePage page = session.currentPage();
+            return deliverCommandPage(connection, freshContext.npc(), page, isTerminal(page));
         }
         if (trimmed.equalsIgnoreCase("cancel")) {
             if (session == null) {
@@ -352,19 +379,31 @@ public final class DialogueService {
                     || DialogueText.singleDigit(trimmed) >= 0) {
                 return settings.message("notTalking");
             }
-            String name = DialogueText.addressee(trimmed);
-            if (name == null) {
+            List<String> candidates = DialogueText.addresseeCandidates(trimmed, speechPrefix);
+            if (candidates.isEmpty()) {
                 return settings.message("usage");
             }
-            Citizen npc = findVisibleByName(connection, player, name);
+            Citizen npc = findVisibleByCandidates(connection, player, candidates);
             if (npc == null) {
-                return settings.format("noVisibleCitizen", name);
+                String supplied = DialogueText.addressee(trimmed);
+                return settings.format("noVisibleCitizen",
+                        supplied == null ? trimmed : supplied);
             }
-            return startSessionInternal(connection, player, npc.id(), false);
+            return startCommandSession(connection, player, npc);
         }
         SessionState state = sessionState(session);
         if (state == null) {
             return settings.message("dialogueEnded");
+        }
+        DialogueCommandTarget.Selection exactTarget = null;
+        if (DialogueText.singleDigit(trimmed) < 0) {
+            exactTarget = DialogueCommandTarget.select(
+                    trimmed, speechPrefix, state.context().npc(),
+                    candidate -> findCitizenByName(candidate),
+                    citizen -> citizenInRangeAndVisible(connection, player, citizen));
+        }
+        if (exactTarget != null && exactTarget.kind() == DialogueCommandTarget.Kind.OTHER) {
+            return startCommandSession(connection, player, exactTarget.target());
         }
         DialogueContext freshContext = validatedContext(session, state);
         if (freshContext == null) {
@@ -384,13 +423,22 @@ public final class DialogueService {
                 return commandExplicit(session, page, suffixExplicit);
             }
         }
+        if (exactTarget != null) {
+            if (exactTarget.kind() == DialogueCommandTarget.Kind.CURRENT) {
+                return deliverCommandPage(connection, freshContext.npc(), page,
+                        isTerminal(page));
+            }
+            if (exactTarget.kind() == DialogueCommandTarget.Kind.UNAVAILABLE) {
+                return settings.format("noVisibleCitizen", exactTarget.name());
+            }
+        }
         int digit = digitWithNpcName(trimmed, npcName);
         if (digit == 0) {
             endSessionAndPublish(session);
             return settings.message("dialogueEnded");
         }
         if (!page.input().isEmpty()) {
-            return respondSession(session, page.input(), trimmed, false);
+            return respondSession(session, page.input(), trimmed);
         }
         if (page.options().isEmpty()) {
             endSessionAndPublish(session);
@@ -423,6 +471,7 @@ public final class DialogueService {
         if (!singlePlayerSlot(connection, player) || !validOnlinePlayer(connection, player)) {
             return false;
         }
+        cancelPendingGreetings(connection, player);
         Citizen latest = citizens.get(npc.id());
         if (latest == null || !citizenInRangeAndVisible(connection, player, latest)) {
             return false;
@@ -442,10 +491,41 @@ public final class DialogueService {
     }
 
     /**
+     * Silently starts a greeting dialogue with the given citizen when the player and citizen are
+     * free.
+     * <p>
+     * Must be called on the game thread. The owning connection is resolved from the player and
+     * the greeting request is always queued for two existing dialogue ticks instead of starting
+     * synchronously, avoiding overhead speech that arrives before the client knows the speaker.
+     * A successful return from this method only means the request was accepted into the queue and
+     * does not guarantee delivery: the queued request is discarded when the original citizen
+     * snapshot changed, when the player chose a dialogue action manually, or when the connection
+     * disconnects. Refusals send no messages. Conditions and providers are evaluated and
+     * revalidated outside dialogue locks before the start is committed.
+     *
+     * @param player online player who is being greeted
+     * @param npc citizen NPC that greets the player
+     * @return true when the greeting request was queued for deferred delivery, false when it was
+     *         refused immediately
+     */
+    public boolean greet(IsoPlayer player, Citizen npc) {
+        if (player == null || npc == null) {
+            return false;
+        }
+        UdpConnection connection = PlayerLookupUtils.getConnection(player).orElse(null);
+        if (connection == null) {
+            return false;
+        }
+        return deferGreeting(connection, player, npc);
+    }
+
+    /**
      * Checks whether any participant currently has an active dialogue with the given citizen.
      * <p>
      * The lookup only examines sessions indexed by the NPC identifier and does not scan all
      * citizens or lock the NPC itself. Multiple participants may keep simultaneous sessions open.
+     * If the citizen's confirmed health dropped below the dialogue baseline, its sessions are
+     * ended first and published as ended so automation can react to danger or healing.
      *
      * @param citizenId identifier of the citizen, may be null
      * @return true when at least one non-expired session targets the citizen
@@ -455,10 +535,109 @@ public final class DialogueService {
             return false;
         }
         synchronized (lock) {
+            if (closed || !sessions.hasActiveSession(citizenId)) {
+                return false;
+            }
+        }
+        Citizen latest = citizens.get(citizenId);
+        List<DialogueContext> ended = new ArrayList<>();
+        boolean active;
+        synchronized (lock) {
             if (closed) {
                 return false;
             }
-            return sessions.hasActiveSession(citizenId);
+            for (DialogueSessions.Session<UdpConnection, IsoPlayer> session
+                    : sessions.activeForNpc(citizenId)) {
+                SessionState state = states.get(session);
+                if (state == null) {
+                    continue;
+                }
+                if (latest == null || state.damaged(latest)) {
+                    if (sessions.end(session) != null) {
+                        states.remove(session);
+                        ended.add(state.context());
+                    }
+                }
+            }
+            active = sessions.hasActiveSession(citizenId);
+        }
+        for (DialogueContext context : ended) {
+            publishEnded(context);
+        }
+        return active;
+    }
+
+    private boolean deferGreeting(UdpConnection connection, IsoPlayer player, Citizen npc) {
+        if (connection == null || player == null || npc == null) {
+            return false;
+        }
+        Citizen latest = citizens.get(npc.id());
+        if (latest != npc || !citizenInRangeAndVisible(connection, player, latest)) {
+            return false;
+        }
+        if (!greetingAvailable(connection, player, npc.id())) {
+            return false;
+        }
+        synchronized (lock) {
+            if (closed) {
+                return false;
+            }
+            // The current tick advances the greeting counter before due requests are processed;
+            // adding one keeps the actual deferral at two full game ticks after this request.
+            long requestTick = gameTick + 1L;
+            if (!pendingGreetings.schedule(connection, player, npc.id(), npc, requestTick)) {
+                LOGGER.debug("Deferred greeting dropped because the pending queue is full for {} ({})",
+                        npc.name(), npc.id());
+                return false;
+            }
+            return true;
+        }
+    }
+
+    private void processPendingGreetings() {
+        List<DialogueGreetingQueue.Request<UdpConnection, IsoPlayer>> due;
+        synchronized (lock) {
+            if (closed || pendingGreetings.isEmpty()) {
+                return;
+            }
+            due = pendingGreetings.due(gameTick);
+        }
+        for (DialogueGreetingQueue.Request<UdpConnection, IsoPlayer> pending : due) {
+            UdpConnection connection = pending.connection();
+            IsoPlayer player = pending.player();
+            if (connection == null || player == null) {
+                removePendingGreeting(pending);
+                continue;
+            }
+            if (PlayerLookupUtils.getConnection(player).orElse(null) != connection) {
+                removePendingGreeting(pending);
+                continue;
+            }
+            Citizen latest = citizens.get(pending.npcId());
+            if (!pending.matches(latest)
+                    || !citizenInRangeAndVisible(connection, player, latest)
+                    || !greetingAvailable(connection, player, pending.npcId())) {
+                removePendingGreeting(pending);
+                continue;
+            }
+            if (!removePendingGreeting(pending)) {
+                continue;
+            }
+            startSessionInternal(connection, player, pending.npcId(), true, true, latest);
+        }
+    }
+
+    private boolean removePendingGreeting(DialogueGreetingQueue.Request<UdpConnection, IsoPlayer> pending) {
+        synchronized (lock) {
+            return pendingGreetings.remove(pending);
+        }
+    }
+
+    private void cancelPendingGreetings(UdpConnection connection, IsoPlayer player) {
+        synchronized (lock) {
+            if (!pendingGreetings.isEmpty()) {
+                pendingGreetings.cancel(connection, player);
+            }
         }
     }
 
@@ -475,6 +654,7 @@ public final class DialogueService {
 
     private boolean handleExplicitChat(UdpConnection connection, IsoPlayer player, String trimmed,
                                        DialogueText.Explicit explicit) {
+        cancelPendingGreetings(connection, player);
         synchronized (lock) {
             if (closed) {
                 return true;
@@ -492,6 +672,7 @@ public final class DialogueService {
 
     private boolean classifyActiveChat(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
                                        String trimmed) {
+        cancelPendingGreetings(connection(session), player(session));
         DialoguePage page = session.currentPage();
         SessionState state = states.get(session);
         String npcName = state == null ? null : state.context().npc().name();
@@ -547,6 +728,7 @@ public final class DialogueService {
         if (npc == null) {
             return false;
         }
+        cancelPendingGreetings(connection, player);
         synchronized (lock) {
             if (closed || sessions.active(connection, player) != null
                     || !sessions.allowStart(connection, player)) {
@@ -674,44 +856,96 @@ public final class DialogueService {
         }
     }
 
+    private String startCommandSession(UdpConnection connection, IsoPlayer player, Citizen npc) {
+        return startSessionInternal(connection, player, npc.id(), true, false, null, true)
+                .message();
+    }
+
     private String startSessionInternal(UdpConnection connection, IsoPlayer player, UUID npcId,
                                         boolean deliver) {
+        return startSessionInternal(connection, player, npcId, deliver, false, null, false)
+                .message();
+    }
+
+    private StartOutcome startSessionInternal(UdpConnection connection, IsoPlayer player,
+                                              UUID npcId, boolean deliver, boolean conditional,
+                                              Citizen greetingNpc) {
+        return startSessionInternal(connection, player, npcId, deliver, conditional, greetingNpc,
+                false);
+    }
+
+    private StartOutcome startSessionInternal(UdpConnection connection, IsoPlayer player,
+                                              UUID npcId, boolean deliver, boolean conditional,
+                                              Citizen greetingNpc, boolean commandDelivery) {
         if (connection == null || player == null || npcId == null) {
-            return settings.message("unavailable");
+            return new StartOutcome(false, settings.message("unavailable"));
         }
         if (!singlePlayerSlot(connection, player)) {
-            return settings.message("splitScreen");
+            return new StartOutcome(false,
+                    settings.message(conditional ? "unavailable" : "splitScreen"));
         }
         if (!validOnlinePlayer(connection, player)) {
-            return settings.message("unavailable");
+            return new StartOutcome(false, settings.message("unavailable"));
         }
         Citizen latest = citizens.get(npcId);
-        if (latest == null || !citizenInRangeAndVisible(connection, player, latest)) {
-            return settings.message("unavailable");
+        if (latest == null || (conditional && latest != greetingNpc)
+                || !citizenInRangeAndVisible(connection, player, latest)) {
+            return new StartOutcome(false, settings.message("unavailable"));
+        }
+        if (conditional && !greetingAvailable(connection, player, npcId)) {
+            return new StartOutcome(false, settings.message("unavailable"));
         }
         DialogueContext context = new DialogueContext(player, latest);
         ResolvedProvider resolved = resolveProvider(npcId, context, true);
         if (resolved == null) {
-            return settings.message("unavailable");
+            return new StartOutcome(false, settings.message("unavailable"));
         }
+        if (conditional) {
+            if (!greetingAvailable(connection, player, npcId)) {
+                return new StartOutcome(false, settings.message("unavailable"));
+            }
+            Citizen current = revalidateGreeting(connection, player, npcId, latest, resolved);
+            if (current == null) {
+                return new StartOutcome(false, settings.message("unavailable"));
+            }
+        }
+        DialogueSessions.Session<UdpConnection, IsoPlayer> beforeProvider =
+                sessionFor(connection, player);
         DialoguePage initial = callProvider(resolved.provider(), context, "", "");
         if (initial == null) {
-            if (deliver) {
+            if (deliver && !conditional && !commandDelivery) {
                 sendPrivate(connection, settings.message("unavailable"));
             }
-            return settings.message("unavailable");
+            return new StartOutcome(false, settings.message("unavailable"));
+        }
+        if (!sessionUnchanged(connection, player, beforeProvider)) {
+            return new StartOutcome(false, settings.message("unavailable"));
+        }
+        if (conditional) {
+            Citizen current = revalidateGreeting(connection, player, npcId, latest, resolved);
+            if (current == null) {
+                return new StartOutcome(false, settings.message("unavailable"));
+            }
+            latest = current;
+            context = new DialogueContext(player, latest);
         }
         DialogueSessions.Session<UdpConnection, IsoPlayer> session;
         SessionState oldState = null;
         synchronized (lock) {
             if (closed) {
-                return settings.message("unavailable");
+                return new StartOutcome(false, settings.message("unavailable"));
             }
-            DialogueSessions.Session<UdpConnection, IsoPlayer> old =
-                    sessions.find(connection, player);
-            if (old != null) {
-                sessions.end(old);
-                oldState = states.remove(old);
+            if (conditional && !sessions.availableForGreeting(connection, player, npcId)) {
+                return new StartOutcome(false, settings.message("unavailable"));
+            }
+            if (!conditional) {
+                pendingGreetings.cancel(connection, player);
+                DialogueSessions.Session<UdpConnection, IsoPlayer> old =
+                        sessions.find(connection, player);
+                if (old != null) {
+                    sessions.end(old);
+                    oldState = states.remove(old);
+                }
             }
             session = sessions.start(connection, player, npcId, initial);
             states.put(session, new SessionState(context, resolved.provider(),
@@ -722,13 +956,69 @@ public final class DialogueService {
         }
         publishStarted(context);
         String formatted = settings.formatPage(initial);
-        if (deliver && sessionActive(session)) {
-            deliverPage(connection, latest, initial);
+        boolean terminal = isTerminal(initial);
+        boolean active = sessionActive(session);
+        if (deliver && active) {
+            if (commandDelivery) {
+                formatted = deliverCommandPage(connection, latest, initial, terminal);
+            } else {
+                deliverPage(connection, latest, initial);
+            }
         }
-        if (isTerminal(initial)) {
+        if (terminal) {
             endSessionAndPublish(session);
         }
-        return formatted;
+        if (commandDelivery && deliver && !active) {
+            formatted = settings.message(terminal ? "dialogueEnded" : "unavailable");
+        }
+        return new StartOutcome(true, formatted);
+    }
+
+    private DialogueSessions.Session<UdpConnection, IsoPlayer> sessionFor(
+            UdpConnection connection, IsoPlayer player) {
+        synchronized (lock) {
+            return sessions.find(connection, player);
+        }
+    }
+
+    private boolean sessionUnchanged(UdpConnection connection, IsoPlayer player,
+                                     DialogueSessions.Session<UdpConnection, IsoPlayer> expected) {
+        synchronized (lock) {
+            return sessions.find(connection, player) == expected;
+        }
+    }
+
+    private boolean greetingAvailable(UdpConnection connection, IsoPlayer player, UUID npcId) {
+        synchronized (lock) {
+            return !closed && sessions.availableForGreeting(connection, player, npcId);
+        }
+    }
+
+    private Citizen revalidateGreeting(UdpConnection connection, IsoPlayer player, UUID npcId,
+                                       Citizen expectedNpc, ResolvedProvider expected) {
+        if (connection == null || player == null || npcId == null || expectedNpc == null) {
+            return null;
+        }
+        if (PlayerLookupUtils.getConnection(player).orElse(null) != connection) {
+            return null;
+        }
+        if (!singlePlayerSlot(connection, player) || !validOnlinePlayer(connection, player)) {
+            return null;
+        }
+        Citizen latest = citizens.get(npcId);
+        if (latest != expectedNpc || !citizenInRangeAndVisible(connection, player, latest)) {
+            return null;
+        }
+        DialogueContext context = new DialogueContext(player, latest);
+        ResolvedProvider resolved = resolveProvider(npcId, context, false);
+        if (resolved == null || !resolved.id().equals(expected.id())
+                || resolved.provider() != expected.provider()) {
+            return null;
+        }
+        if (citizens.get(npcId) != expectedNpc) {
+            return null;
+        }
+        return latest;
     }
 
     private String commandExplicit(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
@@ -752,7 +1042,7 @@ public final class DialogueService {
                     if (explicit.payload().isEmpty()) {
                         return settings.message("enterReply");
                     }
-                    return respondSession(session, page.input(), explicit.payload(), false);
+                    return respondSession(session, page.input(), explicit.payload());
                 }
                 if (page.options().isEmpty() || explicit.payload().isEmpty()) {
                     return noMatchingOption(page);
@@ -797,11 +1087,11 @@ public final class DialogueService {
     private String selectSync(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
                               DialoguePage page, int choice) {
         String key = page.options().get(choice - 1).key();
-        return respondSession(session, key, "", false);
+        return respondSession(session, key, "");
     }
 
     private String respondSession(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
-                                  String key, String input, boolean deliver) {
+                                  String key, String input) {
         synchronized (lock) {
             if (closed) {
                 return settings.message("unavailable");
@@ -815,7 +1105,7 @@ public final class DialogueService {
             if (state == null) {
                 return settings.message("dialogueEnded");
             }
-            return respondBegun(session, state, key, input, deliver);
+            return respondBegun(session, state, key, input, true, true);
         } finally {
             synchronized (lock) {
                 sessions.finish(session);
@@ -825,6 +1115,12 @@ public final class DialogueService {
 
     private String respondBegun(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
                                 SessionState state, String key, String input, boolean deliver) {
+        return respondBegun(session, state, key, input, deliver, false);
+    }
+
+    private String respondBegun(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
+                                SessionState state, String key, String input, boolean deliver,
+                                boolean commandDelivery) {
         DialogueContext freshContext = validatedContext(session, state);
         if (freshContext == null) {
             endSessionAndPublish(session);
@@ -833,7 +1129,7 @@ public final class DialogueService {
         DialoguePage next = callProvider(state.provider(), freshContext, key, input);
         if (next == null) {
             endSessionAndPublish(session);
-            if (deliver) {
+            if (deliver && !commandDelivery) {
                 sendPrivate(session.key().connection(), settings.message("unavailable"));
             }
             return settings.message("unavailable");
@@ -860,7 +1156,12 @@ public final class DialogueService {
         }
         String formatted = settings.formatPage(next);
         if (deliver) {
-            deliverPage(session.key().connection(), freshContext.npc(), next);
+            if (commandDelivery) {
+                formatted = deliverCommandPage(session.key().connection(), freshContext.npc(),
+                        next, ended);
+            } else {
+                deliverPage(session.key().connection(), freshContext.npc(), next);
+            }
         }
         if (ended) {
             publishEnded(state.context());
@@ -914,7 +1215,8 @@ public final class DialogueService {
             return null;
         }
         Citizen latest = citizens.get(session.npcId());
-        if (latest == null || !citizenInRangeAndVisible(connection, player, latest)) {
+        if (latest == null || !citizenInRangeAndVisible(connection, player, latest)
+                || state.damaged(latest)) {
             return null;
         }
         DialogueContext context = new DialogueContext(player, latest);
@@ -973,27 +1275,45 @@ public final class DialogueService {
         return count == 1 && only == player;
     }
 
-    private Citizen findVisibleByName(UdpConnection connection, IsoPlayer player, String name) {
-        if (connection == null || player == null || name == null) {
+    private Citizen findCitizenByName(String name) {
+        if (name == null) {
             return null;
         }
-        Citizen citizen;
         try {
-            citizen = citizens.find(name);
+            return citizens.find(name);
         } catch (RuntimeException e) {
             LOGGER.warn("Failed to find citizen for dialogue: {}", name, e);
             return null;
         }
+    }
+
+    private Citizen findVisibleByName(UdpConnection connection, IsoPlayer player, String name) {
+        if (connection == null || player == null || name == null) {
+            return null;
+        }
+        Citizen citizen = findCitizenByName(name);
         if (citizen == null || !citizenInRangeAndVisible(connection, player, citizen)) {
             return null;
         }
         return citizen;
     }
 
+    private Citizen findVisibleByCandidates(UdpConnection connection, IsoPlayer player,
+                                            List<String> candidates) {
+        for (String candidate : candidates) {
+            Citizen citizen = findVisibleByName(connection, player, candidate);
+            if (citizen != null) {
+                return citizen;
+            }
+        }
+        return null;
+    }
+
     private ResolvedProvider resolveProvider(UUID npcId, DialogueContext context,
                                              boolean checkCondition) {
         String id = registry.bound(npcId)
-                .orElseGet(() -> configured.providerId(context.npc()));
+                .orElseGet(() -> configured.providerId(context.npc(),
+                        () -> personalityProviderId(context.npc())));
         DialogueProvider provider = registry.find(id).orElse(null);
         if (provider == null) {
             return null;
@@ -1010,6 +1330,14 @@ public final class DialogueService {
             }
         }
         return new ResolvedProvider(id, provider);
+    }
+
+    private String personalityProviderId(Citizen npc) {
+        String id = citizens.personalityDialogue(npc.id());
+        if (id == null || registry.find(id).isEmpty()) {
+            return null;
+        }
+        return id;
     }
 
     private static DialoguePage callProvider(DialogueProvider provider, DialogueContext context,
@@ -1054,27 +1382,66 @@ public final class DialogueService {
         return session.key().player();
     }
 
+    private boolean speakCitizen(UdpConnection connection, Citizen npc, String text) {
+        if (npc == null || text == null || text.isBlank()) {
+            LOGGER.debug("Skipping overhead citizen speech because the speaker or text is unavailable");
+            return false;
+        }
+        if (text.length() > MAX_SPEECH_LENGTH) {
+            LOGGER.debug("Skipping overhead speech for citizen {} because text length {} exceeds {}",
+                    npc.name(), text.length(), MAX_SPEECH_LENGTH);
+            return false;
+        }
+        try {
+            return CitizenSpeech.say(connection, npc, text, speechPrefix);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to deliver citizen speech from {}", npc.name(), e);
+            return false;
+        }
+    }
+
     private void deliverPage(UdpConnection connection, Citizen npc, DialoguePage page) {
+        deliverPage(connection, npc, page, true);
+    }
+
+    private boolean deliverPage(UdpConnection connection, Citizen npc, DialoguePage page,
+                                boolean includeDetails) {
         if (connection == null || page == null) {
-            return;
+            return false;
         }
-        boolean spoken = false;
-        if (npc != null && page.text().length() <= MAX_SPEECH_LENGTH) {
-            try {
-                spoken = CitizenSpeech.say(connection, npc, page.text());
-            } catch (RuntimeException e) {
-                LOGGER.warn("Failed to deliver citizen speech from {}", npc.name(), e);
-                spoken = false;
+        if (speakCitizen(connection, npc, page.text())) {
+            if (includeDetails) {
+                String details = settings.formatDetails(page);
+                if (!details.isBlank()) {
+                    sendPrivate(connection, details);
+                }
             }
+            return true;
         }
-        if (spoken) {
-            String details = settings.formatDetails(page);
-            if (!details.isBlank()) {
-                sendPrivate(connection, details);
-            }
-        } else {
-            sendPrivate(connection, settings.formatPage(page));
+        LOGGER.debug("Falling back to private server chat for citizen {} speech ({} characters)",
+                npc == null ? "unknown" : npc.name(), page.text().length());
+        if (!includeDetails && page.text().isBlank()) {
+            return false;
         }
+        String fallbackText = npc == null
+                ? (includeDetails ? settings.formatPage(page) : page.text())
+                : speechPrefix + npc.name() + ": "
+                        + (includeDetails ? settings.formatPage(page) : page.text());
+        sendPrivate(connection, fallbackText);
+        return false;
+    }
+
+    private String deliverCommandPage(UdpConnection connection, Citizen npc, DialoguePage page,
+                                      boolean terminal) {
+        if (connection == null || page == null) {
+            return terminal ? settings.message("dialogueEnded") : "";
+        }
+        deliverPage(connection, npc, page, false);
+        String details = settings.formatDetails(page);
+        if (!details.isBlank()) {
+            return details;
+        }
+        return terminal ? settings.message("dialogueEnded") : "";
     }
 
     private boolean sessionActive(DialogueSessions.Session<UdpConnection, IsoPlayer> session) {
@@ -1243,10 +1610,40 @@ public final class DialogueService {
         }
     }
 
-    private record SessionState(DialogueContext context, DialogueProvider provider,
-                                String providerId) {
+    private static final class SessionState {
+        private final DialogueContext context;
+        private final DialogueProvider provider;
+        private final String providerId;
+        private final DialogueHealthGuard health;
+
+        private SessionState(DialogueContext context, DialogueProvider provider,
+                             String providerId) {
+            this.context = context;
+            this.provider = provider;
+            this.providerId = providerId;
+            this.health = new DialogueHealthGuard(context.npc().health());
+        }
+
+        private DialogueContext context() {
+            return context;
+        }
+
+        private DialogueProvider provider() {
+            return provider;
+        }
+
+        private String providerId() {
+            return providerId;
+        }
+
+        private boolean damaged(Citizen latest) {
+            return health.damaged(latest.health());
+        }
     }
 
     private record ResolvedProvider(String id, DialogueProvider provider) {
+    }
+
+    private record StartOutcome(boolean accepted, String message) {
     }
 }

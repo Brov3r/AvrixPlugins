@@ -38,6 +38,7 @@ final class MovementPacket {
             new ByteBufferReader(ByteBuffer.wrap(WALKING_VARIABLES));
     private final ByteBufferReader idleVariablesReader =
             new ByteBufferReader(ByteBuffer.wrap(IDLE_VARIABLES));
+    private boolean performingAction;
 
     /**
      * Creates a movement packet bound to one detached citizen player.
@@ -75,8 +76,29 @@ final class MovementPacket {
         this.packet.prediction.distance = prediction.distance();
         // This flag only clears client zombie targets; it does not hide the detached actor.
         this.packet.disconnected = !citizen.zombieVisible();
-        this.packet.booleanVariables = booleanVariables(walking, gait);
+        this.packet.booleanVariables = booleanVariables(walking, gait, this.performingAction);
         refreshVariables(walking);
+    }
+
+    /**
+     * Updates the performing-action flag carried by every movement packet to this observer.
+     *
+     * <p>The flag is applied to the cached packet immediately so heartbeats and late joins keep
+     * the client action state aligned with the active citizen activity.</p>
+     *
+     * @param performingAction whether a player actions state activity is currently active
+     */
+    void setPerformingAction(boolean performingAction) {
+        if (this.performingAction == performingAction) {
+            return;
+        }
+        this.performingAction = performingAction;
+        short flag = NetworkPlayerVariables.Flags.isPerformingAction.flag();
+        if (performingAction) {
+            this.packet.booleanVariables = (short) (this.packet.booleanVariables | flag);
+        } else {
+            this.packet.booleanVariables = (short) (this.packet.booleanVariables & ~flag);
+        }
     }
 
     /**
@@ -118,6 +140,19 @@ final class MovementPacket {
      * @throws NullPointerException if gait is null
      */
     static short booleanVariables(boolean walking, Gait gait) {
+        return booleanVariables(walking, gait, false);
+    }
+
+    /**
+     * Computes vanilla movement boolean flags including the performing-action bit.
+     *
+     * @param walking whether the citizen is currently moving
+     * @param gait resolved gait controlling sneaking, running, and deferred movement flags
+     * @param performingAction whether a player actions state activity is currently active
+     * @return vanilla flag mask with sneaking, movement, and performing-action bits as applicable
+     * @throws NullPointerException if gait is null
+     */
+    static short booleanVariables(boolean walking, Gait gait, boolean performingAction) {
         Objects.requireNonNull(gait, "gait");
         short flags = 0;
         if (gait == Gait.SNEAK) {
@@ -128,6 +163,9 @@ final class MovementPacket {
         }
         if (walking) {
             flags |= NetworkPlayerVariables.Flags.hasDeferredMovement.flag();
+        }
+        if (performingAction) {
+            flags |= NetworkPlayerVariables.Flags.isPerformingAction.flag();
         }
         return flags;
     }

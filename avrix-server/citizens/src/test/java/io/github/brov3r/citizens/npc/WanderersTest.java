@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.spongepowered.configurate.CommentedConfigurationNode;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -115,5 +116,182 @@ class WanderersTest {
         assertFalse(wanderers.contains(second.id()));
         wanderers.accepted(null, 6_000L);
         assertFalse(wanderers.contains(second.id()));
+    }
+
+    @Test
+    void configuredReadsOnlyStrictPopulationEnabledFlag() {
+        CommentedConfigurationNode root = CommentedConfigurationNode.root();
+        assertFalse(Wanderers.configured(root));
+
+        root.node("enabled").raw(true);
+        assertFalse(Wanderers.configured(root));
+
+        root.node("population").node("enabled").raw(true);
+        assertTrue(Wanderers.configured(root));
+
+        root.node("population").node("enabled").raw("true");
+        assertFalse(Wanderers.configured(root));
+        root.node("population").node("enabled").raw(1);
+        assertFalse(Wanderers.configured(root));
+    }
+
+    @Test
+    void groupLimitUsesTrackedPopulationAndReflectsForgetting() {
+        assertEquals(0, wanderers(true, 0, 3).groupLimit());
+
+        Wanderers wanderers = wanderers(true, 4, 3);
+        Citizen first = citizen(UUID.randomUUID(), "Wanderer1");
+        Citizen second = citizen(UUID.randomUUID(), "Wanderer2");
+        Citizen third = citizen(UUID.randomUUID(), "Wanderer3");
+        Citizen fourth = citizen(UUID.randomUUID(), "Wanderer4");
+        assertEquals(3, wanderers.groupLimit());
+
+        wanderers.accepted(List.of(first, second), 1_000L);
+        assertEquals(2, wanderers.groupLimit());
+
+        wanderers.accepted(List.of(third, fourth), 2_000L);
+        assertEquals(0, wanderers.groupLimit());
+
+        wanderers.forget(second.id());
+        assertEquals(1, wanderers.groupLimit());
+
+        wanderers.forget(first.id());
+        assertEquals(2, wanderers.groupLimit());
+    }
+
+    @Test
+    void activeIdsPreservesGroupMemberOrderAndFiltersInactiveOrUntracked() {
+        Wanderers wanderers = wanderers(true, 12, 3);
+        UUID firstId = UUID.randomUUID();
+        UUID secondId = UUID.randomUUID();
+        UUID thirdId = UUID.randomUUID();
+        UUID untrackedId = UUID.randomUUID();
+        Citizen first = citizen(firstId, "Wanderer1");
+        Citizen second = citizen(secondId, "Wanderer2");
+        Citizen third = citizen(thirdId, "Wanderer3");
+
+        assertTrue(wanderers.activeIds(id -> true).isEmpty());
+        wanderers.accepted(List.of(second, first), 1_000L);
+        wanderers.accepted(List.of(third), 2_000L);
+        Set<UUID> active = Set.of(firstId, thirdId, untrackedId);
+
+        assertEquals(List.of(secondId, firstId, thirdId),
+                wanderers.activeIds(id -> true));
+        assertEquals(List.of(firstId, thirdId), wanderers.activeIds(active::contains));
+        assertTrue(wanderers.activeIds(id -> false).isEmpty());
+
+        wanderers.forget(firstId);
+        assertEquals(List.of(secondId, thirdId), wanderers.activeIds(id -> true));
+        assertEquals(List.of(thirdId), wanderers.activeIds(active::contains));
+    }
+
+    @Test
+    void hiddenGroupRequiresNonEmptyGroupAndRealObservers() {
+        Wanderers wanderers = wanderers(true, 12, 3);
+        Citizen member = citizen(UUID.randomUUID(), "Wanderer1");
+
+        assertFalse(wanderers.hiddenGroup(null));
+        assertFalse(wanderers.hiddenGroup(List.of()));
+        assertFalse(wanderers.hiddenGroup(List.of(member)));
+    }
+
+    @Test
+    void youngNearbyGroupSkipsVisibilityChecks() {
+        Citizen member = citizen(UUID.randomUUID(), "Wanderer1");
+        int[] visibilityChecks = {0};
+        boolean expired = Wanderers.groupExpires(2_000L, 1_000L, 10_000L, List.of(member),
+                true, false,
+                citizen -> true,
+                citizen -> {
+                    visibilityChecks[0]++;
+                    return false;
+                });
+        assertFalse(expired);
+        assertEquals(0, visibilityChecks[0]);
+    }
+
+    @Test
+    void dueGroupWithOneVisibleMemberProtectsWholeGroup() {
+        Citizen first = citizen(UUID.randomUUID(), "Wanderer1");
+        Citizen second = citizen(UUID.randomUUID(), "Wanderer2");
+        Citizen third = citizen(UUID.randomUUID(), "Wanderer3");
+        int[] visibilityChecks = {0};
+        boolean expired = Wanderers.groupExpires(11_000L, 1_000L, 10_000L,
+                List.of(first, second, third), true, false,
+                citizen -> true,
+                citizen -> {
+                    visibilityChecks[0]++;
+                    return !citizen.equals(second);
+                });
+        assertFalse(expired);
+        assertEquals(2, visibilityChecks[0]);
+    }
+
+    @Test
+    void dueAllHiddenGroupExpires() {
+        Citizen first = citizen(UUID.randomUUID(), "Wanderer1");
+        Citizen second = citizen(UUID.randomUUID(), "Wanderer2");
+        int[] visibilityChecks = {0};
+        boolean expired = Wanderers.groupExpires(11_000L, 1_000L, 10_000L,
+                List.of(first, second), true, false,
+                citizen -> true,
+                citizen -> {
+                    visibilityChecks[0]++;
+                    return true;
+                });
+        assertTrue(expired);
+        assertEquals(2, visibilityChecks[0]);
+    }
+
+    @Test
+    void observerSourceStateControlsExpirationWithoutVisibilityChecks() {
+        Citizen member = citizen(UUID.randomUUID(), "Wanderer1");
+        assertTrue(Wanderers.groupExpires(2_000L, 1_000L, 10_000L, List.of(member),
+                true, true,
+                citizen -> {
+                    throw new AssertionError("nearby predicate must not be called");
+                },
+                citizen -> {
+                    throw new AssertionError("hidden predicate must not be called");
+                }));
+        assertFalse(Wanderers.groupExpires(2_000L, 1_000L, 10_000L, List.of(member),
+                false, false,
+                citizen -> {
+                    throw new AssertionError("nearby predicate must not be called");
+                },
+                citizen -> {
+                    throw new AssertionError("hidden predicate must not be called");
+                }));
+        assertTrue(Wanderers.groupExpires(2_000L, 1_000L, 10_000L, List.of(),
+                false, false, null, null));
+    }
+
+    @Test
+    void expiredKeepsMixedGroupWhenObserversUnavailableAndReportsOnlyMissingMembers() {
+        Wanderers wanderers = wanderers(true, 12, 3);
+        Citizen present = citizen(UUID.randomUUID(), "Wanderer1");
+        Citizen missing = citizen(UUID.randomUUID(), "Wanderer2");
+        wanderers.accepted(List.of(present, missing), 1_000L);
+        CitizenIndex index = new CitizenIndex();
+        index.put(present);
+
+        assertTrue(wanderers.expired(2_000L, index).isEmpty());
+        assertEquals(List.of(present.id(), missing.id()), wanderers.activeIds(id -> true));
+
+        wanderers.forget(present.id());
+        assertEquals(List.of(missing.id()), wanderers.expired(2_000L, index));
+    }
+
+    private static Wanderers wanderers(boolean enabled, int maxCitizens, int groupSize) {
+        CommentedConfigurationNode root = CommentedConfigurationNode.root();
+        CommentedConfigurationNode population = root.node("population");
+        population.node("enabled").raw(enabled);
+        population.node("maxCitizens").raw(maxCitizens);
+        population.node("groupSize").raw(groupSize);
+        return new Wanderers(root);
+    }
+
+    private static Citizen citizen(UUID id, String name) {
+        return new Citizen(id, name, false, List.of(), "", 1f, 2f, 0, 0f, Gait.WALK);
     }
 }

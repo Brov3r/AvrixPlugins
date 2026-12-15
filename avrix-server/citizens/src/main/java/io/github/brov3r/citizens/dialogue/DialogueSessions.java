@@ -1,5 +1,6 @@
 package io.github.brov3r.citizens.dialogue;
 
+import com.avrix.api.utils.WorldDistanceUtils;
 import io.github.brov3r.citizens.api.DialoguePage;
 
 import java.util.ArrayList;
@@ -484,6 +485,61 @@ final class DialogueSessions<C, P> {
     }
 
     /**
+     * Checks whether a participant and citizen are both free for an unsolicited greeting start.
+     * <p>
+     * The check requires no stored session and no pending action for the exact connection and
+     * player identity, no active session for the citizen, and no pending start action targeting
+     * the citizen.
+     *
+     * @param connection connection identity of the greeted player
+     * @param player player identity of the greeted player
+     * @param npcId identifier of the citizen to greet
+     * @return true when the greeting can start without replacing or racing existing dialogue state
+     */
+    boolean availableForGreeting(C connection, P player, UUID npcId) {
+        if (connection == null || player == null || npcId == null) {
+            return false;
+        }
+        Key<C, P> key = new Key<>(connection, player);
+        if (sessions.containsKey(key) || pending.containsKey(key)) {
+            return false;
+        }
+        if (hasActiveSession(npcId)) {
+            return false;
+        }
+        for (Pending<C, P> queued : pending.values()) {
+            if (queued.kind == ActionKind.START && npcId.equals(queued.npcId)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Lists non-expired sessions targeting the given citizen.
+     *
+     * @param npcId identifier of the citizen, may be null
+     * @return active sessions for the citizen in insertion order
+     */
+    List<Session<C, P>> activeForNpc(UUID npcId) {
+        if (npcId == null) {
+            return List.of();
+        }
+        Set<Session<C, P>> byNpc = sessionsByNpc.get(npcId);
+        if (byNpc == null || byNpc.isEmpty()) {
+            return List.of();
+        }
+        long now = clock.getAsLong();
+        List<Session<C, P>> result = new ArrayList<>();
+        for (Session<C, P> session : byNpc) {
+            if (now < session.expiresAtMillis) {
+                result.add(session);
+            }
+        }
+        return result;
+    }
+
+    /**
      * Checks whether at least one non-expired session targets the given citizen.
      *
      * @param npcId identifier of the citizen, may be null
@@ -597,6 +653,10 @@ final class DialogueSessions<C, P> {
         }
         if (!Double.isFinite(range) || range <= 0.0) {
             return false;
+        }
+        float floatRange = (float) range;
+        if ((double) floatRange == range) {
+            return WorldDistanceUtils.isWithinRadius(playerX, playerY, npcX, npcY, floatRange);
         }
         double dx = (double) npcX - (double) playerX;
         double dy = (double) npcY - (double) playerY;

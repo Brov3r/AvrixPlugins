@@ -1,9 +1,11 @@
 package io.github.brov3r.citizens.network;
 
+import io.github.brov3r.citizens.api.CitizenActivity;
 import io.github.brov3r.citizens.movement.Climb;
 import io.github.brov3r.citizens.movement.Gait;
 import io.github.brov3r.citizens.npc.Citizen;
 import io.github.brov3r.citizens.npc.CitizenIndex;
+import org.spongepowered.configurate.ConfigurationNode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -84,13 +86,25 @@ public final class Replication {
     static final long DEATH_FALL_MILLIS = 1050L;
 
     /**
+     * Minimum interval in milliseconds between hit reaction animations for one citizen.
+     */
+    static final long HIT_REACTION_COOLDOWN_MILLIS = 1000L;
+
+    /**
+     * Sentinel timestamp meaning that no hit reaction animation was sent yet.
+     */
+    static final long NO_HIT_MILLIS = Long.MIN_VALUE;
+
+    /**
      * Vanilla player variable that drives the knocked-down falling animation.
      */
     private static final String KNOCKED_DOWN_VARIABLE = "bKnockedDown";
 
     private final CitizenIndex index;
     private final Predicate<Citizen> firstShowAllowed;
+    private final String namePrefix;
     private final OnlineIds onlineIds = new OnlineIds();
+    private final ActivityTimeline activities = new ActivityTimeline();
     private final Map<UUID, Actor> actors = new LinkedHashMap<>();
     private final Map<Short, Actor> actorsByNetworkId = new HashMap<>();
     private final Map<UUID, Falling> fallingActors = new LinkedHashMap<>();
@@ -115,8 +129,23 @@ public final class Replication {
      * @throws NullPointerException if index or firstShowAllowed is null
      */
     public Replication(CitizenIndex index, Predicate<Citizen> firstShowAllowed) {
+        this(index, firstShowAllowed, null);
+    }
+
+    /**
+     * Creates a replication service with a first-show guard and configured citizen name prefix.
+     *
+     * @param index citizen index queried for nearby citizens
+     * @param firstShowAllowed predicate returning true when a citizen may be shown to clients for
+     *                         the first time; false defers the first show without activating it
+     * @param root configuration root providing the network name prefix, may be null
+     * @throws NullPointerException if index or firstShowAllowed is null
+     */
+    public Replication(CitizenIndex index, Predicate<Citizen> firstShowAllowed,
+                       ConfigurationNode root) {
         this.index = Objects.requireNonNull(index, "index");
         this.firstShowAllowed = Objects.requireNonNull(firstShowAllowed, "firstShowAllowed");
+        this.namePrefix = CitizenNames.prefix(root);
     }
 
     /**
@@ -163,7 +192,7 @@ public final class Replication {
             } else {
                 Citizen latest = index.get(id);
                 if (latest != null) {
-                    existing.current = latest;
+                    updateCurrent(existing, latest, nowMillis, true, false);
                 }
                 actor = existing;
             }
@@ -222,7 +251,6 @@ public final class Replication {
         if (actor == null) {
             return;
         }
-        actor.current = citizen;
         Climb previousClimb = actor.previousClimb;
         boolean climbChanged = !Objects.equals(previousClimb, climb);
         Gait activeGait = climb != null ? Gait.WALK : gait;
@@ -234,6 +262,7 @@ public final class Replication {
             return;
         }
         actor.previousClimb = climb;
+        updateCurrent(actor, citizen, nowMillis, true, climb != null || previousClimb != null);
         try {
             StatePacket climbPacket = createClimbPacket(actor, citizen.id(), previousClimb, climb, climbChanged);
             for (UdpConnection connection : actor.audience.snapshot()) {
@@ -270,6 +299,140 @@ public final class Replication {
     }
 
     /**
+     * Starts a visual activity on an active citizen with a live audience.
+     *
+     * <p>The activity is rejected when the citizen is not active, has no audience, is climbing or
+     * falling, is already performing another activity, requests a door activity, or uses a
+     * duration outside 250 to 600000 milliseconds inclusive. Only the active audience receives the
+     * state packet; no global broadcast or world mutation occurs.</p>
+     *
+     * @param id citizen identifier
+     * @param activity visual activity to perform
+     * @param durationMillis activity duration in milliseconds
+     * @param nowMillis current time in milliseconds
+     * @return true when the activity was started, false when rejected
+     */
+    public boolean play(UUID id, CitizenActivity activity, long durationMillis, long nowMillis) {
+        return play(id, activity, durationMillis, nowMillis, null);
+    }
+
+    /**
+     * Starts a visual activity on an active citizen with an optional completion callback.
+     *
+     * <p>The activity is rejected under the same conditions as
+     * {@link #play(UUID, CitizenActivity, long, long)}. When the activity naturally expires during
+     * {@link #tickActivities(long)}, the exit packet is sent to at least one connected observer,
+     * and the same live actor is still active afterwards, the completion callback runs once after
+     * the exit packet; callback exceptions are logged and isolated. The callback is never invoked
+     * when the exit send fails, the actor is gone, on explicit stop, reset, failed start, despawn,
+     * or replacement.</p>
+     *
+     * @param id citizen identifier
+     * @param activity visual activity to perform
+     * @param durationMillis activity duration in milliseconds
+     * @param nowMillis current time in milliseconds
+     * @param completed callback invoked after natural expiration, may be null
+     * @return true when the activity was started, false when rejected
+     */
+    public boolean play(UUID id, CitizenActivity activity, long durationMillis, long nowMillis,
+                        Runnable completed) {
+        if (id == null || !ActivityTimeline.validActivity(activity)
+                || !ActivityTimeline.validDuration(durationMillis) || fallingActors.containsKey(id)) {
+            return false;
+        }
+        Actor actor = actors.get(id);
+        if (actor == null || actor.audience.isEmpty() || actor.previousClimb != null) {
+            return false;
+        }
+        if (activities.performing(id)) {
+            return false;
+        }
+        ActivityPacket packet;
+        try {
+            packet = ActivityPacket.enter(actor.view.player(), activity);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to build activity packet {} for citizen {}", activity, id, e);
+            return false;
+        }
+        if (!activities.play(id, activity, durationMillis, nowMillis, completed)) {
+            return false;
+        }
+        syncPerformingAction(actor);
+        if (!sendActivityPacket(actor, packet, id, activity, false)) {
+            activities.stop(id);
+            syncPerformingAction(actor);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Stops the active visual activity of a citizen and notifies its current audience.
+     *
+     * @param id citizen identifier, ignored when null
+     * @return true when an active activity was stopped, false otherwise
+     */
+    public boolean stopActivity(UUID id) {
+        CitizenActivity activity = activities.activity(id);
+        if (activity == null) {
+            return false;
+        }
+        activities.stop(id);
+        Actor actor = actors.get(id);
+        if (actor != null) {
+            syncPerformingAction(actor);
+            sendActivityPacket(actor, id, activity, true);
+        }
+        return true;
+    }
+
+    /**
+     * Checks whether a citizen is currently performing a tracked activity.
+     *
+     * @param id citizen identifier, may be null
+     * @return true when the citizen has an active activity, false otherwise
+     */
+    public boolean performing(UUID id) {
+        return activities.performing(id);
+    }
+
+    /**
+     * Expires timed activities whose duration has elapsed and sends their exit packets to the
+     * current audience.
+     *
+     * <p>Does nothing when no activity is active.</p>
+     *
+     * @param nowMillis current time in milliseconds
+     */
+    public void tickActivities(long nowMillis) {
+        List<ActivityTimeline.ExpiredActivity> expired = activities.expire(nowMillis);
+        if (expired.isEmpty()) {
+            return;
+        }
+        for (ActivityTimeline.ExpiredActivity entry : expired) {
+            Actor actor = actors.get(entry.id());
+            if (actor == null) {
+                continue;
+            }
+            syncPerformingAction(actor);
+            if (!sendActivityPacket(actor, entry.id(), entry.activity(), true)) {
+                continue;
+            }
+            if (actors.get(entry.id()) != actor) {
+                continue;
+            }
+            Runnable completed = entry.completed();
+            if (completed != null) {
+                try {
+                    completed.run();
+                } catch (RuntimeException e) {
+                    LOGGER.warn("Activity completion callback failed for citizen {}", entry.id(), e);
+                }
+            }
+        }
+    }
+
+    /**
      * Starts the falling presentation for a lethally killed citizen and detaches it from normal actors.
      *
      * <p>The actor is removed from active lookup immediately and its network identifier stays
@@ -288,11 +451,13 @@ public final class Replication {
         }
         Actor actor = actors.remove(id);
         if (actor == null) {
+            activities.stop(id);
             if (!fallingActors.containsKey(id)) {
                 retries.remove(id);
             }
             return;
         }
+        stopActorActivity(actor, true);
         actorsByNetworkId.remove(actor.networkId, actor);
         retries.remove(id);
         boolean climbing = actor.previousClimb != null;
@@ -427,6 +592,7 @@ public final class Replication {
         if (falling != null) {
             removeActorWithHide(falling.actor, nowMillis);
         }
+        activities.stop(id);
         retries.remove(id);
     }
 
@@ -501,6 +667,7 @@ public final class Replication {
             LOGGER.warn("Failed to send movement of citizen {} to connection {}",
                     actor.id, connection.getConnectedGUID(), e);
         }
+        sendActivityToConnection(actor, connection);
     }
 
     /**
@@ -520,6 +687,7 @@ public final class Replication {
         actors.clear();
         actorsByNetworkId.clear();
         retries.clear();
+        activities.clear();
     }
 
     /**
@@ -647,7 +815,7 @@ public final class Replication {
         }
         PlayerView view;
         try {
-            view = new PlayerView(citizen, networkId);
+            view = new PlayerView(citizen, networkId, namePrefix);
         } catch (RuntimeException e) {
             onlineIds.release(networkId, nowMillis);
             scheduleRetry(citizen.id(), nowMillis, "player view initialization failed", e);
@@ -672,7 +840,7 @@ public final class Replication {
         if (!actor.shown) {
             Citizen latest = index.get(actor.id);
             if (latest != null) {
-                actor.current = latest;
+                updateCurrent(actor, latest, nowMillis, false, false);
             }
             if (shouldDeferFirstShow(actor.shown, isFirstShowAllowed(actor.current))) {
                 return false;
@@ -694,6 +862,7 @@ public final class Replication {
             LOGGER.warn("Failed to send initial movement of citizen {} to connection {}",
                     actor.id, connection.getConnectedGUID(), e);
         }
+        sendActivityToConnection(actor, connection);
         return true;
     }
 
@@ -731,6 +900,7 @@ public final class Replication {
     }
 
     private void deactivate(Actor actor, long nowMillis) {
+        activities.stop(actor.id);
         actors.remove(actor.id, actor);
         actorsByNetworkId.remove(actor.networkId, actor);
         actor.audience.clear();
@@ -740,10 +910,88 @@ public final class Replication {
     }
 
     private void removeActorWithHide(Actor actor, long nowMillis) {
+        stopActorActivity(actor, true);
         for (UdpConnection connection : actor.audience.snapshot()) {
             leave(actor, connection);
         }
         deactivate(actor, nowMillis);
+    }
+
+    private void stopActorActivity(Actor actor, boolean notify) {
+        if (actor == null) {
+            return;
+        }
+        CitizenActivity activity = activities.activity(actor.id);
+        if (activity == null) {
+            syncPerformingAction(actor);
+            return;
+        }
+        activities.stop(actor.id);
+        syncPerformingAction(actor);
+        if (notify) {
+            sendActivityPacket(actor, actor.id, activity, true);
+        }
+    }
+
+    private void sendActivityToConnection(Actor actor, UdpConnection connection) {
+        if (actor == null || connection == null || !isConnected(connection)) {
+            return;
+        }
+        CitizenActivity activity = activities.activity(actor.id);
+        if (activity == null) {
+            return;
+        }
+        ActivityPacket packet;
+        try {
+            packet = ActivityPacket.enter(actor.view.player(), activity);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to build activity state for citizen {}", actor.id, e);
+            return;
+        }
+        sendActivityPacket(connection, packet, actor.id, activity, false);
+    }
+
+    private boolean sendActivityPacket(Actor actor, UUID citizenId, CitizenActivity activity,
+                                       boolean exit) {
+        if (actor == null || activity == null || actor.audience.isEmpty()) {
+            return false;
+        }
+        ActivityPacket packet;
+        try {
+            packet = exit ? ActivityPacket.exit(actor.view.player(), activity)
+                    : ActivityPacket.enter(actor.view.player(), activity);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to build {} activity packet for citizen {}",
+                    exit ? "exit" : "enter", citizenId, e);
+            return false;
+        }
+        return sendActivityPacket(actor, packet, citizenId, activity, exit);
+    }
+
+    private boolean sendActivityPacket(Actor actor, ActivityPacket packet, UUID citizenId,
+                                       CitizenActivity activity, boolean exit) {
+        boolean sent = false;
+        for (UdpConnection connection : actor.audience.snapshot()) {
+            if (!isConnected(connection)) {
+                continue;
+            }
+            if (sendActivityPacket(connection, packet, citizenId, activity, exit)) {
+                sent = true;
+            }
+        }
+        return sent;
+    }
+
+    private boolean sendActivityPacket(UdpConnection connection, ActivityPacket packet,
+                                       UUID citizenId, CitizenActivity activity, boolean exit) {
+        try {
+            PlayerView.sendOrdered(connection, PacketTypes.PacketType.State, packet);
+            return true;
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to send {} activity {} of citizen {} to connection {}",
+                    exit ? "exit" : "enter", activity, citizenId, connection.getConnectedGUID(), e);
+            return false;
+        }
     }
 
     private boolean presentFall(Actor actor, long nowMillis) {
@@ -756,7 +1004,7 @@ public final class Replication {
             LOGGER.warn("Failed to prepare falling pose for dead citizen {}", actor.id, e);
             return false;
         }
-        actor.current = finalState;
+        updateCurrent(actor, finalState, nowMillis, false, true);
         boolean sent = false;
         for (UdpConnection connection : actor.audience.snapshot()) {
             if (!isConnected(connection)) {
@@ -775,6 +1023,101 @@ public final class Replication {
             }
         }
         return sent;
+    }
+
+    /**
+     * Applies the latest citizen state and triggers a hit reaction for a non-lethal health drop.
+     *
+     * <p>Only existing projections react to health decreases, once per cooldown window, while the
+     * citizen is neither climbing nor falling and the result is not lethal.</p>
+     *
+     * @param actor actor whose current projection is updated
+     * @param next latest citizen state to project
+     * @param nowMillis current time in milliseconds
+     * @param detectDamage whether a health decrease may trigger a hit reaction
+     * @param climbing whether the caller is updating a climbing projection
+     * @throws NullPointerException if actor or next is null
+     */
+    private void updateCurrent(Actor actor, Citizen next, long nowMillis, boolean detectDamage,
+                               boolean climbing) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(next, "next");
+        int previousHealth = actor.current.health();
+        actor.current = next;
+        if (!detectDamage) {
+            return;
+        }
+        boolean falling = fallingActors.containsKey(actor.id);
+        if (!shouldPlayHitReaction(previousHealth, next.health(), actor.lastHitMillis,
+                nowMillis, climbing || actor.previousClimb != null, falling)) {
+            return;
+        }
+        actor.lastHitMillis = nowMillis;
+        sendHitReaction(actor);
+    }
+
+    /**
+     * Checks whether a non-lethal health decrease should play a hit reaction animation.
+     *
+     * @param previousHealth health before the update
+     * @param nextHealth health after the update
+     * @param lastHitMillis timestamp of the last hit reaction, or the no-hit sentinel
+     * @param nowMillis current time in milliseconds
+     * @param climbing whether the citizen is currently climbing
+     * @param falling whether the citizen is currently falling
+     * @return true when the hit reaction should be sent, false when suppressed
+     */
+    static boolean shouldPlayHitReaction(int previousHealth, int nextHealth, long lastHitMillis,
+                                         long nowMillis, boolean climbing, boolean falling) {
+        if (climbing || falling || nextHealth <= 0 || nextHealth >= previousHealth) {
+            return false;
+        }
+        if (lastHitMillis == NO_HIT_MILLIS) {
+            return true;
+        }
+        return nowMillis < lastHitMillis
+                || nowMillis - lastHitMillis >= HIT_REACTION_COOLDOWN_MILLIS;
+    }
+
+    private void syncPerformingAction(Actor actor) {
+        if (actor == null) {
+            return;
+        }
+        CitizenActivity activity = activities.activity(actor.id);
+        actor.view.setPerformingAction(ActivityPacket.usesActionState(activity));
+    }
+
+    private void sendHitReaction(Actor actor) {
+        if (actor.audience.isEmpty()) {
+            return;
+        }
+        VariableSyncPacket hitReaction;
+        VariableSyncPacket clearPvp;
+        HitReactionPacket event;
+        try {
+            IsoPlayer player = actor.view.player();
+            hitReaction = HitReactionPacket.hitReactionVariable(player);
+            clearPvp = HitReactionPacket.clearPvpVariable(player);
+            event = HitReactionPacket.execute(player);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to build hit reaction packets for citizen {}", actor.id, e);
+            return;
+        }
+        for (UdpConnection connection : actor.audience.snapshot()) {
+            if (!isConnected(connection)) {
+                actor.audience.drop(connection);
+                actor.lastSent.remove(connection);
+                continue;
+            }
+            try {
+                PlayerView.sendOrdered(connection, PacketTypes.PacketType.VariableSync, hitReaction);
+                PlayerView.sendOrdered(connection, PacketTypes.PacketType.VariableSync, clearPvp);
+                PlayerView.sendOrdered(connection, PacketTypes.PacketType.State, event);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to send hit reaction of citizen {} to connection {}",
+                        actor.id, connection.getConnectedGUID(), e);
+            }
+        }
     }
 
     static boolean canPresentFall(boolean activeAudience, boolean climbing) {
@@ -844,6 +1187,7 @@ public final class Replication {
         private final Audience<UdpConnection> audience;
         private final Map<UdpConnection, Long> lastSent = new HashMap<>();
         private Climb previousClimb;
+        private long lastHitMillis = NO_HIT_MILLIS;
         private boolean joinFailed;
         private boolean shown;
 

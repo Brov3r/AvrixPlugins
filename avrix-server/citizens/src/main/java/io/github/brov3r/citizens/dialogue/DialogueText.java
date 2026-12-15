@@ -3,6 +3,7 @@ package io.github.brov3r.citizens.dialogue;
 import io.github.brov3r.citizens.api.DialogueOption;
 import io.github.brov3r.citizens.api.DialoguePage;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -124,6 +125,92 @@ final class DialogueText {
             return null;
         }
         return trimmed.substring(0, end);
+    }
+
+    /**
+     * Extracts ordered candidate citizen names from a leading command addressee.
+     * <p>
+     * When the text starts with the configured network prefix ignoring case, the name remaining
+     * after that prefix is tried first so a typed network name such as {@code NPC_Alice} resolves
+     * to the logical citizen name {@code Alice}. The raw leading name token is always included
+     * afterwards as a fallback, which keeps exact logical names that literally contain the prefix
+     * addressable and lets bare logical names work without a prefix. Duplicate candidates are
+     * removed while preserving order.
+     *
+     * @param text raw chat or command argument text, may be null
+     * @param prefix configured network name prefix, may be null or empty
+     * @return immutable ordered candidate names, or an empty list when no name token starts the
+     *         text
+     */
+    static List<String> addresseeCandidates(String text, String prefix) {
+        if (text == null) {
+            return List.of();
+        }
+        String trimmed = text.strip();
+        if (trimmed.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        if (prefix != null && !prefix.isEmpty()
+                && trimmed.length() > prefix.length()
+                && trimmed.regionMatches(true, 0, prefix, 0, prefix.length())) {
+            String stripped = addressee(trimmed.substring(prefix.length()));
+            if (stripped != null) {
+                candidates.add(stripped);
+            }
+        }
+        String direct = addressee(trimmed);
+        if (direct != null) {
+            candidates.add(direct);
+        }
+        return List.copyOf(candidates);
+    }
+
+    /**
+     * Extracts ordered candidate citizen names when the whole trimmed text is exactly a name.
+     * <p>
+     * Unlike {@link #addresseeCandidates(String, String)}, trailing words, punctuation or
+     * greetings make the result empty. A configured network prefix is stripped first, then the raw
+     * text is included as a fallback when it is itself a valid name token.
+     *
+     * @param text raw command argument text, may be null
+     * @param prefix configured network name prefix, may be null or empty
+     * @return immutable ordered candidate names, or an empty list when the whole text is not a name
+     */
+    static List<String> exactNameCandidates(String text, String prefix) {
+        if (text == null) {
+            return List.of();
+        }
+        String trimmed = text.strip();
+        if (trimmed.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        if (prefix != null && !prefix.isEmpty()
+                && trimmed.length() > prefix.length()
+                && trimmed.regionMatches(true, 0, prefix, 0, prefix.length())) {
+            String stripped = trimmed.substring(prefix.length());
+            if (isNameToken(stripped)) {
+                candidates.add(stripped);
+            }
+        }
+        if (isNameToken(trimmed)) {
+            candidates.add(trimmed);
+        }
+        return List.copyOf(candidates);
+    }
+
+    /**
+     * Checks whether the whole value is a valid citizen name token.
+     *
+     * @param value text to inspect
+     * @return true when the text is non-empty and consists only of name characters
+     */
+    private static boolean isNameToken(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        return nameEnd(value) == value.length();
     }
 
     /**

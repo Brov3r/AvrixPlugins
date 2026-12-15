@@ -22,6 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
@@ -112,6 +113,22 @@ final class ConfiguredDialogues {
      * @return configured provider identifier, or {@code citizens:default} when no binding matches
      */
     String providerId(Citizen npc) {
+        return providerId(npc, () -> null);
+    }
+
+    /**
+     * Resolves the effective dialogue provider identifier with a lazy fallback profile resolver.
+     * <p>
+     * A UUID binding takes precedence over a case-insensitive display name binding, including an
+     * explicit {@code citizens:default} binding. The fallback supplier is invoked only when no
+     * binding matches and the citizen is not null. When the fallback returns null,
+     * {@code citizens:default} is returned.
+     *
+     * @param npc citizen whose configured binding is resolved, may be null
+     * @param fallback lazy supplier of the profile provider identifier, may be null
+     * @return resolved provider identifier, or {@code citizens:default} when no provider applies
+     */
+    String providerId(Citizen npc, Supplier<String> fallback) {
         if (npc == null) {
             return DEFAULT_PROVIDER_ID;
         }
@@ -120,7 +137,11 @@ final class ConfiguredDialogues {
             return byId;
         }
         String byName = bindingsByName.get(npc.name().toLowerCase(Locale.ROOT));
-        return byName == null ? DEFAULT_PROVIDER_ID : byName;
+        if (byName != null) {
+            return byName;
+        }
+        String profile = fallback == null ? null : fallback.get();
+        return profile == null ? DEFAULT_PROVIDER_ID : profile;
     }
 
     private DialoguePage respond(Tree tree, DialogueContext context, String key, String input) {

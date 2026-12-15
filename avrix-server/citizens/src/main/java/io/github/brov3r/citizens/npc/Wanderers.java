@@ -1,5 +1,6 @@
 package io.github.brov3r.citizens.npc;
 
+import io.github.brov3r.citizens.api.CitizenActivity;
 import io.github.brov3r.citizens.movement.Gait;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,6 +26,7 @@ import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * Optional temporary wanderers that exist only in memory and are spawned in hidden groups.
@@ -67,6 +69,8 @@ final class Wanderers {
     private static final int[][] MEMBER_OFFSETS = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}};
 
     private final Settings settings;
+    private final SurvivalOptions survivalOptions;
+    private final SurvivalGoals survival;
     private final Random random = new Random();
     private final Map<UUID, Group> groupsById = new HashMap<>();
     private final Set<Group> groups = new LinkedHashSet<>();
@@ -81,7 +85,33 @@ final class Wanderers {
      * @throws NullPointerException if root is null
      */
     Wanderers(ConfigurationNode root) {
+        this(root, new GameGoalWorld());
+    }
+
+    /**
+     * Creates wanderer state using an explicit loaded-world view for autonomous goals.
+     *
+     * @param root configuration root containing the {@code population} section
+     * @param world loaded-world view used by survival goals
+     * @throws NullPointerException if root or world is null
+     */
+    Wanderers(ConfigurationNode root, GoalWorld world) {
+        Objects.requireNonNull(world, "world");
         this.settings = loadSettings(root);
+        this.survivalOptions = SurvivalOptions.parse(root);
+        this.survival = new SurvivalGoals(survivalOptions, world);
+    }
+
+    /**
+     * Checks whether the population section enables temporary wanderers.
+     *
+     * @param root configuration root containing the {@code population} section
+     * @return true only when {@code population.enabled} is strictly a boolean true
+     * @throws NullPointerException if root is null
+     */
+    static boolean configured(ConfigurationNode root) {
+        Objects.requireNonNull(root, "root");
+        return Routines.readBoolean(root.node("population").node("enabled"), false);
     }
 
     /**
@@ -94,7 +124,7 @@ final class Wanderers {
     static Settings loadSettings(ConfigurationNode root) {
         Objects.requireNonNull(root, "root");
         ConfigurationNode population = root.node("population");
-        boolean enabled = readBoolean(population.node("enabled"), false);
+        boolean enabled = Routines.readBoolean(population.node("enabled"), false);
         int maxCitizens = readClampedInt(population.node("maxCitizens"),
                 DEFAULT_MAX_CITIZENS, 0, MAX_MAX_CITIZENS);
         int groupSize = readClampedInt(population.node("groupSize"),
@@ -110,8 +140,11 @@ final class Wanderers {
         int attempts = readClampedInt(population.node("attempts"),
                 DEFAULT_ATTEMPTS, 1, MAX_ATTEMPTS);
         String namePrefix = readNamePrefix(population.node("namePrefix"));
+        boolean mortal = Routines.readBoolean(population.node("mortal"), false);
+        boolean zombieVisible = Routines.readBoolean(population.node("zombieVisible"), false);
         return new Settings(enabled, maxCitizens, groupSize, minRadius, maxRadius,
-                intervalSeconds * 1000L, lifetimeSeconds * 1000L, attempts, namePrefix);
+                intervalSeconds * 1000L, lifetimeSeconds * 1000L, attempts, namePrefix,
+                mortal, zombieVisible);
     }
 
     /**
@@ -124,11 +157,21 @@ final class Wanderers {
     }
 
     /**
+     * Checks whether generated temporary citizens are configured as mortal.
+     *
+     * @return true only when {@code population.mortal} is strictly a boolean true
+     */
+    boolean mortal() {
+        return settings.mortal();
+    }
+
+    /**
      * Proposes at most one new group without modifying the citizen index.
      * <p>
-     * Proposals are rate limited by the configured interval, respect the total citizen cap, and
-     * place the entire group on loaded free floor tiles hidden from every real player slot. Every
-     * group member is peaceful, immortal, empty-handed and uses the default clothing.
+     * Proposals are rate limited by the configured interval, respect the tracked temporary
+     * population cap, and place the entire group on loaded free floor tiles hidden from every real
+     * player slot. Every group member is empty-handed, uses the default clothing and receives the
+     * configured mortality and zombie visibility, both false by default.
      *
      * @param nowMillis current time in milliseconds
      * @param index citizen index used for occupancy and uniqueness checks
@@ -146,18 +189,18 @@ final class Wanderers {
         attempted = true;
         lastAttemptMillis = nowMillis;
 
-        int capacity = settings.maxCitizens() - index.all().size();
-        if (capacity <= 0) {
+        int groupLimit = groupLimit();
+        if (groupLimit <= 0) {
             return List.of();
         }
-        int groupLimit = Math.min(settings.groupSize(), capacity);
         int groupSize = random.nextInt(groupLimit) + 1;
-        List<IsoPlayer> observers = finitePlayers(realPlayers());
-        if (observers.isEmpty()) {
+        List<IsoPlayer> players = realPlayers();
+        List<IsoPlayer> anchors = finitePlayers(players);
+        if (anchors.isEmpty()) {
             return List.of();
         }
         for (int attempt = 0; attempt < settings.attempts(); attempt++) {
-            IsoPlayer anchor = observers.get(random.nextInt(observers.size()));
+            IsoPlayer anchor = anchors.get(random.nextInt(anchors.size()));
             int floor = tile(anchor.getZ());
             double angle = random.nextDouble() * Math.PI * 2.0;
             double distance = settings.minRadius()
@@ -175,12 +218,22 @@ final class Wanderers {
                 int[] offset = MEMBER_OFFSETS[i % MEMBER_OFFSETS.length];
                 cells.add(new int[]{centerX + offset[0], centerY + offset[1]});
             }
-            if (!validGroup(cells, floor, index)) {
+            if (!validGroup(cells, floor, index, players)) {
                 continue;
             }
             return buildGroup(cells, floor, anchor, index);
         }
         return List.of();
+    }
+
+    /**
+     * Computes the maximum size of a new group allowed by the tracked population cap.
+     *
+     * @return allowed new group size between zero and the configured group size
+     */
+    synchronized int groupLimit() {
+        int remaining = settings.maxCitizens() - groupsById.size();
+        return Math.max(0, Math.min(settings.groupSize(), remaining));
     }
 
     /**
@@ -222,6 +275,32 @@ final class Wanderers {
     }
 
     /**
+     * Snapshots tracked citizen identifiers in stable group and member order.
+     * <p>
+     * Only identifiers still tracked by this instance are included. The predicate filters the
+     * snapshot without changing tracking state.
+     *
+     * @param active predicate selecting identifiers to include
+     * @return immutable list of active tracked identifiers, possibly empty
+     * @throws NullPointerException if active is null
+     */
+    synchronized List<UUID> activeIds(Predicate<UUID> active) {
+        Objects.requireNonNull(active, "active");
+        if (groups.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> ids = new ArrayList<>();
+        for (Group group : groups) {
+            for (UUID id : group.ids) {
+                if (groupsById.get(id) == group && active.test(id)) {
+                    ids.add(id);
+                }
+            }
+        }
+        return List.copyOf(ids);
+    }
+
+    /**
      * Forgets a temporary citizen identifier and removes an emptied group.
      *
      * @param id citizen identifier, may be null
@@ -234,8 +313,10 @@ final class Wanderers {
      * Lists identifiers of whole groups that may be removed without changing the index.
      * <p>
      * A group is reported only when it has no nearby real player or its lifetime has elapsed and
-     * every indexed member is hidden from all real player slots. Groups remain tracked until their
-     * identifiers are forgotten by the caller.
+     * every indexed member is hidden from all real player slots. When the observer source is
+     * available but has no real players, every group is reported. When the source is unavailable,
+     * groups with indexed members are kept while completely missing groups are reported. Groups
+     * remain tracked until their identifiers are forgotten by the caller.
      *
      * @param nowMillis current time in milliseconds
      * @param index citizen index providing current citizen positions
@@ -245,24 +326,26 @@ final class Wanderers {
         if (index == null || groups.isEmpty()) {
             return List.of();
         }
+        UdpEngine engine = GameServer.udpEngine;
+        boolean observersAvailable = engine != null;
+        List<IsoPlayer> players = realPlayers(engine);
+        boolean observersEmpty = players.isEmpty();
+        Predicate<Citizen> nearby = citizen -> anyPlayerWithin(players, citizen.x(),
+                citizen.y(), OBSERVER_RADIUS);
+        Predicate<Citizen> hidden = citizen -> hiddenAt(tile(citizen.x()),
+                tile(citizen.y()), citizen.z(), players);
+        List<Citizen> members = new ArrayList<>();
         List<UUID> expired = new ArrayList<>();
         for (Group group : groups) {
-            boolean anyNearby = false;
-            boolean allHidden = true;
+            members.clear();
             for (UUID id : group.ids) {
                 Citizen citizen = index.get(id);
-                if (citizen == null) {
-                    continue;
-                }
-                if (!anyNearby && nearby(citizen, OBSERVER_RADIUS)) {
-                    anyNearby = true;
-                }
-                if (allHidden && !hidden(citizen)) {
-                    allHidden = false;
+                if (citizen != null) {
+                    members.add(citizen);
                 }
             }
-            if (shouldExpire(nowMillis, group.acceptedAtMillis, settings.lifetimeMillis(),
-                    anyNearby, allHidden)) {
+            if (groupExpires(nowMillis, group.acceptedAtMillis, settings.lifetimeMillis(),
+                    members, observersAvailable, observersEmpty, nearby, hidden)) {
                 expired.addAll(group.ids);
             }
         }
@@ -287,6 +370,35 @@ final class Wanderers {
     }
 
     /**
+     * Checks whether a non-empty group is fully hidden from every real player slot.
+     * <p>
+     * Uses one fresh snapshot of the real players for the whole group. The group is hidden only
+     * when at least one real player slot exists and every member is hidden from all real player
+     * slots. Null or empty groups are never hidden.
+     *
+     * @param group group members whose positions are checked
+     * @return true when the group is non-empty, observers exist and every member is hidden
+     */
+    boolean hiddenGroup(List<Citizen> group) {
+        if (group == null || group.isEmpty()) {
+            return false;
+        }
+        List<IsoPlayer> players = realPlayers();
+        if (players.isEmpty()) {
+            return false;
+        }
+        for (Citizen npc : group) {
+            if (npc == null || !Float.isFinite(npc.x()) || !Float.isFinite(npc.y())) {
+                return false;
+            }
+            if (!hiddenAt(tile(npc.x()), tile(npc.y()), npc.z(), players)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Checks whether any real player slot is horizontally within the given radius.
      * <p>
      * The vertical floor is ignored, matching replication range queries.
@@ -300,6 +412,86 @@ final class Wanderers {
             return false;
         }
         return anyPlayerWithin(realPlayers(), npc.x(), npc.y(), radius);
+    }
+
+    /**
+     * Checks whether autonomous survival goals are enabled for temporary wanderers.
+     *
+     * @return true when {@code population.survival.enabled} is not explicitly false
+     */
+    boolean survivalEnabled() {
+        return survivalOptions.enabled();
+    }
+
+    /**
+     * Selects the next survival goal for one tracked wanderer.
+     *
+     * @param npc active temporary wanderer requesting a goal
+     * @param now current time in milliseconds
+     * @param profile optional personality profile influencing behavior
+     * @param index citizen index used for direct member lookups and bounded nearby queries
+     * @param perform callback that starts one simulated activity and returns true when started
+     * @return movement target, or null when resting, waiting, busy, disabled or untracked
+     */
+    synchronized Routines.Target goal(Citizen npc, long now, Personalities.Profile profile,
+                                      CitizenIndex index, Predicate<CitizenActivity> perform) {
+        if (!survivalEnabled() || npc == null || index == null) {
+            return null;
+        }
+        Group group = groupsById.get(npc.id());
+        if (group == null) {
+            return null;
+        }
+        return survival.goal(group.survivalState, group.memberIds, npc, now, profile, index,
+                perform);
+    }
+
+    /**
+     * Records a dangerous point in the memory of the citizen's tracked group.
+     *
+     * @param id identifier of a tracked citizen, may be null
+     * @param x dangerous tile x coordinate
+     * @param y dangerous tile y coordinate
+     * @param now current time in milliseconds
+     */
+    synchronized void danger(UUID id, int x, int y, long now) {
+        if (id == null || !survivalEnabled()) {
+            return;
+        }
+        Group group = groupsById.get(id);
+        if (group == null) {
+            return;
+        }
+        survival.recordDanger(group.survivalState, x, y, now);
+    }
+
+    /**
+     * Checks whether two identifiers belong to the same tracked temporary group.
+     *
+     * @param a first citizen identifier, may be null
+     * @param b second citizen identifier, may be null
+     * @return true when both non-null identifiers belong to the same tracked group
+     */
+    synchronized boolean companions(UUID a, UUID b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        Group group = groupsById.get(a);
+        return group != null && group == groupsById.get(b);
+    }
+
+    /**
+     * Returns the current members of the tracked group of a citizen without copying the snapshot.
+     *
+     * @param id citizen identifier, may be null
+     * @return immutable current group member snapshot, or an empty list when untracked
+     */
+    synchronized List<UUID> members(UUID id) {
+        if (id == null) {
+            return List.of();
+        }
+        Group group = groupsById.get(id);
+        return group == null ? List.of() : group.memberIds;
     }
 
     /**
@@ -370,6 +562,58 @@ final class Wanderers {
     }
 
     /**
+     * Decides whether one tracked group expires from its indexed members and observer state.
+     * <p>
+     * When the observer source is unavailable, only a completely missing group expires. When the
+     * source is available but has no real players, every group expires. Otherwise a young group
+     * with a nearby member is kept without visibility checks, and due groups expire only when
+     * every indexed member is hidden.
+     *
+     * @param nowMillis current time in milliseconds
+     * @param acceptedAtMillis time when the group was accepted
+     * @param lifetimeMillis maximum group lifetime in milliseconds
+     * @param indexedMembers indexed members of the group; missing members are omitted
+     * @param observersAvailable whether the observer source is available
+     * @param observersEmpty whether the available observer source has no real players
+     * @param nearby predicate testing whether a member has a nearby real player
+     * @param hidden predicate testing whether a member is hidden from all real players
+     * @return true when the whole group must be reported as expired
+     * @throws NullPointerException if indexedMembers is null
+     */
+    static boolean groupExpires(long nowMillis, long acceptedAtMillis, long lifetimeMillis,
+                                List<Citizen> indexedMembers, boolean observersAvailable,
+                                boolean observersEmpty, Predicate<Citizen> nearby,
+                                Predicate<Citizen> hidden) {
+        Objects.requireNonNull(indexedMembers, "indexedMembers");
+        if (!observersAvailable) {
+            return indexedMembers.isEmpty();
+        }
+        if (observersEmpty) {
+            return true;
+        }
+        Objects.requireNonNull(nearby, "nearby");
+        Objects.requireNonNull(hidden, "hidden");
+        boolean anyNearby = false;
+        if (nowMillis - acceptedAtMillis < lifetimeMillis) {
+            for (Citizen citizen : indexedMembers) {
+                if (citizen != null && nearby.test(citizen)) {
+                    anyNearby = true;
+                    break;
+                }
+            }
+            if (!shouldExpire(nowMillis, acceptedAtMillis, lifetimeMillis, anyNearby, true)) {
+                return false;
+            }
+        }
+        for (Citizen citizen : indexedMembers) {
+            if (citizen != null && !hidden.test(citizen)) {
+                return false;
+            }
+        }
+        return shouldExpire(nowMillis, acceptedAtMillis, lifetimeMillis, anyNearby, true);
+    }
+
+    /**
      * Builds a unique valid citizen name from a prefix and sequence number.
      *
      * @param prefix valid name prefix
@@ -396,6 +640,7 @@ final class Wanderers {
             return;
         }
         group.ids.remove(id);
+        group.refreshMemberIds();
         if (group.ids.isEmpty()) {
             groups.remove(group);
         }
@@ -446,7 +691,8 @@ final class Wanderers {
             }
             boolean female = random.nextBoolean();
             group.add(new Citizen(id, name, female, DEFAULT_CLOTHING, "",
-                    x, y, floor, angle, Gait.WALK));
+                    x, y, floor, angle, Gait.WALK, settings.zombieVisible(),
+                    settings.mortal(), Citizen.MAX_HEALTH, List.of()));
         }
         return List.copyOf(group);
     }
@@ -460,13 +706,10 @@ final class Wanderers {
         }
     }
 
-    private static boolean validGroup(List<int[]> cells, int floor, CitizenIndex index) {
+    private static boolean validGroup(List<int[]> cells, int floor, CitizenIndex index,
+                                      List<IsoPlayer> players) {
         ServerMap map = ServerMap.instance;
-        if (map == null) {
-            return false;
-        }
-        List<IsoPlayer> players = realPlayers();
-        if (players.isEmpty()) {
+        if (map == null || players == null || players.isEmpty()) {
             return false;
         }
         for (int[] cell : cells) {
@@ -677,7 +920,10 @@ final class Wanderers {
     }
 
     private static List<IsoPlayer> realPlayers() {
-        UdpEngine engine = GameServer.udpEngine;
+        return realPlayers(GameServer.udpEngine);
+    }
+
+    private static List<IsoPlayer> realPlayers(UdpEngine engine) {
         if (engine == null) {
             return List.of();
         }
@@ -708,14 +954,6 @@ final class Wanderers {
             }
         }
         return result;
-    }
-
-    private static boolean readBoolean(ConfigurationNode node, boolean fallback) {
-        if (node == null || node.virtual() || node.isNull() || node.isMap() || node.isList()) {
-            return fallback;
-        }
-        Object raw = node.raw();
-        return raw instanceof Boolean value ? value : fallback;
     }
 
     private static int readClampedInt(ConfigurationNode node, int fallback,
@@ -765,7 +1003,7 @@ final class Wanderers {
      * Immutable parsed population settings.
      *
      * @param enabled whether temporary wanderer generation is enabled
-     * @param maxCitizens maximum total indexed citizens
+     * @param maxCitizens maximum tracked temporary citizens
      * @param groupSize maximum random group size from 1 to 4
      * @param minRadius minimum spawn distance from a real player in tiles
      * @param maxRadius maximum spawn distance from a real player in tiles, at most 38
@@ -773,10 +1011,13 @@ final class Wanderers {
      * @param lifetimeMillis maximum lifetime of an accepted group in milliseconds
      * @param attempts maximum spawn placement attempts per proposal
      * @param namePrefix valid prefix used to build unique wanderer names
+     * @param mortal whether generated temporary citizens can die, false by default
+     * @param zombieVisible whether zombies can target generated temporary citizens, false by
+     *                      default
      */
     record Settings(boolean enabled, int maxCitizens, int groupSize, int minRadius,
                     int maxRadius, long intervalMillis, long lifetimeMillis, int attempts,
-                    String namePrefix) {
+                    String namePrefix, boolean mortal, boolean zombieVisible) {
         Settings {
             Objects.requireNonNull(namePrefix, "namePrefix");
         }
@@ -785,6 +1026,8 @@ final class Wanderers {
     private static final class Group {
         private final List<UUID> ids;
         private final long acceptedAtMillis;
+        private final SurvivalGoals.GroupState survivalState = new SurvivalGoals.GroupState();
+        private List<UUID> memberIds;
         private int targetX;
         private int targetY;
         private int targetZ;
@@ -793,7 +1036,12 @@ final class Wanderers {
 
         private Group(List<UUID> ids, long acceptedAtMillis) {
             this.ids = new ArrayList<>(ids);
+            this.memberIds = List.copyOf(ids);
             this.acceptedAtMillis = acceptedAtMillis;
+        }
+
+        private void refreshMemberIds() {
+            this.memberIds = List.copyOf(ids);
         }
     }
 }
