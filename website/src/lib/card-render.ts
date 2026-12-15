@@ -110,6 +110,7 @@ export function renderPluginCard(
         }));
     const href = localePath(lang, pluginRoute(item));
     const iconUrl = /^https?:\/\//i.test(plugin.icon ?? '') ? plugin.icon : null;
+    const glyph = esc(String(plugin.glyph || plugin.name || '?').charAt(0).toUpperCase());
     const intro = readmePreview(item);
     const searchText = pluginSearchText(item, t);
 
@@ -179,8 +180,9 @@ export function renderPluginCard(
             style="border-color: color-mix(in srgb, ${esc(accent)} 35%, transparent); background: color-mix(in srgb, ${esc(accent)} 14%, transparent); color: ${esc(accent)}"
             aria-hidden="true"
         >
-            ${esc(String(plugin.glyph || plugin.name || '?').charAt(0).toUpperCase())}
-            ${iconUrl ? `<img class="absolute inset-0 size-full object-cover" src="${esc(iconUrl)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}
+            ${iconUrl
+                ? `<img class="absolute inset-0 size-full object-cover" src="${esc(iconUrl)}" alt="" loading="lazy" decoding="async" data-glyph="${glyph}" onerror="this.replaceWith(this.dataset.glyph)">`
+                : glyph}
         </span>
 
         <div class="card__title min-w-0 flex-1">

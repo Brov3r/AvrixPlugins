@@ -6,6 +6,12 @@ import { createTranslator } from './i18n';
 
 const t = createTranslator('en');
 
+const iconOf = (html: string): string => {
+    const match = html.match(/<span\s+class="card__icon[^>]*>([\s\S]*?)<\/span>/);
+
+    return match ? match[1].trim() : '';
+};
+
 const item: CatalogItem = {
     id: 'chatx',
     plugin: {
@@ -85,5 +91,32 @@ describe('renderPluginCard', () => {
         expect(text).toContain('chatx');
         expect(text).toContain('brov3r');
         expect(text).toContain('chat');
+    });
+
+    it('renders only an image with a hidden fallback glyph when the icon is a valid URL', () => {
+        const withIcon: CatalogItem = {
+            ...item,
+            plugin: { ...item.plugin, glyph: '<', icon: 'https://example.com/icon.png' }
+        };
+        const icon = iconOf(renderPluginCard(withIcon, 'en', 0, t));
+
+        expect(icon).toMatch(/^<img[^>]*>$/);
+        expect(icon).toContain('src="https://example.com/icon.png"');
+        expect(icon).toContain('data-glyph="&lt;"');
+    });
+
+    it('renders only the uppercase glyph when the icon URL is absent or invalid', () => {
+        const withoutGlyph: CatalogItem = {
+            ...item,
+            plugin: { ...item.plugin, name: 'zeta', glyph: '' }
+        };
+        const invalidIcon: CatalogItem = {
+            ...item,
+            plugin: { ...item.plugin, glyph: '<', icon: 'javascript:alert(1)' }
+        };
+
+        expect(iconOf(renderPluginCard(withoutGlyph, 'en', 0, t))).toBe('Z');
+        expect(iconOf(renderPluginCard(invalidIcon, 'en', 0, t))).toBe('&lt;');
+        expect(iconOf(renderPluginCard(item, 'en', 0, t))).toBe('C');
     });
 });
