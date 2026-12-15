@@ -263,7 +263,7 @@ final class Route {
         if (Math.abs(x - targetX) + Math.abs(y - targetY) != 1) {
             return false;
         }
-        if (check.canWalk(x, y, targetX, targetY, z)) {
+        if (check.canApproach(x, y, targetX, targetY, z)) {
             return true;
         }
         if (isExcludedPassage(x, y, targetX, targetY)) {

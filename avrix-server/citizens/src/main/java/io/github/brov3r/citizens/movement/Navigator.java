@@ -49,6 +49,7 @@ public final class Navigator {
     private float positionX;
     private float positionY;
     private boolean coming;
+    private Gait gaitOverride;
     private boolean replanned;
     private Route.DirectedEdge excludedPassage;
     private String blockedReason = "";
@@ -131,6 +132,87 @@ public final class Navigator {
     }
 
     /**
+     * Creates an autonomous approach navigator using an optional route gait override.
+     * <p>
+     * The override is used for movement speed and reported gait while the route is active and
+     * never changes the citizen gait. When the override is null, the citizen gait is used.
+     *
+     * @param citizen citizen whose current position and floor are used as the route start
+     * @param targetX x coordinate of the target tile to approach
+     * @param targetY y coordinate of the target tile to approach
+     * @param gait route gait override, or null to use the citizen gait
+     * @return navigator that will plan and follow the route when advanced
+     * @throws NullPointerException if citizen is null
+     */
+    public static Navigator autonomous(Citizen citizen, int targetX, int targetY, Gait gait) {
+        return autonomous(citizen, targetX, targetY, gait, WorldGrid.defaultCheck());
+    }
+
+    /**
+     * Creates an autonomous approach navigator using a route gait override and step predicate.
+     *
+     * @param citizen citizen whose current position and floor are used as the route start
+     * @param targetX x coordinate of the target tile to approach
+     * @param targetY y coordinate of the target tile to approach
+     * @param gait route gait override, or null to use the citizen gait
+     * @param check step traversability predicate
+     * @return navigator that will plan and follow the route when advanced
+     * @throws NullPointerException if citizen or check is null
+     */
+    static Navigator autonomous(Citizen citizen, int targetX, int targetY, Gait gait,
+                                WorldGrid.StepCheck check) {
+        Navigator navigator = come(citizen, targetX, targetY, check);
+        navigator.gaitOverride = gait;
+        return navigator;
+    }
+
+    /**
+     * Creates a specialized approach navigator that stops beside a target tile such as furniture.
+     * <p>
+     * Passages and climbing are disabled for the whole route. The optional gait override applies
+     * while the route is active and never changes the citizen gait.
+     *
+     * @param npc citizen whose current position and floor are used as the route start
+     * @param targetX x coordinate of the target tile to approach
+     * @param targetY y coordinate of the target tile to approach
+     * @param gait route gait override, or null to use the citizen gait
+     * @return approach navigator, or null when the citizen already stands on the target tile
+     * @throws NullPointerException if npc is null
+     */
+    public static Navigator approach(Citizen npc, int targetX, int targetY, Gait gait) {
+        return approach(npc, targetX, targetY, gait, WorldGrid.defaultCheck(), true);
+    }
+
+    /**
+     * Creates a specialized approach navigator using an explicit step predicate.
+     *
+     * @param npc citizen whose current position and floor are used as the route start
+     * @param targetX x coordinate of the target tile to approach
+     * @param targetY y coordinate of the target tile to approach
+     * @param gait route gait override, or null to use the citizen gait
+     * @param check step traversability predicate that supplies target approach access
+     * @return approach navigator, or null when the citizen already stands on the target tile
+     * @throws NullPointerException if npc or check is null
+     */
+    static Navigator approach(Citizen npc, int targetX, int targetY, Gait gait,
+                              WorldGrid.StepCheck check) {
+        return approach(npc, targetX, targetY, gait, check, false);
+    }
+
+    private static Navigator approach(Citizen npc, int targetX, int targetY, Gait gait,
+                                      WorldGrid.StepCheck check, boolean loadedTarget) {
+        Objects.requireNonNull(npc, "npc");
+        Objects.requireNonNull(check, "check");
+        if (tile(npc.x()) == targetX && tile(npc.y()) == targetY) {
+            return null;
+        }
+        WorldGrid.StepCheck routeCheck = new ApproachCheck(check, targetX, targetY, loadedTarget);
+        Navigator navigator = come(npc, targetX, targetY, routeCheck);
+        navigator.gaitOverride = gait;
+        return navigator;
+    }
+
+    /**
      * Creates a navigation toward a target tile using an explicit step predicate.
      *
      * @param citizen citizen whose current position and floor are used as the route start
@@ -180,8 +262,9 @@ public final class Navigator {
     /**
      * Resolves the gait for the current citizen state.
      * <p>
-     * Approaching navigation resolves against the distance to the target tile center; turning
-     * navigation resolves against zero distance.
+     * Approaching navigation resolves against the distance to the target tile center using the
+     * route gait override when present, or the citizen gait otherwise. Turning navigation and
+     * finished navigation resolve the base citizen gait against zero distance.
      *
      * @param current citizen state whose profile gait and position are used
      * @return resolved gait for this navigation
@@ -189,10 +272,11 @@ public final class Navigator {
      */
     public Gait gait(Citizen current) {
         Objects.requireNonNull(current, "current");
-        if (!coming) {
+        if (!coming || done()) {
             return current.gait().resolve(0f);
         }
-        return current.gait().resolve(distance(center(targetX) - current.x(), center(targetY) - current.y()));
+        Gait gait = gaitOverride == null ? current.gait() : gaitOverride;
+        return gait.resolve(distance(center(targetX) - current.x(), center(targetY) - current.y()));
     }
 
     /**
@@ -741,7 +825,7 @@ public final class Navigator {
         if (goal == null) {
             return true;
         }
-        if (check.canWalk(goal.x(), goal.y(), targetX, targetY, z)) {
+        if (check.canApproach(goal.x(), goal.y(), targetX, targetY, z)) {
             return true;
         }
         return finalDoorPassage(goal) != null;
@@ -758,7 +842,7 @@ public final class Navigator {
         if (check == null || goal == null) {
             return null;
         }
-        if (check.canWalk(goal.x(), goal.y(), targetX, targetY, z)) {
+        if (check.canApproach(goal.x(), goal.y(), targetX, targetY, z)) {
             return null;
         }
         if (isExcludedPassage(goal.x(), goal.y(), targetX, targetY)) {
@@ -791,7 +875,7 @@ public final class Navigator {
         }
         Route.Cell goal = finalCell();
         if (goal != null && check != null
-                && !check.canWalk(goal.x(), goal.y(), targetX, targetY, z)) {
+                && !check.canApproach(goal.x(), goal.y(), targetX, targetY, z)) {
             Passage door = finalDoorPassage(goal);
             if (door == null) {
                 return stopForReplan(current, x, y, angle);
@@ -1031,6 +1115,83 @@ public final class Navigator {
 
     private static float distance(float dx, float dy) {
         return (float) Math.sqrt(dx * dx + dy * dy);
+    }
+
+    private static final class ApproachCheck implements WorldGrid.StepCheck {
+        private final WorldGrid.StepCheck base;
+        private final int targetX;
+        private final int targetY;
+        private final boolean loadedTarget;
+
+        private ApproachCheck(WorldGrid.StepCheck base, int targetX, int targetY,
+                              boolean loadedTarget) {
+            this.base = base;
+            this.targetX = targetX;
+            this.targetY = targetY;
+            this.loadedTarget = loadedTarget;
+        }
+
+        /**
+         * Delegates cardinal step checks to the wrapped grid predicate.
+         *
+         * @param x source cell x coordinate
+         * @param y source cell y coordinate
+         * @param nx destination cell x coordinate
+         * @param ny destination cell y coordinate
+         * @param z vertical level shared by both cells
+         * @return true when the underlying cardinal step is allowed
+         */
+        @Override
+        public boolean canStep(int x, int y, int nx, int ny, int z) {
+            return base.canStep(x, y, nx, ny, z);
+        }
+
+        /**
+         * Delegates walking checks, including adjacent diagonals, to the wrapped predicate.
+         *
+         * @param x source cell x coordinate
+         * @param y source cell y coordinate
+         * @param nx destination cell x coordinate
+         * @param ny destination cell y coordinate
+         * @param z vertical level shared by both cells
+         * @return true when the underlying walking check is allowed
+         */
+        @Override
+        public boolean canWalk(int x, int y, int nx, int ny, int z) {
+            return base.canWalk(x, y, nx, ny, z);
+        }
+
+        /**
+         * Delegates traversal penalties to the wrapped grid predicate.
+         *
+         * @param x cell x coordinate
+         * @param y cell y coordinate
+         * @param z vertical level of the cell
+         * @return extra traversal cost supplied by the wrapped predicate
+         */
+        @Override
+        public int penalty(int x, int y, int z) {
+            return base.penalty(x, y, z);
+        }
+
+        /**
+         * Applies special target approach access while keeping other cells on walking rules.
+         *
+         * @param x source cell x coordinate
+         * @param y source cell y coordinate
+         * @param nx destination cell x coordinate
+         * @param ny destination cell y coordinate
+         * @param z vertical level shared by both cells
+         * @return true when the target can be approached or the non-target cell is walkable
+         */
+        @Override
+        public boolean canApproach(int x, int y, int nx, int ny, int z) {
+            if (nx == targetX && ny == targetY) {
+                return loadedTarget ? WorldGrid.approachable(x, y, nx, ny, z)
+                        : base.canApproach(x, y, nx, ny, z);
+            }
+            return base.canWalk(x, y, nx, ny, z);
+        }
     }
 
     private enum Mode {

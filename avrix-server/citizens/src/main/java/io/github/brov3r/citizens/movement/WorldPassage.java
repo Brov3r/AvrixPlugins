@@ -68,6 +68,25 @@ final class WorldPassage implements Passage {
      * @return fresh passage descriptor for the edge, or null when the edge is not a usable passage
      */
     static Passage lookup(int x, int y, int nx, int ny, int z) {
+        return lookup(x, y, nx, ny, z, false);
+    }
+
+    /**
+     * Looks up an ordinary door on a cardinal edge regardless of its open or closed state.
+     *
+     * @param x source cell x coordinate
+     * @param y source cell y coordinate
+     * @param nx destination cell x coordinate
+     * @param ny destination cell y coordinate
+     * @param z vertical level shared by both cells
+     * @return door passage descriptor, or null when the edge has no ordinary door
+     */
+    static WorldPassage lookupDoor(int x, int y, int nx, int ny, int z) {
+        return lookup(x, y, nx, ny, z, true);
+    }
+
+    private static WorldPassage lookup(int x, int y, int nx, int ny, int z,
+                                       boolean doorsOnly) {
         int dx = nx - x;
         int dy = ny - y;
         if (Math.abs(dx) + Math.abs(dy) != 1) {
@@ -95,11 +114,14 @@ final class WorldPassage implements Passage {
         }
         if (candidate instanceof IsoDoor) {
             IsoDoor candidateDoor = (IsoDoor) candidate;
-            if (!doorValid(candidateDoor, current, northSide, false)
-                    || !doorAccessAllowed(from, candidateDoor, current)) {
+            if (!doorsOnly && (!doorValid(candidateDoor, current, northSide, false)
+                    || !doorAccessAllowed(from, candidateDoor, current))) {
                 return null;
             }
         } else {
+            if (doorsOnly) {
+                return null;
+            }
             IsoWindow candidateWindow = (IsoWindow) candidate;
             if (!windowValid(candidateWindow, current, northSide)
                     || !windowAccessAllowed(from, candidateWindow)) {
@@ -110,6 +132,24 @@ final class WorldPassage implements Passage {
             }
         }
         return new WorldPassage(x, y, nx, ny, z, northSide, owner, candidate);
+    }
+
+    /**
+     * Opens or closes the bound door after the same access, occupancy and attachment validation
+     * used by navigator passages.
+     *
+     * @param actor character toggling the door, must not be null
+     * @param open true to open the door, false to close it
+     * @return true when the door is in the requested state after validation
+     */
+    boolean interactDoor(IsoPlayer actor, boolean open) {
+        if (door == null) {
+            return false;
+        }
+        if (open) {
+            return openDoor(actor);
+        }
+        return closeDoor(actor);
     }
 
     /**
@@ -299,23 +339,25 @@ final class WorldPassage implements Passage {
         return false;
     }
 
-    private void closeDoor(IsoPlayer actor) {
+    private boolean closeDoor(IsoPlayer actor) {
         if (!doorActorUsable(actor)) {
-            return;
+            return false;
         }
         Current current = current();
         if (current == null) {
-            return;
+            return false;
         }
-        if (!doorValid(door, current, north, true)
+        if (!doorAccessAllowed(actor.getCurrentSquare(), door, current)
+                || !doorValid(door, current, north, true)
                 || !edgeClear(current, door, north)
                 || !WorldGrid.canStep(x, y, nx, ny, z)) {
-            return;
+            return false;
         }
         if (hasOtherCharacter(current.from, actor) || hasOtherCharacter(current.to, actor)) {
-            return;
+            return false;
         }
         door.ToggleDoor(actor);
+        return !door.isOpen();
     }
 
     private void closeWindow(IsoPlayer actor) {

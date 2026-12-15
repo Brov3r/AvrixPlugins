@@ -102,6 +102,22 @@ final class WorldGrid {
                     && canStep(x, y, x, ny, z)
                     && canStep(x, ny, nx, ny, z);
         }
+
+        /**
+         * Checks whether a cell can finish an approach toward the destination cell.
+         * <p>
+         * The default implementation delegates to {@link #canWalk(int, int, int, int, int)}.
+         *
+         * @param x source cell x coordinate
+         * @param y source cell y coordinate
+         * @param nx destination cell x coordinate
+         * @param ny destination cell y coordinate
+         * @param z vertical level shared by both cells
+         * @return true when the approach edge is allowed
+         */
+        default boolean canApproach(int x, int y, int nx, int ny, int z) {
+            return canWalk(x, y, nx, ny, z);
+        }
     }
 
     /**
@@ -225,6 +241,47 @@ final class WorldGrid {
         return square.hasBush()
                 || "HedgeLow".equalsIgnoreCase(movement)
                 || "HedgeHigh".equalsIgnoreCase(movement);
+    }
+
+    /**
+     * Checks whether a loaded walkable square can finish an approach toward an adjacent target.
+     * <p>
+     * The source square must be walkable on the target floor and the target square must be loaded,
+     * which permits solid furniture targets. The source must be able to reach the target and the
+     * shared edge must not contain a wall, opening, window frame, hoppable edge, or fence.
+     *
+     * @param x source cell x coordinate
+     * @param y source cell y coordinate
+     * @param nx target cell x coordinate
+     * @param ny target cell y coordinate
+     * @param z vertical level shared by both cells
+     * @return true when the target is loaded and reachable from the adjacent source cell
+     */
+    static boolean approachable(int x, int y, int nx, int ny, int z) {
+        int dx = nx - x;
+        int dy = ny - y;
+        if (Math.abs(dx) + Math.abs(dy) != 1) {
+            return false;
+        }
+        ServerMap map = ServerMap.instance;
+        if (map == null) {
+            return false;
+        }
+        IsoGridSquare from = map.getGridSquare(x, y, z);
+        IsoGridSquare to = map.getGridSquare(nx, ny, z);
+        if (!walkable(from) || to == null || from.z != z || to.z != z) {
+            return false;
+        }
+        if (!from.canReachTo(to)
+                || from.isSomethingTo(to)
+                || from.getDoorTo(to) != null
+                || from.getWindowTo(to) != null
+                || from.getWindowFrameTo(to) != null
+                || from.isHoppableTo(to)) {
+            return false;
+        }
+        IsoGridSquare owner = usesSourceSquare(dx, dy) ? from : to;
+        return !hasFenceFlags(owner, isNorthSide(dx, dy));
     }
 
     /**

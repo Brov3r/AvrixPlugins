@@ -334,6 +334,55 @@ class NavigatorTest {
         assertNull(Navigator.spawn(origin, candidate -> true, (x, y, nx, ny, z) -> false));
     }
 
+    @Test
+    void autonomousRouteUsesOverrideGaitForSpeedAndWireWithoutChangingCitizenGait() {
+        WorldGrid.StepCheck open = (x, y, nx, ny, z) -> true;
+        Citizen start = citizen(0.5f, 0.5f, 0f).withGait(Gait.WALK);
+        Navigator navigator = Navigator.autonomous(start, 2, 0, Gait.RUN, open);
+        Navigator manual = Navigator.come(start, 2, 0, open);
+
+        assertEquals(Gait.RUN, navigator.gait(start));
+        assertEquals(Gait.WALK, manual.gait(start));
+        Citizen moved = navigator.advance(start, 0.1f);
+        Citizen manualMoved = manual.advance(start, 0.1f);
+        assertEquals(Gait.RUN.speed() * 0.1f, moved.x() - start.x(), TOLERANCE);
+        assertEquals(Gait.WALK.speed() * 0.1f, manualMoved.x() - start.x(), TOLERANCE);
+        assertTrue(moved.x() > manualMoved.x());
+        assertEquals(Gait.WALK, moved.gait());
+        assertEquals(Gait.WALK, manualMoved.gait());
+        assertEquals(Gait.RUN, navigator.gait(moved));
+        assertEquals(Gait.WALK, manual.gait(manualMoved));
+
+        Citizen current = moved;
+        for (int i = 0; i < 200 && !navigator.done(); i++) {
+            Gait beforeGait = navigator.gait(current);
+            assertEquals(Gait.RUN, beforeGait);
+            Citizen before = current;
+            current = navigator.advance(current, 0.1f);
+            float step = distance(before.x(), before.y(), current.x(), current.y());
+            assertTrue(step <= beforeGait.speed() * 0.1f + TOLERANCE);
+            assertEquals(Gait.WALK, current.gait());
+        }
+
+        assertTrue(navigator.done());
+        assertFalse(navigator.blocked());
+        assertEquals(Gait.WALK, navigator.gait(current));
+        assertEquals(1.5f, current.x(), TOLERANCE);
+        assertEquals(0.5f, current.y(), TOLERANCE);
+    }
+
+    @Test
+    void manualRouteRetainsCitizenGait() {
+        Citizen start = citizen(0.5f, 0.5f, 0f).withGait(Gait.SNEAK);
+        Navigator navigator = Navigator.come(start, 2, 0, (x, y, nx, ny, z) -> true);
+
+        assertEquals(Gait.SNEAK, navigator.gait(start));
+        Citizen moved = navigator.advance(start, 0.1f);
+        assertEquals(Gait.SNEAK.speed() * 0.1f, moved.x() - start.x(), TOLERANCE);
+        assertEquals(Gait.SNEAK, moved.gait());
+        assertEquals(Gait.SNEAK, navigator.gait(moved));
+    }
+
     private static Citizen citizen(float x, float y, float angle) {
         return citizen(x, y, 0, angle);
     }
