@@ -58,9 +58,11 @@ public final class Main implements Plugin {
             scheduler.runRepeatingOnTick(data, Duration.ofSeconds(1), Duration.ofSeconds(1),
                     () -> advertisementScheduler.onTick(0L));
         }
-        LOGGER.info("RichMessages initialized: join={}, leave={}, death={}, kill={}, motd={}, advertisements={}",
+        LOGGER.info("RichMessages initialized: join={}, leave={}, death={}, kill={}, motd={}, advertisements={}, "
+                        + "kick={}, ban={}",
                 values.join().enabled(), values.leave().enabled(), values.death().enabled(), values.kill().enabled(),
-                values.motd().enabled(), values.advertisements().enabled());
+                values.motd().enabled(), values.advertisements().enabled(), values.kick().enabled(),
+                values.ban().enabled());
     }
 
     /**

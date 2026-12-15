@@ -234,6 +234,77 @@ class MessageServiceTest {
         assertThat(MessageDispatcher.recipientsExcept(null, alice)).isEmpty();
     }
 
+    @Test
+    void enabledModerationSectionsSelectDistinctKeysAndSanitizedTemplatesEvenWhenLeaveIsDisabled() {
+        MessageTemplate kickTemplate = new MessageTemplate("Kicked <PLAYER>", "");
+        MessageTemplate blankTemplate = new MessageTemplate("   ", "");
+        MessageTemplate overrideTemplate = new MessageTemplate("VIP kicked <PLAYER>", "");
+        MessageTemplate banTemplate = new MessageTemplate("Banned <PLAYER>", "");
+        MessageSection kick = new MessageSection(true, List.of(kickTemplate, blankTemplate),
+                List.of(new MessageOverride(List.of("vip"), List.of(),
+                        List.of(blankTemplate, overrideTemplate))));
+        MessageSection ban = new MessageSection(true, List.of(banTemplate));
+        MessageSection leave = new MessageSection(false, List.of(new MessageTemplate("Left <PLAYER>", "")));
+        MessageService service = new MessageService(
+                new RichMessagesConfig(null, null, leave, null, null, null, null, kick, ban),
+                new VariantSelector()
+        );
+
+        MessageService.DisconnectMessage kickMessage = service.disconnectMessage(DisconnectTracker.Cause.KICK);
+        MessageService.DisconnectMessage banMessage = service.disconnectMessage(DisconnectTracker.Cause.BAN);
+
+        assertThat(kickMessage.key()).isEqualTo("kick");
+        assertThat(kickMessage.section().enabled()).isTrue();
+        assertThat(kickMessage.section().messages()).containsExactly(kickTemplate);
+        assertThat(kickMessage.section().overrides()).hasSize(1);
+        assertThat(kickMessage.section().overrides().get(0).messages()).containsExactly(overrideTemplate);
+        assertThat(banMessage.key()).isEqualTo("ban");
+        assertThat(banMessage.section().enabled()).isTrue();
+        assertThat(banMessage.section().messages()).containsExactly(banTemplate);
+        assertThat(kickMessage.key()).isNotEqualTo(banMessage.key());
+    }
+
+    @Test
+    void normalLeaveAndDisabledModerationSectionsFallBackToConfiguredLeave() {
+        MessageTemplate leaveTemplate = new MessageTemplate("Left <PLAYER>", "");
+        MessageSection leave = new MessageSection(true, List.of(leaveTemplate));
+        MessageSection kick = new MessageSection(false, List.of(new MessageTemplate("Kicked <PLAYER>", "")));
+        MessageSection ban = new MessageSection(false, List.of(new MessageTemplate("Banned <PLAYER>", "")));
+        MessageService service = new MessageService(
+                new RichMessagesConfig(null, null, leave, null, null, null, null, kick, ban),
+                new VariantSelector()
+        );
+
+        for (DisconnectTracker.Cause cause : List.of(
+                DisconnectTracker.Cause.LEAVE,
+                DisconnectTracker.Cause.KICK,
+                DisconnectTracker.Cause.BAN)) {
+            MessageService.DisconnectMessage message = service.disconnectMessage(cause);
+
+            assertThat(message.key()).isEqualTo("leave");
+            assertThat(message.section().enabled()).isTrue();
+            assertThat(message.section().messages()).containsExactly(leaveTemplate);
+        }
+    }
+
+    @Test
+    void legacyConfigWithoutModerationSectionsFallsBackToConfiguredLeave() {
+        MessageTemplate leaveTemplate = new MessageTemplate("Left <PLAYER>", "");
+        MessageSection leave = new MessageSection(true, List.of(leaveTemplate));
+        MessageService service = new MessageService(
+                new RichMessagesConfig(null, null, leave, null, null, null, null),
+                new VariantSelector()
+        );
+
+        MessageService.DisconnectMessage kickMessage = service.disconnectMessage(DisconnectTracker.Cause.KICK);
+        MessageService.DisconnectMessage banMessage = service.disconnectMessage(DisconnectTracker.Cause.BAN);
+
+        assertThat(kickMessage.key()).isEqualTo("leave");
+        assertThat(kickMessage.section().messages()).containsExactly(leaveTemplate);
+        assertThat(banMessage.key()).isEqualTo("leave");
+        assertThat(banMessage.section().messages()).containsExactly(leaveTemplate);
+    }
+
     private static MessageService service(MotdSettings motd) {
         return new MessageService(config(motd), new VariantSelector());
     }

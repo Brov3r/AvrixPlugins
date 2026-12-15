@@ -248,6 +248,60 @@ class RichMessagesConfigTest {
         assertThat(config.advertisements().initialDelaySeconds()).isEqualTo(25);
     }
 
+    @Test
+    void loadsBundledKickAndBanSectionsWithPlayerPlaceholder() throws IOException {
+        Path file = copyBundledConfig();
+
+        RichMessagesConfig config = new Config<>(file, RichMessagesConfig.class).load().get();
+
+        assertThat(config.kick().enabled()).isTrue();
+        assertThat(config.kick().messages()).hasSize(1);
+        assertThat(config.kick().overrides()).isEmpty();
+        assertThat(config.kick().messages().getFirst().text().replaceAll("<COLOR:[^>]*>|</COLOR>", ""))
+                .isEqualTo("[KICK] <PLAYER> was kicked from the server.");
+        assertThat(config.ban().enabled()).isTrue();
+        assertThat(config.ban().messages()).hasSize(1);
+        assertThat(config.ban().overrides()).isEmpty();
+        assertThat(config.ban().messages().getFirst().text().replaceAll("<COLOR:[^>]*>|</COLOR>", ""))
+                .isEqualTo("[BAN] <PLAYER> was banned from the server.");
+    }
+
+    @Test
+    void loadsLeaveOnlyConfigurationWithoutKickAndBan() throws IOException {
+        Path file = tempDirectory.resolve("leave-only.yml");
+        Files.writeString(file, """
+                leave:
+                  enabled: true
+                  messages:
+                    - text: "leave <PLAYER>"
+                """);
+        byte[] originalBytes = Files.readAllBytes(file);
+
+        RichMessagesConfig config = new Config<>(file, RichMessagesConfig.class).load().get();
+
+        assertThat(config.leave().enabled()).isTrue();
+        assertThat(config.leave().messages()).extracting(MessageTemplate::text)
+                .containsExactly("leave <PLAYER>");
+        assertThat(config.kick().enabled()).isFalse();
+        assertThat(config.kick().messages()).isEmpty();
+        assertThat(config.ban().enabled()).isFalse();
+        assertThat(config.ban().messages()).isEmpty();
+        assertThat(Files.readAllBytes(file)).isEqualTo(originalBytes);
+    }
+
+    @Test
+    void legacyConstructorCreatesDisabledKickAndBanSections() {
+        MessageSection leave = new MessageSection(true, List.of(new MessageTemplate("leave <PLAYER>", "")));
+
+        RichMessagesConfig config = new RichMessagesConfig(null, null, leave, null, null, null, null);
+
+        assertThat(config.leave()).isEqualTo(leave);
+        assertThat(config.kick().enabled()).isFalse();
+        assertThat(config.kick().messages()).isEmpty();
+        assertThat(config.ban().enabled()).isFalse();
+        assertThat(config.ban().messages()).isEmpty();
+    }
+
     private Path copyBundledConfig() throws IOException {
         Path file = tempDirectory.resolve("config.yml");
         try (InputStream input = getClass().getResourceAsStream("/config.yml")) {

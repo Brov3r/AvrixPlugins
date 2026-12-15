@@ -1,6 +1,7 @@
 package io.github.brov3r.richmessages.message;
 
 import com.avrix.api.utils.ChatMessageUtils;
+import io.github.brov3r.richmessages.config.MessageSection;
 import io.github.brov3r.richmessages.config.MessageTemplate;
 import io.github.brov3r.richmessages.config.RichMessagesConfig;
 import io.github.brov3r.richmessages.text.VariantSelector;
@@ -9,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
+import zombie.core.raknet.UdpConnection;
 import zombie.inventory.types.HandWeapon;
 
 import java.util.List;
@@ -29,6 +31,7 @@ public final class MessageService {
     private final MessageContextFactory contextFactory;
     private final MessageDispatcher dispatcher;
     private final DamageTracker<IsoGameCharacter, IsoGameCharacter> recentDamage = new DamageTracker<>();
+    private final DisconnectTracker<IsoPlayer> disconnects = new DisconnectTracker<>();
     private MessageTemplate pendingAdvertisement;
 
     /**
@@ -111,7 +114,20 @@ public final class MessageService {
     }
 
     /**
-     * Sends a leave message for a disconnecting player.
+     * Records a forced removal for the players carried by the closing connection.
+     *
+     * @param connection  connection being forcibly closed
+     * @param description server-supplied reason for the forced removal
+     */
+    void recordDisconnect(UdpConnection connection, String description) {
+        disconnects.record(connection.players, connection.usernames, description);
+    }
+
+    /**
+     * Sends one leave, kick, or ban message for a disconnecting player.
+     * <p>
+     * A recorded forced removal selects the matching enabled moderation section; every other
+     * disconnection, including disabled or missing moderation sections, uses the leave section.
      *
      * @param player disconnecting player
      */
@@ -122,7 +138,34 @@ public final class MessageService {
 
         recentDamage.clear(player);
         Map<String, String> context = contextFactory.leaveContext(player);
-        dispatcher.sendBroadcastExcept("leave", config.leave(), context, player);
+        DisconnectTracker.Cause cause = disconnects.consume(player);
+        DisconnectMessage message = disconnectMessage(cause);
+        dispatcher.sendBroadcastExcept(message.key(), message.section(), context, player);
+    }
+
+    /**
+     * Selects the announcement section for a disconnect cause.
+     *
+     * @param cause classified disconnect cause
+     * @return enabled kick or ban section for a recorded forced removal, or the leave section otherwise
+     */
+    DisconnectMessage disconnectMessage(DisconnectTracker.Cause cause) {
+        if (cause == DisconnectTracker.Cause.KICK && config.kick().enabled()) {
+            return new DisconnectMessage("kick", config.kick());
+        }
+        if (cause == DisconnectTracker.Cause.BAN && config.ban().enabled()) {
+            return new DisconnectMessage("ban", config.ban());
+        }
+        return new DisconnectMessage("leave", config.leave());
+    }
+
+    /**
+     * Selected announcement key and section for one disconnected player.
+     *
+     * @param key     selection scope and diagnostic label
+     * @param section configured message section to render
+     */
+    record DisconnectMessage(String key, MessageSection section) {
     }
 
     /**

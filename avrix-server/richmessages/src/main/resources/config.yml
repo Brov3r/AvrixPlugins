@@ -18,8 +18,8 @@
 #      with a warning in the server log.
 #
 #  Placeholder glossary:
-#    <PLAYER>    affected player: joining/leaving, MOTD recipient, killer
-#                for kill, or victim for death
+#    <PLAYER>    affected player: joining/leaving/kicked/banned, MOTD
+#                recipient, killer for kill, or victim for death
 #    <ROLE>      affected player's role, or Unknown when unassigned
 #    <PING>      affected player's ping in milliseconds, or Unknown when
 #                unavailable
@@ -51,7 +51,8 @@
 #
 #  Role and player overrides:
 #    Overrides are matched per section: the joining or leaving player for
-#    join/leave, the recipient for motd, the killer for kill, and the victim
+#    join/leave, the kicked player for kick, the banned player for ban, the
+#    recipient for motd, the killer for kill, and the victim
 #    for death. Player matches win over role matches. Players may be listed
 #    by username or SteamID64. Blank selectors and blank templates are
 #    removed with a warning.
@@ -140,6 +141,30 @@ leave:
     - text: "<COLOR:#FF7777>[-]</COLOR> Radio contact with <COLOR:#FFB347><PLAYER></COLOR> has been lost."
     - text: "<COLOR:#FF7777>[-]</COLOR> <COLOR:#FFB347><PLAYER></COLOR> survived another day... probably."
     - text: "<COLOR:#FF7777>[-]</COLOR> <COLOR:#FFB347><PLAYER></COLOR> has left the quarantine zone. (<COLOR:#55DDCC><ONLINE></COLOR>/<COLOR:#55DDCC><MAXPLAYERS></COLOR> <COLOR:#999999>online</COLOR>)"
+
+# ============================================================================
+#  Kick and ban messages
+# ============================================================================
+#  Available placeholders: <PLAYER>, <ROLE>, <PING>, <STEAMID>,
+#  <SERVERNAME>, <ONLINE>, <MAXPLAYERS>, <DATE>, <TIME> - identical to leave.
+#  Overrides are matched against the kicked or banned player, the same way
+#  as leave. The kicked or banned player is excluded from delivery, as with
+#  leave.
+#  These sections replace leave messages only for disconnects detected while
+#  the player is still online, regardless of the source: a server command,
+#  an admin panel, the Avrix API, or an automatic ban. No kick or ban reason
+#  is included.
+#  When the matching section is disabled or omitted, or the shared connection
+#  is ambiguous, leave messages are used instead.
+kick:
+  enabled: true
+  messages:
+    - text: "<COLOR:#FF9933>[KICK]</COLOR> <COLOR:#FFB347><PLAYER></COLOR> was kicked from the server."
+
+ban:
+  enabled: true
+  messages:
+    - text: "<COLOR:#FF5555>[BAN]</COLOR> <COLOR:#FFB347><PLAYER></COLOR> was banned from the server."
 
 # ============================================================================
 #  Death messages

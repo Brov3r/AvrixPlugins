@@ -94,7 +94,9 @@ final class MessageValidator {
                 normalizeDeath(config.death()),
                 normalizeSection("kill", config.kill()),
                 normalizeMotd(config.motd()),
-                normalizeAdvertisements(config.advertisements())
+                normalizeAdvertisements(config.advertisements()),
+                normalizeSection("kick", config.kick()),
+                normalizeSection("ban", config.ban())
         );
 
         warnMotdOverrideOnly(normalized.motd());

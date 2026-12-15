@@ -4,6 +4,7 @@ import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.SubscribeEvent;
 import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
+import zombie.core.raknet.UdpConnection;
 import zombie.inventory.types.HandWeapon;
 
 /**
@@ -39,6 +40,23 @@ public final class PlayerActivityListener {
     @SubscribeEvent(AvrixEvents.PLAYER_DISCONNECT)
     public void onPlayerDisconnected(IsoPlayer player) {
         messages.handleDisconnected(player);
+    }
+
+    /**
+     * Records a forced removal published before the connection is cleaned up.
+     * <p>
+     * The event fires while the connection still carries its players and usernames, so
+     * recording it here lets the later disconnect event classify the departure as a kick
+     * or ban instead of an ordinary leave.
+     *
+     * @param connection  connection being forcibly closed, or {@code null}
+     * @param description server-supplied reason for the forced removal
+     */
+    @SubscribeEvent("RichMessages_ForceDisconnect")
+    void onForceDisconnect(UdpConnection connection, String description) {
+        if (connection != null) {
+            messages.recordDisconnect(connection, description);
+        }
     }
 
     /**

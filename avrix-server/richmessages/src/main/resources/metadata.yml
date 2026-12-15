@@ -1,7 +1,7 @@
 schema: 2
 name: "RichMessages"
 id: "richmessages"
-description: "Custom join, leave, death, kill, MOTD and advertisement chat messages with per-message colors."
+description: "Custom join, leave, death, kill, kick, ban, MOTD and advertisement chat messages with per-message colors."
 version: "%VERSION%"
 environment: "server"
 authors:
@@ -19,3 +19,4 @@ entrypoints:
 mixins:
   server:
     - "io.github.brov3r.richmessages.mixins.ServerOptionsMixin"
+    - "io.github.brov3r.richmessages.mixins.UdpConnectionMixin"
