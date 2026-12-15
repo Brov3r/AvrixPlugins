@@ -93,6 +93,7 @@ const categoryBadges = categoriesOf(plugin)
         icon: definition!.icon
     }));
 const iconUrl = /^https?:\/\//i.test(plugin.icon ?? '') ? plugin.icon : null;
+const glyph = String(plugin.glyph || plugin.name || '?').charAt(0).toUpperCase();
 
 const markdownBase = repository ? `${repoUrl(repository)}/blob/HEAD/` : '';
 const readmePath = plugin.readmePath?.replace(/\\/g, '/').replace(/^\/+/, '');
@@ -224,16 +225,16 @@ const jsonLd = [
                     style={`border-color: color-mix(in srgb, ${accent} 35%, transparent); background: color-mix(in srgb, ${accent} 14%, transparent); color: ${accent}`}
                     aria-hidden="true"
                 >
-                    {String(plugin.glyph || plugin.name || '?').charAt(0).toUpperCase()}
-                    {iconUrl && (
+                    {iconUrl ? (
                         <img
                             src={iconUrl}
                             alt=""
                             loading="eager"
                             decoding="async"
-                            onerror="this.remove()"
+                            data-glyph={glyph}
+                            onerror="this.replaceWith(this.dataset.glyph)"
                         />
-                    )}
+                    ) : glyph}
                 </span>
 
                 <div class="detail-identity-main">
