@@ -15,13 +15,16 @@ import zombie.pathfind.PathFindBehavior2;
 import zombie.popman.NetworkZombieManager;
 
 /**
- * One-shot vanilla packet recovery for an idle free zombie whose owner missed a pursuit state.
+ * One-shot vanilla packet recovery for missed pursuit and stationary post-attack states.
  */
 final class ZombiePursuit {
 
     private static final byte PURSUIT_UPDATE_FLAGS = (byte) (ZombiePacket.UpdateFlags.TARGET
             | ZombiePacket.UpdateFlags.PATHFINDING | ZombiePacket.UpdateFlags.MOVING);
     private static final short NEUTRAL_SPEED_MOD = 1;
+    private static final byte LUNGE = 5;
+    private static final byte LUNGE_HALF = 6;
+    private static final byte WALK_TOWARD = 7;
 
     static final int MAX_AUTH_IDS = 512;
     static final int MAX_REMOTE_UPDATE_AGE = 2000;
@@ -37,18 +40,19 @@ final class ZombiePursuit {
     }
 
     /**
-     * Restores pursuit for one recently observed stationary idle zombie owned by the connection.
+     * Restores pursuit for one recently observed stationary zombie owned by the connection.
      *
      * <p>The recovery sends the ownership list without the zombie, then one reliable synchronized
      * snapshot, and always restores the exact original ownership list in a finally block. Server
      * ownership, game state and the zombie packet cache are never modified.
      *
      * @param owner fully connected existing owner of the zombie
-     * @param zombie idle free zombie whose cached packet belongs to the current owner
+     * @param zombie stationary zombie whose cached packet belongs to the current owner
      * @param player player whose online id becomes the pursuit target
+     * @param afterAttack whether matching owner samples confirmed a stalled attack
      * @return true only when the synchronization snapshot and restored ownership list were sent
      */
-    static boolean restore(UdpConnection owner, IsoZombie zombie, IsoPlayer player) {
+    static boolean restore(UdpConnection owner, IsoZombie zombie, IsoPlayer player, boolean afterAttack) {
         if (owner == null || !owner.isFullyConnected() || zombie == null || player == null) {
             return false;
         }
@@ -60,18 +64,27 @@ final class ZombiePursuit {
             return false;
         }
         short playerId = player.getOnlineID();
-        if (playerId < 0) {
+        if (playerId < 0 || !Float.isFinite(player.getX()) || !Float.isFinite(player.getY())) {
             return false;
         }
-        if (!zombie.isAlive() || zombie.getTarget() != null) {
+        if (!zombie.isAlive() || (zombie.getTarget() != null && zombie.getTarget() != player)) {
             return false;
         }
         ZombiePacket source = zombie.zombiePacket;
         if (source == null) {
             return false;
         }
+        if (afterAttack && (source.target != playerId || !postAttackState(source.realState))) {
+            return false;
+        }
+        // A lunge predicts the target position even when successive actual positions are unchanged.
+        byte prediction = source.predictionType;
+        if (afterAttack && source.realState == NetworkVariables.ZombieState.Lunge
+                && (prediction == LUNGE || prediction == LUNGE_HALF)) {
+            prediction = 0;
+        }
         if (!isRecentStationaryObservation(source.id, zombieId, source.health,
-                source.predictionType, zombie.lastRemoteUpdate,
+                prediction, zombie.lastRemoteUpdate,
                 source.realX, source.realY, source.realZ,
                 zombie.getX(), zombie.getY(), zombie.getZ())) {
             return false;
@@ -79,8 +92,8 @@ final class ZombiePursuit {
         if (!targetAllowsRestore(source.target, playerId)) {
             return false;
         }
-        if (zombie.realState != NetworkVariables.ZombieState.Idle
-                || source.realState != NetworkVariables.ZombieState.Idle) {
+        if (zombie.realState != source.realState
+                || (!afterAttack && source.realState != NetworkVariables.ZombieState.Idle)) {
             return false;
         }
         if (isGrappling(zombie, source)) {
@@ -98,6 +111,7 @@ final class ZombiePursuit {
         ZombieListPacket reduced = new ZombieListPacket();
         reduced.zombiesAuth.addAll(excludeZombie(original.zombiesAuth, zombieId));
         ZombiePacket snapshot = prepareSnapshot(source, playerId);
+        guidePursuit(snapshot, player.getX(), player.getY(), afterAttack);
         snapshot.pfb.target.set(player);
         try {
             sendOrdered(owner, PacketTypes.PacketType.ZombieList, reduced::write);
@@ -205,6 +219,29 @@ final class ZombiePursuit {
         snapshot.pfb.goal = PathFindBehavior2.Goal.Character;
         snapshot.update = (byte) (snapshot.update | PURSUIT_UPDATE_FLAGS);
         return snapshot;
+    }
+
+    static boolean postAttackState(NetworkVariables.ZombieState state) {
+        return state == NetworkVariables.ZombieState.Attack
+                || state == NetworkVariables.ZombieState.Lunge
+                || state == NetworkVariables.ZombieState.Idle;
+    }
+
+    static void guidePursuit(ZombiePacket snapshot, float targetX, float targetY, boolean afterAttack) {
+        // A target alone can leave a stationary owner in Idle. Let vanilla handle close bites.
+        if (afterAttack || !ZombieEncounterRules.withinAttackRange(
+                snapshot.realX, snapshot.realY, targetX, targetY, false)) {
+            resumeWalking(snapshot, targetX, targetY);
+        }
+    }
+
+    static void resumeWalking(ZombiePacket snapshot, float targetX, float targetY) {
+        snapshot.realState = NetworkVariables.ZombieState.WalkToward;
+        snapshot.update |= ZombiePacket.UpdateFlags.STATE;
+        snapshot.x = targetX;
+        snapshot.y = targetY;
+        snapshot.z = snapshot.realZ;
+        snapshot.predictionType = WALK_TOWARD;
     }
 
     private static boolean samePosition(float packetCoordinate, float actualCoordinate) {

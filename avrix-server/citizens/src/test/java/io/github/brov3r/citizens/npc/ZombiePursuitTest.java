@@ -15,6 +15,50 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ZombiePursuitTest {
 
     @Test
+    void idleRecoveryGuidesDistantZombieButLeavesBiteRangeToOwner() {
+        ZombiePacket source = new ZombiePacket();
+        source.realState = NetworkVariables.ZombieState.Idle;
+        source.realX = 12f;
+        source.realY = 8f;
+        ZombiePacket near = ZombiePursuit.prepareSnapshot(source, (short) 4);
+        ZombiePursuit.guidePursuit(near, 12.5f, 8f, false);
+        assertEquals(NetworkVariables.ZombieState.Idle, near.realState);
+        assertEquals(0, near.predictionType);
+
+        ZombiePacket distant = ZombiePursuit.prepareSnapshot(source, (short) 4);
+        ZombiePursuit.guidePursuit(distant, 14f, 9f, false);
+        assertEquals(NetworkVariables.ZombieState.WalkToward, distant.realState);
+        assertTrue((distant.update & ZombiePacket.UpdateFlags.STATE) != 0);
+        assertEquals(7, distant.predictionType);
+        assertEquals(14f, distant.x);
+        assertEquals(9f, distant.y);
+        assertEquals(12f, distant.realX);
+        assertEquals(8f, distant.realY);
+    }
+
+    @Test
+    void recoveredAttackWalksTowardNewPositionWithoutMovingZombieOrEditingOwnerPacket() {
+        ZombiePacket source = new ZombiePacket();
+        source.realState = NetworkVariables.ZombieState.Attack;
+        source.update = ZombiePacket.UpdateFlags.STATE;
+        source.realX = 12.5f;
+        source.realY = 8.5f;
+        source.health = 750;
+        ZombiePacket resumed = ZombiePursuit.prepareSnapshot(source, (short) 12);
+        ZombiePursuit.resumeWalking(resumed, 15f, 9f);
+        assertEquals(NetworkVariables.ZombieState.WalkToward, resumed.realState);
+        assertEquals(7, resumed.predictionType);
+        assertEquals(15f, resumed.x);
+        assertEquals(9f, resumed.y);
+        assertEquals(12.5f, resumed.realX);
+        assertEquals(8.5f, resumed.realY);
+        assertEquals(750, resumed.health);
+        assertEquals(12, resumed.target);
+        assertEquals(NetworkVariables.ZombieState.Attack, source.realState);
+        assertEquals(0, source.predictionType);
+    }
+
+    @Test
     void authListRequiresContainmentAndLengthCap() {
         List<Short> ids = List.of((short) 5, (short) -2, (short) 7);
 

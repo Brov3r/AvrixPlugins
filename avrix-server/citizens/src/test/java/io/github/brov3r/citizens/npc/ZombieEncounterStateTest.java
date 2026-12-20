@@ -1,5 +1,6 @@
 package io.github.brov3r.citizens.npc;
 
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,43 @@ class ZombieEncounterStateTest {
     void resetHelpers() {
         ZombieFastSync.clear();
         ZombieAttackEpisodes.clear();
+    }
+
+    @Test
+    void stalledAttackRequiresFreshOwnerEvidenceAndSeparationFromOriginalVictim() {
+        UUID id = new UUID(0, 1);
+        Citizen near = new Citizen(id, "Victor", false, List.of(), "", 10.5f, 10.5f, 0, 0f);
+        Citizen away = near.at(13f, 10f, 0, 0f);
+        short target = 42;
+        ZombieEncounters.AttackRecord attack = new ZombieEncounters.AttackRecord(
+                7, 8L, id, target, 10f, 10f, 1_000L);
+        NetworkVariables.ZombieState lunge = NetworkVariables.ZombieState.Lunge;
+        assertFalse(attack.stalled(7, 8L, away, target, NetworkVariables.ZombieState.Attack, 2_000L));
+        attack.observe(7, 8L, id, target, lunge, 10.01f, 10f, 1_500L);
+        assertFalse(attack.stalled(7, 8L, away, target, lunge, 1_500L));
+        attack.observe(7, 8L, id, target, lunge, 10.01f, 10f, 1_800L);
+        assertFalse(attack.stalled(7, 8L, near, target, lunge, 1_900L));
+        assertFalse(attack.stalled(8, 8L, away, target, lunge, 1_900L));
+        assertFalse(attack.stalled(7, 9L, away, target, lunge, 1_900L));
+        assertFalse(attack.stalled(7, 8L, away, (short) 43, lunge, 1_900L));
+        assertTrue(attack.stalled(7, 8L, away, target, lunge, 1_900L));
+        assertFalse(attack.stalled(7, 8L, away, target, lunge, 3_000L));
+    }
+
+    @Test
+    void resumedMovementOrHitReactionPermanentlyEndsRecoveryForThatAttack() {
+        UUID id = new UUID(0, 2);
+        Citizen away = new Citizen(id, "Victor", false, List.of(), "", 13f, 10f, 0, 0f);
+        short target = 42;
+        NetworkVariables.ZombieState idle = NetworkVariables.ZombieState.Idle;
+        for (boolean moved : List.of(true, false)) {
+            ZombieEncounters.AttackRecord attack = new ZombieEncounters.AttackRecord(
+                    7, 8L, id, target, 10f, 10f, 1_000L);
+            attack.observe(7, 8L, id, target, moved ? idle : NetworkVariables.ZombieState.HitReaction,
+                    moved ? 10.4f : 10f, 10f, 1_400L);
+            attack.observe(7, 8L, id, target, idle, 10f, 10f, 1_900L);
+            assertFalse(attack.stalled(7, 8L, away, target, idle, 2_000L));
+        }
     }
 
     @Test
