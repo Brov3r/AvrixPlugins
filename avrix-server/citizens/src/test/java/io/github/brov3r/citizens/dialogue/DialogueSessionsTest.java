@@ -18,6 +18,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DialogueSessionsTest {
 
     @Test
+    void ignoredGreetingReleasesCitizenButAnswerRestoresNormalTimeout() {
+        AtomicLong clock = new AtomicLong();
+        DialogueSessions<Object, Object> sessions = new DialogueSessions<>(clock::get, 60_000L);
+        UUID idle = UUID.randomUUID();
+        UUID engaged = UUID.randomUUID();
+        sessions.start(new Object(), new Object(), idle, optionsPage("Hello"), true);
+        var active = sessions.start(new Object(), new Object(), engaged, optionsPage("Hi"), true);
+        clock.set(10_000L);
+        assertTrue(sessions.touch(active, optionsPage("How are you?")));
+        clock.set(12_000L);
+        assertFalse(sessions.hasActiveSession(idle));
+        assertTrue(sessions.hasActiveSession(engaged));
+        assertEquals(70_000L, active.expiresAtMillis());
+        var shortSessions = new DialogueSessions<>(clock::get, 5_000L);
+        var brief = shortSessions.start(new Object(), new Object(), idle, optionsPage("Hello"), true);
+        assertEquals(17_000L, brief.expiresAtMillis());
+    }
+
+    @Test
     void twoSimultaneousPlayersKeepIndependentSessionsAndPendingActions() {
         AtomicLong clock = new AtomicLong(1_000L);
         DialogueSessions<Object, Object> sessions = new DialogueSessions<>(clock::get);

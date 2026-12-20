@@ -28,6 +28,7 @@ import java.util.function.LongSupplier;
 final class DialogueSessions<C, P> {
 
     static final long TIMEOUT_MILLIS = 60_000L;
+    private static final long GREETING_WAIT_MILLIS = 12_000L;
     static final long VALIDATION_INTERVAL_MILLIS = 1_000L;
     static final long RECENT_CONSUMED_TTL_MILLIS = 15_000L;
     static final long START_THROTTLE_MILLIS = 500L;
@@ -188,12 +189,19 @@ final class DialogueSessions<C, P> {
      * @return created session
      */
     Session<C, P> start(C connection, P player, UUID npcId, DialoguePage initialPage) {
+        return start(connection, player, npcId, initialPage, false);
+    }
+
+    Session<C, P> start(C connection, P player, UUID npcId, DialoguePage initialPage,
+                        boolean unsolicited) {
         Key<C, P> key = new Key<>(connection, player);
         Session<C, P> session = new Session<>(key, Objects.requireNonNull(npcId, "npcId"),
                 Objects.requireNonNull(initialPage, "initialPage"));
         long now = clock.getAsLong();
         session.lastActivityMillis = now;
-        session.expiresAtMillis = now + timeoutMillis;
+        // A reply restores the normal inactivity timeout through touch().
+        session.expiresAtMillis = now + (unsolicited
+                ? Math.min(GREETING_WAIT_MILLIS, timeoutMillis) : timeoutMillis);
         session.nextValidationMillis = now + VALIDATION_INTERVAL_MILLIS;
         sessions.put(key, session);
         sessionsByNpc.computeIfAbsent(npcId, ignored -> new LinkedHashSet<>()).add(session);

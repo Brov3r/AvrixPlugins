@@ -265,7 +265,10 @@ final class DialogueText {
      * @return formatted text
      */
     static String formatPage(DialoguePage page, String optionFormat, String inputHint) {
-        String details = formatDetails(page, optionFormat, inputHint);
+        return formatPage(page, formatDetails(page, optionFormat, inputHint));
+    }
+
+    static String formatPage(DialoguePage page, String details) {
         return details.isEmpty() ? page.text() : page.text() + "\n" + details;
     }
 

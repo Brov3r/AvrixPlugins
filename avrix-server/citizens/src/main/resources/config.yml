@@ -3,6 +3,8 @@ dialogue:
   # Valid range: 1-20.
   range: 4
   # Inactivity timeout in seconds before an open dialogue session expires.
+  # Unsolicited greetings wait up to 12 seconds for the first reply.
+  # A reply restores the normal timeout.
   # Valid range: 5-3600.
   timeoutSeconds: 60
   # Localized dialogue messages, filled by the server administrator.
@@ -30,6 +32,8 @@ dialogue:
     noMatchingOption: "No matching option."
     # Returned when an empty reply is supplied on an input page.
     enterReply: "Please enter a reply."
+    # First line of the private list of numbered replies.
+    optionsHeader: "Reply options:"
     # Template for one option line; {0} is the one-based option number, {1} is the option label.
     optionFormat: "{0}. {1}"
     # Hint appended to pages that request free-form input.

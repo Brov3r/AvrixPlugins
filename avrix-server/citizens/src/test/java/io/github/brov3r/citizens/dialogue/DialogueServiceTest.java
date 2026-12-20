@@ -46,8 +46,8 @@ class DialogueServiceTest {
 
         DialoguePage options = DialoguePage.withOptions("Choose", List.of(
                 new DialogueOption("First", "first")));
-        assertEquals("Choose\n1. First", settings.formatPage(options));
-        assertEquals("1. First", settings.formatDetails(options));
+        assertEquals("Choose\nReply options:\n1. First", settings.formatPage(options));
+        assertEquals("Reply options:\n1. First", settings.formatDetails(options));
         DialoguePage input = new DialoguePage("Type", List.of(), "action");
         assertTrue(settings.formatPage(input).contains("#>"));
         assertTrue(settings.formatDetails(input).contains("#>"));
@@ -60,6 +60,7 @@ class DialogueServiceTest {
         root.node("dialogue", "timeoutSeconds").raw(15);
         root.node("dialogue", "messages", "notTalking").raw("No active dialogue.");
         root.node("dialogue", "messages", "noVisibleCitizen").raw("Missing {0}!");
+        root.node("dialogue", "messages", "optionsHeader").raw("Choose a reply:");
         root.node("dialogue", "messages", "optionFormat").raw("{0}) {1}");
         root.node("dialogue", "messages", "inputHint").raw("Write your reply.");
 
@@ -74,9 +75,25 @@ class DialogueServiceTest {
         DialoguePage options = DialoguePage.withOptions("Choose", List.of(
                 new DialogueOption("First", "first")));
         assertTrue(settings.formatPage(options).contains("1) First"));
-        assertEquals("1) First", settings.formatDetails(options));
+        assertEquals("Choose a reply:\n1) First", settings.formatDetails(options));
         DialoguePage input = new DialoguePage("Type", List.of(), "action");
         assertTrue(settings.formatPage(input).contains("Write your reply."));
+    }
+
+    @Test
+    void localizedHeadingAppearsOnceBeforeChoicesAndNeverBeforeInputOrTerminalText() {
+        CommentedConfigurationNode root = CommentedConfigurationNode.root();
+        root.node("dialogue", "messages", "optionsHeader").raw("Варианты ответа:");
+        root.node("dialogue", "messages", "inputHint").raw("Enter a name.");
+        DialogueService.Settings settings = DialogueService.loadSettings(root);
+        DialoguePage options = DialoguePage.withOptions("Hello", List.of(
+                new DialogueOption("Trade", "trade"), new DialogueOption("Leave", "leave")));
+        String controls = "Варианты ответа:\n1. Trade\n2. Leave";
+        assertEquals(controls, settings.formatDetails(options));
+        assertEquals("Hello\n" + controls, settings.formatPage(options));
+        assertEquals("Name?\nEnter a name.", settings.formatPage(
+                new DialoguePage("Name?", List.of(), "name")));
+        assertEquals("Goodbye", settings.formatPage(DialoguePage.terminal("Goodbye")));
     }
 
     @Test

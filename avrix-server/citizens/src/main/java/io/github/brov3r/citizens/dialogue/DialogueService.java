@@ -947,7 +947,7 @@ public final class DialogueService {
                     oldState = states.remove(old);
                 }
             }
-            session = sessions.start(connection, player, npcId, initial);
+            session = sessions.start(connection, player, npcId, initial, conditional);
             states.put(session, new SessionState(context, resolved.provider(),
                     resolved.id()));
         }
@@ -1519,6 +1519,7 @@ public final class DialogueService {
         messages.put("choiceRange", "Choice must be between 1 and {0}.");
         messages.put("noMatchingOption", "No matching option.");
         messages.put("enterReply", "Please enter a reply.");
+        messages.put("optionsHeader", "Reply options:");
         messages.put("optionFormat", DialogueText.DEFAULT_OPTION_FORMAT);
         messages.put("inputHint", DialogueText.DEFAULT_INPUT_HINT);
         return Collections.unmodifiableMap(messages);
@@ -1602,11 +1603,12 @@ public final class DialogueService {
         }
 
         String formatPage(DialoguePage page) {
-            return DialogueText.formatPage(page, message("optionFormat"), message("inputHint"));
+            return DialogueText.formatPage(page, formatDetails(page));
         }
 
         String formatDetails(DialoguePage page) {
-            return DialogueText.formatDetails(page, message("optionFormat"), message("inputHint"));
+            String details = DialogueText.formatDetails(page, message("optionFormat"), message("inputHint"));
+            return page.options().isEmpty() ? details : message("optionsHeader") + "\n" + details;
         }
     }
 
