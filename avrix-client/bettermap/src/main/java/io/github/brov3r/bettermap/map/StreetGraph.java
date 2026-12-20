@@ -71,6 +71,7 @@ final class StreetGraph {
 
         private List<Road> build() {
             connectEndpoints();
+            connectCrossings();
             List<Road> result = new ArrayList<>(roads.size());
             for (int roadIndex = 0; roadIndex < roads.size(); roadIndex++) {
                 RoadState state = roads.get(roadIndex);
@@ -79,6 +80,50 @@ final class StreetGraph {
                 result.add(new Road(state.name(), state.major(), densified));
             }
             return List.copyOf(result);
+        }
+
+        private void connectCrossings() {
+            if (geometry.roadSurfaces.isEmpty()) {
+                return;
+            }
+            for (Map.Entry<Cell, List<Integer>> entry : segmentBuckets.entrySet()) {
+                List<Integer> ids = entry.getValue();
+                for (int i = 0; i < ids.size(); i++) {
+                    Segment first = segments.get(ids.get(i));
+                    for (int j = i + 1; j < ids.size(); j++) {
+                        Segment second = segments.get(ids.get(j));
+                        if (first.roadIndex() != second.roadIndex()) {
+                            connectCrossing(first, second, entry.getKey());
+                        }
+                    }
+                }
+            }
+        }
+
+        private void connectCrossing(Segment first, Segment second, Cell cell) {
+            double cross = first.dx() * second.dy() - first.dy() * second.dx();
+            if (Math.abs(cross) < GEOMETRY_EPSILON) {
+                return;
+            }
+            double dx = second.a().x() - first.a().x();
+            double dy = second.a().y() - first.a().y();
+            double t = (dx * second.dy() - dy * second.dx()) / cross;
+            double u = (dx * first.dy() - dy * first.dx()) / cross;
+            if (t < 0 || t > 1 || u < 0 || u > 1 || ((t == 0 || t == 1) && (u == 0 || u == 1))) {
+                return;
+            }
+            Point junction = new Point(first.a().x() + t * first.dx(), first.a().y() + t * first.dy());
+            if (t == 1) {
+                junction = first.b();
+            } else if (u == 0 || u == 1) {
+                junction = u == 0 ? second.a() : second.b();
+            }
+            // Count a crossing only once, and only where map data confirms a road surface.
+            if (!cell.equals(cellOf(junction)) || !geometry.isRoadSurface(junction) || geometry.isWater(junction)) {
+                return;
+            }
+            addSplit(roads.get(first.roadIndex()), first.segmentIndex(), t, junction);
+            addSplit(roads.get(second.roadIndex()), second.segmentIndex(), u, junction);
         }
 
         private void connectEndpoints() {

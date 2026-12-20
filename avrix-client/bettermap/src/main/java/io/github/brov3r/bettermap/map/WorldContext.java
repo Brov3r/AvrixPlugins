@@ -18,6 +18,7 @@ final class WorldContext {
     private final GroupPings pings = new GroupPings();
 
     private boolean detailsDisabled;
+    private boolean vehiclesDisabled;
     private boolean symbolsDisabled;
     private boolean pingsDisabled;
     private boolean adminDisabled;
@@ -32,6 +33,17 @@ final class WorldContext {
     WorldContext() {
     }
 
+    void sampleVehicles(IsoPlayer player, VehicleMemory memory) {
+        if (!vehiclesDisabled) {
+            try {
+                details.sampleVehicles(player, memory);
+            } catch (RuntimeException exception) {
+                vehiclesDisabled = true;
+                LOGGER.warn("Vehicle observation is unavailable in this world", exception);
+            }
+        }
+    }
+
     /**
      * Captures an immutable map context snapshot for the current player and viewport.
      *
@@ -40,11 +52,12 @@ final class WorldContext {
      * @param span current viewport diagonal span in world tiles
      * @param fog current world fog snapshot used to validate visible map points
      * @param people current people markers to include in the context
+     * @param profile current layer preferences, if available
      * @return immutable map context where failed optional sources contribute empty or disabled values
      */
     MapContext capture(IsoPlayer player, MapScene.Point center, double span, WorldFog fog,
-            List<MapScene.Person> people) {
-        MapDetails mapDetails = mapDetails(player, center, span, fog);
+            List<MapScene.Person> people, MapProfile profile) {
+        MapDetails mapDetails = mapDetails(player, center, span, fog, profile);
 
         List<MapNote> notes = List.of();
         boolean factionNotes = false;
@@ -151,12 +164,13 @@ final class WorldContext {
         }
     }
 
-    private MapDetails mapDetails(IsoPlayer player, MapScene.Point center, double span, WorldFog fog) {
+    private MapDetails mapDetails(IsoPlayer player, MapScene.Point center, double span, WorldFog fog,
+            MapProfile profile) {
         if (detailsDisabled) {
             return MapDetails.empty();
         }
         try {
-            MapDetails captured = details.capture(player, center, span, fog);
+            MapDetails captured = details.capture(player, center, span, fog, profile);
             return captured == null ? MapDetails.empty() : captured;
         } catch (RuntimeException exception) {
             failDetails("capture map details", exception);

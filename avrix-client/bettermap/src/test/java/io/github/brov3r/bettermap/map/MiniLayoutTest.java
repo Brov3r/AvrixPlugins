@@ -12,6 +12,49 @@ class MiniLayoutTest {
     private static final double ANGLE_TOLERANCE = 1e-8;
 
     @Test
+    void roundMapRevealsHandlesOnlyAfterEnteringTheVisibleMap() {
+        MiniLayout.Box map = new MiniLayout.Box(20f, 60f, 200f);
+        assertFalse(map.acceptsPointer(Float.NaN, Float.NaN, true, false));
+        assertFalse(map.acceptsPointer(25f, 65f, true, false));
+        assertTrue(map.acceptsPointer(120f, 160f, true, false));
+        assertTrue(map.acceptsPointer(25f, 65f, true, true));
+        assertTrue(map.acceptsPointer(25f, 65f, false, false));
+        assertFalse(map.acceptsPointer(19f, 65f, true, true));
+    }
+
+    @Test
+    void toolbarStaysReachableAcrossTheGapAndEndsAtItsVisibleEdge() {
+        MiniLayout.Box map = new MiniLayout(false).bounds(1280f, 720f);
+        MiniLayout.Toolbar bar = map.toolbar(1280f);
+        float bottom = map.y() + map.size();
+        float center = map.x() + map.size() / 2f;
+        assertFalse(map.acceptsPointer(center, bar.y() + 10f, true, false));
+        assertTrue(bar.contains(center, bottom));
+        assertTrue(bar.contains(center, bottom + 3f));
+        assertTrue(bar.contains(bar.x() + 4f + 5.5f * bar.step(), bar.y() + 10f));
+        assertFalse(bar.contains(bar.x() - 1f, bottom + 3f));
+        assertFalse(bar.contains(center, bar.bottom() + 1f));
+        assertTrue(bar.bottom() <= 720f);
+    }
+
+    @Test
+    void manualPanStaysPutAfterReleaseUntilFollowIsRestored() {
+        MiniLayout layout = new MiniLayout(false);
+        MapCamera camera = new MapCamera(10.0, 20.0, 1.0);
+        MapScene.Point player = new MapScene.Point(40.0, 60.0);
+        layout.pan(camera, 0.0, 0.0);
+        assertTrue(layout.state().follow());
+        layout.pan(camera, 5.0, -8.0);
+        layout.apply(camera, player, 0.0, 0.0, false);
+        assertEquals(5.0, camera.x(), 1e-6);
+        assertEquals(28.0, camera.y(), 1e-6);
+        layout.toggleFollow();
+        layout.apply(camera, player, 0.0, 0.0, false);
+        assertEquals(player.x(), camera.x(), 1e-6);
+        assertEquals(player.y(), camera.y(), 1e-6);
+    }
+
+    @Test
     void initialStateAndAutoBoundsMatchPreviewAndLiveLayouts() {
         MiniLayout preview = new MiniLayout(true);
         MiniLayout.State previewState = preview.state();

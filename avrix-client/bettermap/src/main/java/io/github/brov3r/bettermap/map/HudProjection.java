@@ -41,8 +41,8 @@ record HudProjection(
         float viewportTop,
         float viewportWidth,
         float viewportHeight,
-        int screenWidth,
-        int screenHeight) {
+        float screenWidth,
+        float screenHeight) {
 
     /**
      * Captures the current world-to-screen projection for player {@code 0} on the game thread.
@@ -111,7 +111,33 @@ record HudProjection(
                 && Float.isFinite(viewportLeft) && Float.isFinite(viewportTop)
                 && Float.isFinite(viewportWidth) && Float.isFinite(viewportHeight)
                 && viewportWidth > 0.0f && viewportHeight > 0.0f
+                && Float.isFinite(screenWidth) && Float.isFinite(screenHeight)
                 && screenWidth > 0 && screenHeight > 0;
+    }
+
+    /**
+     * Converts the camera, its basis and the player viewport to the overlay's logical coordinates.
+     *
+     * @param left widget origin along the horizontal axis
+     * @param top widget origin along the vertical axis
+     * @param width logical width of the full overlay
+     * @param height logical height of the full overlay
+     * @return transformed projection, or null while the screen or widget has no usable size
+     */
+    HudProjection inOverlay(float left, float top, float width, float height) {
+        if (!isUsable() || !(width > 0f && height > 0f)
+                || !finite(left, top) || !finite(width, height)) {
+            return null;
+        }
+        if (left == 0f && top == 0f && width == screenWidth && height == screenHeight) {
+            return this;
+        }
+        float sx = width / screenWidth;
+        float sy = height / screenHeight;
+        return new HudProjection(anchorX, anchorY, left + originX * sx, top + originY * sy,
+                stepXX * sx, stepXY * sy, stepYX * sx, stepYY * sy,
+                left + viewportLeft * sx, top + viewportTop * sy, viewportWidth * sx, viewportHeight * sy,
+                width, height);
     }
 
     private static boolean finite(float x, float y) {

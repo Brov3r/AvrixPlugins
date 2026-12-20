@@ -28,10 +28,11 @@ import java.util.Set;
  * @param pins user and automatic map pins
  * @param layout minimap layout preferences
  * @param journal map journal strokes, trail and tracking state
+ * @param view full map camera and filter preferences
  */
 record MapProfile(Theme theme, Set<Layer> layers, List<Pin> pins,
-                  MiniLayout.State layout, MapJournal.State journal) {
-    private static final int VERSION = 1;
+                  MiniLayout.State layout, MapJournal.State journal, View view) {
+    private static final int VERSION = 2;
     private static final int MAX_ENCODED_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PINS = 4096;
     private static final int MAX_NAME_LENGTH = 1024;
@@ -39,7 +40,25 @@ record MapProfile(Theme theme, Set<Layer> layers, List<Pin> pins,
     private static final int MAX_STROKE_POINTS = 256;
     private static final int MAX_TRAIL_POINTS = 2048;
 
+    record View(double scale, double angle, Integer floor, Category filter) {
+        static final View DEFAULT = new View(MapSession.MAIN_SCALE, 0, null, null);
+
+        View {
+            if (!Double.isFinite(scale) || scale <= 0 || !Double.isFinite(angle)
+                    || floor != null && (floor < -32 || floor > 31)) {
+                throw new IllegalArgumentException("Invalid map view");
+            }
+        }
+    }
+
+    MapProfile(Theme theme, Set<Layer> layers, List<Pin> pins, MiniLayout.State layout, MapJournal.State journal) {
+        this(theme, layers, pins, layout, journal, View.DEFAULT);
+    }
+
     MapProfile {
+        if (view == null) {
+            throw new IllegalArgumentException("View must not be null");
+        }
         if (theme == null) {
             throw new IllegalArgumentException("Theme must not be null");
         }
@@ -66,12 +85,12 @@ record MapProfile(Theme theme, Set<Layer> layers, List<Pin> pins,
     }
 
     /**
-     * Returns the default profile with classic theme, all layers and empty markers and journal.
+     * Returns the classic profile with optional tracking overlays hidden and an empty journal.
      *
      * @return default immutable profile
      */
     static MapProfile defaults() {
-        return new MapProfile(Theme.CLASSIC, EnumSet.allOf(Layer.class), List.of(),
+        return new MapProfile(Theme.CLASSIC, Layer.defaults(), List.of(),
                 new MiniLayout(false).state(), new MapJournal().state());
     }
 
@@ -101,7 +120,7 @@ record MapProfile(Theme theme, Set<Layer> layers, List<Pin> pins,
             }
         }
         updated.add(new Pin(name, point, category));
-        return new MapProfile(theme, layers, updated, layout, journal);
+        return new MapProfile(theme, layers, updated, layout, journal, view);
     }
 
     /**
@@ -140,7 +159,8 @@ record MapProfile(Theme theme, Set<Layer> layers, List<Pin> pins,
                 merged.add(pin);
             }
         }
-        return new MapProfile(latest.theme(), latest.layers(), merged, latest.layout(), latest.journal());
+        return new MapProfile(latest.theme(), latest.layers(), merged, latest.layout(),
+                latest.journal(), latest.view());
     }
 
     private static boolean sameCategoryPins(List<Pin> first, List<Pin> second, Category category) {
@@ -208,6 +228,10 @@ record MapProfile(Theme theme, Set<Layer> layers, List<Pin> pins,
                 out.writeDouble(journal.distance());
                 out.writeBoolean(journal.heat());
                 out.writeBoolean(journal.tracking());
+                out.writeDouble(view.scale());
+                out.writeDouble(view.angle());
+                out.writeByte(view.floor() == null ? Byte.MIN_VALUE : view.floor());
+                out.writeUTF(view.filter() == null ? "" : view.filter().name());
             }
             String encoded = Base64.getEncoder().encodeToString(bytes.toByteArray());
             if (encoded.length() > MAX_ENCODED_BYTES) {
@@ -280,7 +304,7 @@ record MapProfile(Theme theme, Set<Layer> layers, List<Pin> pins,
         byte[] data = Base64.getDecoder().decode(value);
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
             int version = in.readInt();
-            if (version != VERSION) {
+            if (version != 1 && version != VERSION) {
                 throw new IllegalArgumentException("Unsupported profile version: " + version);
             }
             Theme theme = parseEnum(Theme.class, in.readUTF());
@@ -322,11 +346,22 @@ record MapProfile(Theme theme, Set<Layer> layers, List<Pin> pins,
             double distance = in.readDouble();
             boolean heat = in.readBoolean();
             boolean tracking = in.readBoolean();
+            View view = View.DEFAULT;
+            if (version == 1) {
+                layers.remove(Layer.TRAIL);
+            } else {
+                double scale = in.readDouble();
+                double angle = in.readDouble();
+                int floor = in.readByte();
+                String filter = in.readUTF();
+                view = new View(scale, angle, floor == Byte.MIN_VALUE ? null : floor,
+                        filter.isEmpty() ? null : parseEnum(Category.class, filter));
+            }
             if (in.read() != -1) {
                 throw new IllegalArgumentException("Trailing profile data");
             }
             return new MapProfile(theme, layers, pins, layout,
-                    new MapJournal.State(strokes, trail, distance, heat, tracking));
+                    new MapJournal.State(strokes, trail, distance, heat, tracking), view);
         }
     }
 

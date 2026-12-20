@@ -26,6 +26,26 @@ final class MiniLayout {
     private double angle;
     private float lastResolvedSize;
 
+    static MapScene.Person smooth(MapScene.Person from, MapScene.Person to, double seconds) {
+        if (from == null || from.equals(to) || !Double.isFinite(seconds) || seconds >= 0.25) {
+            return to;
+        }
+        double dx = to.point().x() - from.point().x();
+        double dy = to.point().y() - from.point().y();
+        if (dx * dx + dy * dy > 45 * 45) {
+            return to;
+        }
+        double amount = -Math.expm1(-24 * Math.max(seconds, 0));
+        double turn = to.heading() - from.heading();
+        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+        if (Math.abs(dx) + Math.abs(dy) + Math.abs(turn) + Math.abs(to.speedKph() - from.speedKph()) < 0.0001) {
+            return to;
+        }
+        MapScene.Point point = new MapScene.Point(from.point().x() + dx * amount, from.point().y() + dy * amount);
+        return new MapScene.Person(to.name(), point, from.heading() + turn * amount, true,
+                from.speedKph() + (to.speedKph() - from.speedKph()) * amount);
+    }
+
     /**
      * Creates a layout with default minimap preferences for the requested mode.
      *
@@ -185,6 +205,20 @@ final class MiniLayout {
     }
 
     /**
+     * Keeps a manually panned view in place until the player enables follow again.
+     *
+     * @param camera minimap camera to pan
+     * @param dx horizontal pointer movement in pixels
+     * @param dy vertical pointer movement in pixels
+     */
+    void pan(MapCamera camera, double dx, double dy) {
+        if (dx != 0.0 || dy != 0.0) {
+            camera.pan(dx, dy);
+            follow = false;
+        }
+    }
+
+    /**
      * Toggles heading-up camera rotation.
      */
     void toggleRotate() {
@@ -329,6 +363,50 @@ final class MiniLayout {
      * @param size edge length in pixels
      */
     record Box(float x, float y, float size) {
+        boolean acceptsPointer(float px, float py, boolean circular, boolean controlsVisible) {
+            if (!(size > 0f && px >= x && px < x + size && py >= y && py < y + size)) {
+                return false;
+            }
+            // Once revealed, the corner handles must be reachable across the circular cutout.
+            if (!circular || controlsVisible) {
+                return true;
+            }
+            double radius = size / 2.0;
+            double dx = px - x - radius;
+            double dy = py - y - radius;
+            return dx * dx + dy * dy <= radius * radius;
+        }
+
+        Toolbar toolbar(float viewportWidth) {
+            float width = Math.min(212f, Math.min(viewportWidth - 8f, Math.max(152f, size)));
+            float left = Math.max(4f, Math.min(x + (size - width) / 2f, viewportWidth - width - 4f));
+            return new Toolbar(left, y + size, width);
+        }
+    }
+
+    /**
+     * The toolbar stays reachable across the gap below the minimap.
+     *
+     * @param x left edge of the toolbar
+     * @param top bottom edge of the map
+     * @param width total toolbar width including padding
+     */
+    record Toolbar(float x, float top, float width) {
+        float y() {
+            return top + 5f;
+        }
+
+        float step() {
+            return (width - 8f) / 6f;
+        }
+
+        float bottom() {
+            return y() + step() + 8f;
+        }
+
+        boolean contains(float px, float py) {
+            return px >= x && px < x + width && py >= top && py < bottom();
+        }
     }
 
     /**

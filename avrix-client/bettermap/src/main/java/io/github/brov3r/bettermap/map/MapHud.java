@@ -7,8 +7,6 @@ import com.lixui.graphics.Paint;
 import com.lixui.render.RenderManager;
 import com.lixui.text.Font;
 
-import java.util.List;
-
 /**
  * Draws the passive route guidance overlay on top of the minimap and closed map modes.
  * <p>
@@ -16,10 +14,10 @@ import java.util.List;
  * widget when the map is in mini mode or closed; full-screen map mode does not call it.
  */
 final class MapHud {
-    private static final Color GUIDE = Color.hex("#2DD4BF");
-    private static final Color OUTLINE = Color.hex("#081118");
-    private static final Color PANEL = Color.hex("#0B131B").withAlpha(0.92f);
-    private static final Color BORDER = Color.hex("#243646");
+    private static final Color GUIDE = Color.hex("#F8C562");
+    private static final Color OUTLINE = Color.hex("#151916");
+    private static final Color PANEL = Color.hex("#202421").withAlpha(0.92f);
+    private static final Color BORDER = Color.hex("#4A5149");
     private static final Color TEXT = Color.hex("#F1F6FA");
 
     /**
@@ -41,13 +39,14 @@ final class MapHud {
      * @param renderer   renderer used to emit shapes and text for the current frame
      * @param font       font used for the distance label, or {@code null} for fallback metrics
      * @param bounds     drawable widget rectangle in absolute logical coordinates
-     * @param session    map session providing the player, guidance and remaining route length
+     * @param session    map session providing the player and route stops
+     * @param art widget-owned marker textures
      * @param projection live world-to-screen snapshot, or {@code null} before the camera is ready
-     * @param guide      optional explicit guide target; when {@code null} the session guidance is used
+     * @param guide      optional explicit target that takes priority over the next route stop
      * @param preview    {@code true} to draw with the synthetic preview projection
      */
     static void draw(RenderManager renderer, Font font, Rect bounds, MapSession session,
-            HudProjection projection, MapScene.Point guide, boolean preview) {
+            MapArt art, HudProjection projection, MapScene.Point guide, boolean preview) {
         if (renderer == null || bounds == null || session == null) {
             return;
         }
@@ -57,13 +56,13 @@ final class MapHud {
         if (!validBounds(bounds)) {
             return;
         }
-        MapScene.Point player = session.player();
-        HudProjection active = preview ? previewProjection(bounds, player) : projection;
-        if (active == null || !active.isUsable()) {
+        MapScene.Point target = session.hudTarget(guide);
+        if (!finitePoint(target)) {
             return;
         }
-        MapScene.Point target = guide != null ? guide : session.guidance();
-        if (!finitePoint(target)) {
+        HudProjection active = preview ? previewProjection(bounds, session.player())
+                : projection.inOverlay(bounds.x(), bounds.y(), bounds.width(), bounds.height());
+        if (active == null || !active.isUsable()) {
             return;
         }
         HudProjection.Geometry.ScreenPoint targetScreen = HudProjection.Geometry.project(
@@ -82,7 +81,7 @@ final class MapHud {
         if (!(width > 0.0f) || !(height > 0.0f)) {
             return;
         }
-        double meters = distanceMeters(session, player, target, guide);
+        double meters = Math.hypot(target.x() - active.anchorX(), target.y() - active.anchorY());
         String text = HudProjection.Geometry.formatDistance(meters);
         float margin = Math.min(HudProjection.Geometry.EDGE_MARGIN, Math.min(width, height) * 0.25f);
         float maxTextWidth = width - 2.0f * margin - 2.0f * HudProjection.Geometry.LABEL_PADDING;
@@ -103,7 +102,7 @@ final class MapHud {
         if (placement.onScreen()) {
             drawMarker(renderer, placement);
         } else {
-            drawPointer(renderer, placement);
+            drawPointer(renderer, art, placement);
         }
         if (!text.isEmpty()) {
             drawLabel(renderer, font, placement, text, labelWidth, labelHeight);
@@ -133,21 +132,6 @@ final class MapHud {
                 left, top, width, height, screenWidth, screenHeight);
     }
 
-    private static double distanceMeters(MapSession session, MapScene.Point player,
-            MapScene.Point target, MapScene.Point guide) {
-        if (guide == null) {
-            double remaining = session.remaining();
-            if (Double.isFinite(remaining) && remaining >= 0.0) {
-                return remaining;
-            }
-        }
-        if (!finitePoint(player)) {
-            return 0.0;
-        }
-        double distance = Math.hypot(target.x() - player.x(), target.y() - player.y());
-        return Double.isFinite(distance) ? distance : 0.0;
-    }
-
     private static void drawMarker(RenderManager renderer, HudProjection.Geometry.Placement placement) {
         Point center = new Point(placement.targetX(), placement.targetY());
         renderer.strokeCircle(center, HudProjection.Geometry.MARKER_RADIUS, 4.0f, Paint.solid(OUTLINE));
@@ -156,21 +140,12 @@ final class MapHud {
         renderer.fillCircle(center, 1.6f, Paint.solid(GUIDE));
     }
 
-    private static void drawPointer(RenderManager renderer, HudProjection.Geometry.Placement placement) {
-        float dirX = placement.dirX();
-        float dirY = placement.dirY();
-        float arrowX = placement.arrowX();
-        float arrowY = placement.arrowY();
-        float baseX = arrowX - dirX * placement.arrowLength();
-        float baseY = arrowY - dirY * placement.arrowLength();
-        float perpX = -dirY * placement.arrowHalfWidth();
-        float perpY = dirX * placement.arrowHalfWidth();
-        List<Point> triangle = List.of(
-                new Point(arrowX, arrowY),
-                new Point(baseX + perpX, baseY + perpY),
-                new Point(baseX - perpX, baseY - perpY));
-        renderer.fillPolygon(triangle, Paint.solid(GUIDE));
-        renderer.strokePolygon(triangle, 2.0f, Paint.solid(OUTLINE));
+    private static void drawPointer(RenderManager renderer, MapArt art, HudProjection.Geometry.Placement placement) {
+        float length = placement.arrowLength();
+        Point center = new Point(placement.arrowX() - placement.dirX() * length * 0.55f,
+                placement.arrowY() - placement.dirY() * length * 0.55f);
+        float angle = (float) Math.atan2(placement.dirY(), placement.dirX());
+        art.arrow(renderer, center, angle, length, OUTLINE, GUIDE);
     }
 
     private static void drawLabel(RenderManager renderer, Font font, HudProjection.Geometry.Placement placement,

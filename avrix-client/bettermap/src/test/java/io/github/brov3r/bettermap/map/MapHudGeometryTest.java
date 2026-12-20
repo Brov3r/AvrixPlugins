@@ -15,6 +15,26 @@ class MapHudGeometryTest {
     private static final float TOLERANCE = 1.0e-4f;
 
     @Test
+    void scaledOverlayUsesTheSameCoordinatesForCameraTargetAndSplitScreenEdges() {
+        HudProjection camera = new HudProjection(100f, 200f, 1440f, 540f, 64f, 32f, -64f, 32f,
+                960f, 0f, 960f, 1080f, 1920, 1080);
+        HudProjection ui = camera.inOverlay(10f, 20f, 960f, 810f);
+        assertNotNull(ui);
+        assertEquals(490f, ui.viewportLeft(), TOLERANCE);
+        assertEquals(20f, ui.viewportTop(), TOLERANCE);
+        assertEquals(480f, ui.viewportWidth(), TOLERANCE);
+        assertEquals(810f, ui.viewportHeight(), TOLERANCE);
+        assertEquals(730f, ui.originX(), TOLERANCE);
+        assertEquals(425f, ui.originY(), TOLERANCE);
+        ScreenPoint target = Geometry.project(ui.anchorX(), ui.anchorY(), ui.originX(), ui.originY(),
+                ui.stepXX(), ui.stepXY(), ui.stepYX(), ui.stepYY(), 103, 201);
+        assertNotNull(target);
+        assertEquals(794f, target.x(), TOLERANCE);
+        assertEquals(521f, target.y(), TOLERANCE);
+        assertNull(camera.inOverlay(0f, 0f, 0f, 810f));
+    }
+
+    @Test
     void projectsIsometricPreviewAxesFromPlayerOrigin() {
         float anchorX = 10.0f;
         float anchorY = 20.0f;

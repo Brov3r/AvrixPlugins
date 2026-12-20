@@ -10,6 +10,20 @@ class MapCameraTest {
     private static final double TOLERANCE = 1e-8;
 
     @Test
+    void scaleBarUsesReadableWorldDistancesAcrossZoomLevels() {
+        MapCamera camera = new MapCamera(0.0, 0.0, 1.0);
+        assertEquals(50, camera.scaleBarDistance());
+        camera.setScale(4.2);
+        assertEquals(20, camera.scaleBarDistance());
+        camera.setScale(4.21);
+        assertEquals(10, camera.scaleBarDistance());
+        camera.setScale(16.0);
+        assertEquals(5, camera.scaleBarDistance());
+        camera.setScale(0.015625);
+        assertEquals(5000, camera.scaleBarDistance());
+    }
+
+    @Test
     void roundTripsRotatedFractionalPointWithNegativeOffset() {
         MapCamera camera = new MapCamera(100.5, -50.25, 2.5);
         double radians = Math.toRadians(37.0);

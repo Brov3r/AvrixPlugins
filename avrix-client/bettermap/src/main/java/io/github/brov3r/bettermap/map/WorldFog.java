@@ -10,7 +10,7 @@ import java.util.Objects;
  */
 final class WorldFog {
     private static final int CELL_SIZE = 256;
-    private static final int BLOCK_SIZE = 32;
+    static final int BLOCK_SIZE = 32;
     private static final int BLOCKS_PER_CELL = 8;
     private static final int MAX_CELLS = 32;
     private static final int OVERVIEW_MAX_CELLS = 128;
@@ -25,6 +25,7 @@ final class WorldFog {
     private final int maxCellY;
     private final int columns;
     private final int rows;
+    private final FogMask mask;
     private final byte[] states;
     private final int[] summed;
     private final List<PreviewDiscovery.Band> bands;
@@ -40,6 +41,22 @@ final class WorldFog {
         this.states = states;
         this.summed = buildSummed(states, columns, rows);
         this.bands = buildBands();
+        this.mask = FogMask.create(this);
+    }
+
+    FogMask mask() {
+        return mask;
+    }
+
+    int opacity(int col, int row) {
+        if (col < 0 || row < 0 || col >= columns || row >= rows) {
+            return 255;
+        }
+        return switch (states[row * columns + col]) {
+            case VISITED -> 0;
+            case KNOWN -> 128;
+            default -> 255;
+        };
     }
 
     /**
@@ -150,11 +167,13 @@ final class WorldFog {
      * @return true when the enclosing block is known or visited and lies inside the snapshot
      */
     boolean known(MapScene.Point point) {
-        if (!contains(point)) {
+        return known(point.x(), point.y());
+    }
+
+    boolean known(double x, double y) {
+        if (!(x >= left() && x < right() && y >= top() && y < bottom())) {
             return false;
         }
-        double x = point.x();
-        double y = point.y();
         int column = (int) Math.floor(x / BLOCK_SIZE) - minCellX * BLOCKS_PER_CELL;
         int row = (int) Math.floor(y / BLOCK_SIZE) - minCellY * BLOCKS_PER_CELL;
         return states[row * columns + column] != UNKNOWN;

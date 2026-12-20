@@ -163,11 +163,47 @@ class MapSessionTest {
     }
 
     @Test
+    void restartRestoresSmallMovedMinimapAndManualViewAndLayerChoices() {
+        MapSession session = createSession();
+        MiniLayout layout = new MiniLayout(false);
+        layout.resize(96f, 1280, 720);
+        layout.move(165f, 215f, 1280, 720);
+        layout.manualZoom(1.7);
+        layout.manualRotation(-0.2);
+        layout.toggleRound();
+        layout.toggleFollow();
+        session.camera(false).setScale(3.2);
+        session.camera(false).setAngle(0.35);
+        session.shiftFloor(2);
+        session.pinFilter(Category.HOME);
+        session.toggle(Layer.TRAIL);
+        session.toggle(Layer.ANIMALS);
+        session.toggle(Layer.ZOMBIES);
+        MapProfile saved = MapProfile.decode(session.profile(layout.state()).encode());
+        MiniLayout restored = new MiniLayout(false);
+        restored.restore(saved.layout());
+        MapSession next = createSession();
+        next.restore(saved);
+        assertEquals(layout.bounds(1280, 720), restored.bounds(1280, 720));
+        assertEquals(96f, restored.bounds(1280, 720).size());
+        assertEquals(layout.state(), restored.state());
+        assertEquals(3.2, next.camera(false).scale());
+        assertEquals(0.35, next.camera(false).angle(), 1e-8);
+        assertEquals(session.floor(), next.floor());
+        assertFalse(next.automaticFloor());
+        assertEquals(Category.HOME, next.pinFilter());
+        assertTrue(next.visible(Layer.TRAIL));
+        assertTrue(next.visible(Layer.ANIMALS));
+        assertTrue(next.visible(Layer.ZOMBIES));
+    }
+
+    @Test
     void defaultsThemeCycleAndLayerToggles() {
         MapSession session = createSession();
         assertEquals(Theme.CLASSIC, session.theme());
         for (Layer layer : Layer.values()) {
-            assertTrue(session.visible(layer));
+            assertEquals(layer != Layer.TRAIL && layer != Layer.ANIMALS && layer != Layer.ZOMBIES,
+                    session.visible(layer));
         }
 
         session.toggle(Layer.ROADS);
@@ -435,6 +471,92 @@ class MapSessionTest {
         assertNull(session.find("bet"));
         assertTrue(session.route().isEmpty());
         assertEquals(new Point(100.0, 50.0), session.find("Alpha"));
+    }
+
+    @Test
+    void routeFromGrassUsesThePavedLinkEvenWhenTheStreetLinesAreMissing() {
+        Point start = new Point(10592, 10276);
+        Point target = new Point(10624, 10253);
+        MapScene scene = new MapScene(List.of(
+                pavement(10606, 10245, 10612, 10290),
+                pavement(10612, 10266, 10624, 10269),
+                pavement(10622, 10245, 10626, 10290),
+                new Area(Kind.HOUSE, pavement(10614, 10249, 10621, 10260).points())),
+                List.of(), List.of(), List.of(new Person("Local", start, 0, true)));
+        MapSession session = new MapSession(scene);
+        session.updateWorld(scene, liveFogRegion(40, 39, 42, 41), start, false);
+        assertTrue(session.navigate(target));
+        assertEquals(start, session.route().getFirst());
+        assertEquals(target, session.route().getLast());
+        assertTrue(session.route().stream().anyMatch(p -> p.x() >= 10622 && p.y() >= 10266 && p.y() < 10269));
+    }
+
+    @Test
+    void terrainRouteCanCrossExploredForestAndPrefersAFasterPavedDetour() {
+        Point start = new Point(15, 50);
+        Point target = new Point(175, 50);
+        Area forest = new Area(Kind.FOREST, pavement(-100, -100, 300, 300).points());
+        MapScene woods = new MapScene(List.of(forest), List.of(), List.of(),
+                List.of(new Person("Local", start, 0, true)));
+        MapSession session = new MapSession(woods);
+        session.updateWorld(woods, liveFog(), start, false);
+        assertTrue(session.navigate(target));
+        assertEquals(List.of(start, target), session.route());
+        MapScene detour = new MapScene(List.of(forest, pavement(12, 65, 180, 71)),
+                List.of(), List.of(), woods.people());
+        session.updateWorld(detour, liveFog(), start, false);
+        assertTrue(session.route().stream().anyMatch(point -> point.y() >= 65 && point.y() < 71));
+        assertEquals(target, session.route().getLast());
+    }
+
+    @Test
+    void longForestRouteKeepsTheExactDestinationAcrossExplorationBlocks() {
+        Point start = new Point(10.3, 54.2);
+        Point end = new Point(1241.8, 77.3);
+        Area forest = new Area(Kind.FOREST, pavement(0, 0, 1300, 130).points());
+        MapScene woods = new MapScene(List.of(forest), List.of(), List.of(), List.of());
+        List<Point> route = LocalRoute.find(woods, liveFogRegion(0, 0, 5, 1), start, end);
+        assertEquals(start, route.getFirst());
+        assertEquals(end, route.getLast());
+        WorldFog strip = WorldFog.capture(0, 0, 5, 1, (x, y) -> false, (x, y) -> x != 656);
+        assertTrue(LocalRoute.find(woods, strip, start, end).isEmpty());
+    }
+
+    @Test
+    void localRoutingCannotCutAcrossAnUnexploredStripOrWater() {
+        Point start = new Point(10, 50);
+        Point end = new Point(110, 50);
+        Area ground = pavement(0, 40, 120, 60);
+        MapScene land = new MapScene(List.of(ground), List.of(), List.of(), List.of());
+        WorldFog strip = WorldFog.capture(0, 0, 0, 0, (x, y) -> false, (x, y) -> x != 48);
+        assertTrue(LocalRoute.find(land, strip, start, end).isEmpty());
+        Area river = new Area(Kind.WATER, pavement(40, 0, 50, 150).points());
+        MapScene flooded = new MapScene(List.of(ground, river), List.of(), List.of(), List.of());
+        assertTrue(LocalRoute.find(flooded, liveFog(), start, end).isEmpty());
+    }
+
+    private static Area pavement(double left, double top, double right, double bottom) {
+        return new Area(Kind.ROAD, List.of(new Point(left, top), new Point(right, top),
+                new Point(right, bottom), new Point(left, bottom)));
+    }
+
+    @Test
+    void liveRouteCanLeaveAnIsolatedDrivewayForAConnectedStreet() {
+        Point start = new Point(50, 50);
+        Point target = new Point(650, 50);
+        Point junction = new Point(50, 70);
+        MapScene scene = liveScene(List.of(
+                new Road("Driveway", false, List.of(start, new Point(60, 50))),
+                new Road("Through road", true, List.of(junction, new Point(650, 70), target))),
+                List.of(), start);
+        MapSession session = new MapSession(scene);
+        session.updateWorld(scene, liveFogRegion(0, 0, 3, 1), start, false);
+        assertTrue(session.navigate(target));
+        assertEquals(junction, session.route().get(1));
+        assertEquals(target, session.route().getLast());
+
+        session.updateWorld(scene, liveFogRegion(0, 0, 3, 1, 10, 2), start, false);
+        assertTrue(session.route().isEmpty());
     }
 
     @Test
@@ -799,6 +921,63 @@ class MapSessionTest {
     }
 
     @Test
+    void addingAPinRevealsSavedPinsAndPersistsTheNewLayerState() {
+        MapSession session = new MapSession(PreviewScene.create());
+        MiniLayout.State layout = new MiniLayout(false).state();
+        session.addPin("Home", session.player());
+        session.toggle(MapSession.Layer.PINS);
+        MapSession reopened = new MapSession(PreviewScene.create());
+        reopened.restore(MapProfile.decode(session.profile(layout).encode()));
+        assertFalse(reopened.visible(MapSession.Layer.PINS));
+        reopened.addPin("Supplies", new Point(10535, 9730));
+        MapProfile saved = MapProfile.decode(reopened.profile(layout).encode());
+        assertTrue(saved.layers().contains(MapSession.Layer.PINS));
+        assertEquals(2, saved.pins().size());
+        assertEquals("Home", saved.pins().getFirst().name());
+        assertEquals("Supplies", saved.pins().getLast().name());
+    }
+
+    @Test
+    void drawingToolsRevealHiddenInkAndHidingTheLayerStopsDrawing() {
+        MapSession session = new MapSession(PreviewScene.create());
+        session.toggle(MapSession.Layer.DRAWINGS);
+        session.selectTool(MapJournal.Tool.DRAW);
+        assertTrue(session.visible(MapSession.Layer.DRAWINGS));
+        MapJournal journal = session.journal();
+        journal.begin(new Point(10, 10));
+        journal.extend(new Point(20, 10), 1);
+        session.toggle(MapSession.Layer.DRAWINGS);
+        assertEquals(MapJournal.Tool.PAN, journal.tool());
+        journal.extend(new Point(30, 10), 1);
+        session.selectTool(MapJournal.Tool.RULER);
+        assertTrue(session.visible(MapSession.Layer.DRAWINGS));
+        assertEquals(2, journal.strokes().getFirst().size());
+    }
+
+    @Test
+    void hudKeepsTheSameWorldTargetAcrossRecalculationsUntilTheStopIsReached() {
+        Point start = new Point(0, 50);
+        Point next = new Point(100, 50);
+        Point end = new Point(200, 50);
+        MapScene scene = liveScene(List.of(new Road("Main", true, List.of(start, next, end))),
+                List.of(), start);
+        WorldFog fog = liveFog();
+        MapSession session = new MapSession(scene);
+        session.updateWorld(scene, fog, start, false);
+        assertTrue(session.navigate(next));
+        assertTrue(session.appendStop(end));
+        for (int x = 0; x <= 80; x += 10) {
+            session.updateWorld(scene, fog, new Point(x, 50), false);
+            assertEquals(next, session.hudTarget(null));
+            assertEquals(end, session.hudTarget(end));
+        }
+        session.updateWorld(scene, fog, next, false);
+        assertEquals(end, session.hudTarget(null));
+        session.clearRoute();
+        assertNull(session.hudTarget(null));
+    }
+
+    @Test
     void orderedStopsAppendAdvanceAndGuide() {
         Point start = new Point(0.0, 50.0);
         Point a = new Point(100.0, 50.0);
@@ -1064,6 +1243,52 @@ class MapSessionTest {
         assertNull(session.guidance());
         assertEquals(0.0, session.remaining(), 1e-9);
         assertEquals(second, secondSnapshot.getLast());
+    }
+
+    @Test
+    void searchAcceptsBothCoordinateLabelsDisplayedByTheMap() {
+        MapSession session = new MapSession(PreviewScene.create());
+        Point location = new Point(-12.0, 340.0);
+        assertEquals(location, session.find("X -12   Y 340"));
+        assertEquals(location, session.find("X -12, Y 340"));
+        assertNull(session.find("X -12, Y NaN"));
+    }
+
+    @Test
+    void appendingTheCurrentDestinationDoesNotAddAnOffRoadRoundTrip() {
+        Point start = new Point(0.0, 50.0);
+        Point end = new Point(100.0, 50.0);
+        Point target = new Point(100.0, 60.0);
+        MapSession session = new MapSession(liveScene(
+                List.of(new Road("Main", true, List.of(start, end))), List.of(), start));
+        assertTrue(session.navigate(target));
+        assertFalse(session.appendStop(target));
+        assertEquals(List.of(target), session.stops());
+        assertEquals(110.0, session.routeDistance(), 1e-6);
+    }
+
+    @Test
+    void movingOnADetourKeepsGuidanceWhenTheMinimapOnlyLoadsItsEnds() {
+        Point start = new Point(100.0, 700.0);
+        Point target = new Point(900.0, 700.0);
+        MapScene full = liveScene(List.of(new Road("Bypass", true, List.of(
+                start, new Point(100.0, 350.0), new Point(900.0, 350.0), target))), List.of(), start);
+        MapScene mini = liveScene(List.of(
+                new Road("West", false, List.of(start, new Point(100.0, 512.0))),
+                new Road("East", false, List.of(target, new Point(900.0, 512.0)))), List.of(), start);
+        MapSession session = new MapSession(full);
+        session.updateWorld(full, liveFogRegion(0, 0, 3, 3), start, true);
+        assertTrue(session.navigate(target));
+        WorldFog partial = liveFogRegion(0, 2, 3, 3);
+        session.updateWorld(mini, partial, start, true);
+        Point moved = new Point(100.0, 680.0);
+        session.updateWorld(mini, partial, moved, true);
+        assertEquals(List.of(target), session.stops());
+        assertEquals(1480.0, session.remaining(), 1e-6);
+        assertEquals(672.0, session.guidance().y(), 1e-6);
+
+        session.updateWorld(mini, liveFogRegion(0, 2, 3, 3, 3, 18), moved, true);
+        assertTrue(session.route().isEmpty());
     }
 
     @Test

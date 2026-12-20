@@ -2,6 +2,7 @@ package io.github.brov3r.bettermap.map;
 
 import com.lixui.geometry.Point;
 import com.lixui.geometry.Rect;
+import com.lixui.geometry.Transform;
 import com.lixui.graphics.Color;
 import com.lixui.graphics.Paint;
 import com.lixui.render.RenderManager;
@@ -20,20 +21,19 @@ import java.util.Map;
  * to the topmost active control. Only card, tab, page and popup state persists between frames.</p>
  */
 final class MapChrome {
-    private static final Color PANEL = Color.hex("#0F1923").withAlpha(0.94f);
-    private static final Color PANEL_DEEP = Color.hex("#0B131B").withAlpha(0.96f);
-    private static final Color BUTTON = Color.hex("#162432");
-    private static final Color BUTTON_BORDER = Color.hex("#2A3F50");
-    private static final Color BORDER = Color.hex("#243646");
-    private static final Color TEXT = Color.hex("#F1F6FA");
-    private static final Color MUTED = Color.hex("#8FA6B8");
-    private static final Color DIM = Color.hex("#5C7385");
-    private static final Color TEAL = Color.hex("#2DD4BF");
-    private static final Color TEAL_FILL = Color.hex("#0F766E");
-    private static final Color AMBER = Color.hex("#F2B45C");
-    private static final Color MESSAGE = Color.hex("#A5E8DE");
-    private static final Color INPUT_BG = Color.hex("#081118");
-    private static final Color FRAME = Color.hex("#3D5A6C");
+    private static final Color PANEL = Color.hex("#202421").withAlpha(0.98f);
+    private static final Color PANEL_DEEP = Color.hex("#151916");
+    private static final Color BUTTON = Color.hex("#303631");
+    private static final Color HOVER = Color.hex("#424940");
+    private static final Color BORDER = Color.hex("#4A5149");
+    private static final Color TEXT = Color.hex("#F6F4E9");
+    private static final Color MUTED = Color.hex("#C0C7BD");
+    private static final Color DIM = Color.hex("#9BA49A");
+    private static final Color ACCENT = Color.hex("#F8C562");
+    private static final Color INK = Color.hex("#262217");
+    private static final Color SHADOW = Color.hex("#10120E").withAlpha(0.28f);
+    private static final Color INPUT_BG = Color.hex("#121612");
+    private static final Color FRAME = Color.hex("#242A25");
     private static final Color KNOWN_SWATCH = Color.hex("#9AA8B4").withAlpha(0.45f);
 
     private static final int STYLE_NORMAL = 0;
@@ -47,36 +47,39 @@ final class MapChrome {
     private static final int TAB_DRAW = 3;
     private static final int TAB_HISTORY = 4;
     private static final int TAB_ROUTE = 5;
-    private static final int TABS_PER_ROW = 3;
+    private static final String[] TABS = {"Legend", "Layers", "Saved pins", "Drawing", "History", "Route"};
+    private static final String[] TAB_ICONS = {"book", "grid", "location", "pencil", "time", "flag"};
     private static final int PINS_VISIBLE = 5;
     private static final int ROUTE_STOPS_VISIBLE = 3;
-    private static final float TAB_GAP = 4f;
-    private static final float PIN_FILTER_ROW = 20f;
+    private static final float PIN_FILTER_ROW = 26f;
     private static final float PIN_FILTER_GAP = 3f;
-    private static final float ROUTE_STOP_ROW = 22f;
+    private static final float ROUTE_STOP_ROW = 28f;
 
-    private static final float MARGIN = 8f;
-    private static final float TOP_BAR_HEIGHT = 36f;
-    private static final float STATUS_HEIGHT = 26f;
-    private static final float CARD_WIDTH = 216f;
-    private static final float CARD_HEADER = 28f;
-    private static final float TAB_HEIGHT = 22f;
-    private static final float LEGEND_ROW = 19f;
-    private static final float LAYER_ROW = 22f;
-    private static final float PIN_ROW = 24f;
-    private static final float PAGER_ROW = 24f;
-    private static final float RIGHT_STACK_WIDTH = 100f;
+    private static final float MARGIN = 16f;
+    private static final float CARD_WIDTH = 288f;
+    private static final float LEGEND_ROW = 22f;
+    private static final float LAYER_ROW = 30f;
+    private static final float PIN_ROW = 28f;
+    private static final float PAGER_ROW = 26f;
 
     private static final double ZOOM_IN = 1.25;
     private static final double ZOOM_OUT = 0.8;
     private static final double ROTATE_STEP = Math.toRadians(15.0);
 
+    private final MapArt art;
+    private String tooltip;
+    private Rect tooltipAnchor;
+    private boolean modal;
     private final List<Hot> hots = new ArrayList<>();
-    private boolean collapsed;
+    private boolean collapsed = true;
+    private boolean miniOptions;
+    private MiniLayout.Toolbar miniToolbar;
+    private Rect optionsArea = Rect.EMPTY;
+    private float hoverX = Float.NaN;
+    private float hoverY = Float.NaN;
     private int activeTab = TAB_LEGEND;
     private int pinsPage;
     private int routeStopsPage;
-    private MapSession.Category pinFilter;
     private boolean clearHistoryArmed;
     private boolean popupOpen;
     private int popupPage = POPUP_MAIN;
@@ -89,9 +92,12 @@ final class MapChrome {
     private Rect popupRect;
 
     /**
-     * Creates an empty chrome controller with default card and popup state.
+     * Creates controls using the icon cache owned by the map widget.
+     *
+     * @param art context-bound map textures
      */
-    MapChrome() {
+    MapChrome(MapArt art) {
+        this.art = art;
     }
 
     /**
@@ -99,6 +105,30 @@ final class MapChrome {
      */
     void invalidateHits() {
         hots.clear();
+        miniToolbar = null;
+        optionsArea = Rect.EMPTY;
+    }
+
+    void hover(float x, float y) {
+        hoverX = x;
+        hoverY = y;
+    }
+
+    boolean acceptsMiniPointer(MiniLayout.Box map, boolean round, float x, float y) {
+        return map.acceptsPointer(x, y, round, miniToolbar != null)
+                || miniToolbar != null && (miniToolbar.contains(x, y) || optionsArea.contains(x, y));
+    }
+
+    boolean repeatStep(float x, float y) {
+        for (Hot hot : hots.reversed()) {
+            if (hot.bounds().contains(x, y)) {
+                if (hot.repeatable()) {
+                    hot.action().run();
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -112,13 +142,22 @@ final class MapChrome {
         if (renderer == null || view == null) {
             return;
         }
-        invalidateHits();
+        hots.clear();
+        tooltip = null;
+        tooltipAnchor = null;
+        modal = popupOpen || view.input() != null;
         MapPreview.Mode mode = view.mode();
         if (mode == null) {
             return;
         }
         if (mode != MapPreview.Mode.FULL) {
             clearHistoryArmed = false;
+            miniSetupOpen = false;
+        }
+        if (mode != MapPreview.Mode.MINI) {
+            miniOptions = false;
+            miniToolbar = null;
+            optionsArea = Rect.EMPTY;
         }
         if (view.input() != null) {
             closePopup();
@@ -137,12 +176,17 @@ final class MapChrome {
         } else {
             drawFull(renderer, font, view, session);
         }
+        if (!modal && !hit(hoverX, hoverY) && session.visible(MapSession.Layer.VEHICLES)) {
+            vehicleHint(view, session, mode == MapPreview.Mode.MINI);
+        }
+        modal = false;
         if (popupOpen && popupPoint != null) {
             drawPopup(renderer, font, view, session);
         }
         if (view.input() != null) {
             drawInput(renderer, font, view);
         }
+        drawTooltip(renderer, font, view.localBounds());
     }
 
     /**
@@ -230,13 +274,22 @@ final class MapChrome {
         return this.popupOpen;
     }
 
+    boolean closePanel() {
+        boolean open = !collapsed || miniSetupOpen || miniOptions;
+        collapsed = true;
+        miniSetupOpen = false;
+        miniOptions = false;
+        clearHistoryArmed = false;
+        return open;
+    }
+
     private void drawClosed(RenderManager renderer, Font font, MapPreview view) {
         if (!view.preview()) {
             return;
         }
         Rect viewport = view.localBounds();
         String label = "BetterMap  /  Preview";
-        float width = Math.max(120f, textWidth(font, label) + 24f);
+        float width = Math.max(120f, textWidth(font, label) + 48f);
         float height = 28f;
         float x = viewport.right() - MARGIN - width;
         float y = viewport.y() + MARGIN;
@@ -244,185 +297,139 @@ final class MapChrome {
             x = Math.max(viewport.x() + MARGIN, viewport.right() - MARGIN - width);
         }
         Rect launch = new Rect(x, y, width, height);
-        button(renderer, font, launch, label, STYLE_ACCENT, true,
+        button(renderer, font, launch, "map", label, STYLE_ACCENT, true,
                 () -> view.show(MapPreview.Mode.FULL));
     }
 
     private void drawFull(RenderManager renderer, Font font, MapPreview view, MapSession session) {
         Rect viewport = view.localBounds();
-        if (viewport.width() <= 0f || viewport.height() <= 0f) {
+        if (viewport.isEmpty()) {
             return;
         }
-        Rect top = drawTopBar(renderer, font, view, session, viewport);
-        float cardX = viewport.x() + MARGIN;
-        float cardBottom = drawCard(renderer, font, view, session, cardX, top.bottom() + MARGIN, CARD_WIDTH);
-        if (view.preview() && activeTab == TAB_LEGEND) {
-            drawReadButtons(renderer, font, session, cardX, cardBottom + 6f, CARD_WIDTH);
+        float left = viewport.x() + MARGIN;
+        float top = viewport.y() + MARGIN;
+        float right = viewport.right() - MARGIN;
+        float bottom = viewport.bottom() - MARGIN;
+        float step = Math.min(40f, Math.max(28f, (viewport.height() - 150f) / 6f));
+        float railY = top + 54f;
+        float drawerX = left + step + 18f;
+        float drawerW = Math.min(CARD_WIDTH, right - drawerX - step - 20f);
+
+        boolean miniAllowed = view.miniAllowed();
+        float commandWidth = miniAllowed ? 164f : 88f;
+        Rect commands = new Rect(right - commandWidth, top, commandWidth, 44f);
+        surface(renderer, commands);
+        float x = commands.x() + 4f;
+        iconButton(renderer, new Rect(x, top + 4f, 38f, 36f), "palette",
+                "Change theme  /  " + themeName(session.theme()), false, session::cycleTheme);
+        if (miniAllowed) {
+            iconButton(renderer, new Rect(x + 38f, top + 4f, 38f, 36f), "settings", "Minimap settings",
+                    miniSetupOpen, () -> {
+                        miniSetupOpen = !miniSetupOpen;
+                        collapsed = true;
+                    });
+            iconButton(renderer, new Rect(x + 76f, top + 4f, 38f, 36f), "map", "Switch to minimap",
+                    false, () -> view.show(MapPreview.Mode.MINI));
+        } else {
+            miniSetupOpen = false;
         }
-        drawRightStack(renderer, font, view, session, viewport, top.bottom() + MARGIN);
-        drawSelection(renderer, font, view, session, viewport);
-        drawStatus(renderer, font, view, session, viewport);
-    }
+        divider(renderer, right - 44f, top + 11f, 1f, 22f);
+        iconButton(renderer, new Rect(right - 40f, top + 4f, 36f, 36f), "multiplication", "Close map  [Esc]",
+                false, () -> view.show(MapPreview.Mode.CLOSED));
 
-    private Rect drawTopBar(RenderManager renderer, Font font, MapPreview view, MapSession session,
-                            Rect viewport) {
-        float width = Math.max(0f, viewport.width() - 2f * MARGIN);
-        Rect bar = new Rect(viewport.x() + MARGIN, viewport.y() + MARGIN, width, TOP_BAR_HEIGHT);
-        if (bar.width() <= 0f) {
-            return bar;
+        float searchW = Math.min(drawerX - left + drawerW, commands.x() - left - 12f);
+        Rect search = new Rect(left, top, Math.max(44f, searchW), 44f);
+        surface(renderer, search);
+        if (hovered(search)) {
+            renderer.roundedRect(search, 11f, HOVER);
         }
-        addHot(bar, () -> { });
-        panel(renderer, bar, 7f, PANEL, BORDER);
-
-        float lineH = lineHeight(font);
-        float textY = bar.y() + (bar.height() - lineH) / 2f;
-        float titleX = bar.x() + 12f;
-        drawText(renderer, font, "BetterMap", titleX, textY, TEXT);
-        float titleEnd = titleX + textWidth(font, "BetterMap");
-
-        String badgeText = view.preview() ? "PREVIEW" : "WORLD";
-        float badgeW = textWidth(font, badgeText) + 14f;
-        float badgeH = 20f;
-        Rect badge = new Rect(titleEnd + 8f, bar.y() + (bar.height() - badgeH) / 2f, badgeW, badgeH);
-        float badgeEnd = titleEnd + 8f;
-        if (badge.right() <= bar.right() - 8f) {
-            renderer.roundedRect(badge, 4f, TEAL_FILL);
-            renderer.strokeRoundedRect(badge, 4f, 1f, Paint.solid(TEAL));
-            drawText(renderer, font, badgeText, badge.x() + 7f, badge.y() + (badgeH - lineH) / 2f, TEXT);
-            badgeEnd = badge.right();
+        icon(renderer, "search", new Rect(left + 4f, top + 4f, 36f, 36f), ACCENT);
+        if (searchW > 115f) {
+            String prompt = fit(font, "Search places, pins or coordinates", searchW - 84f);
+            drawText(renderer, font, prompt, left + 42f, middle(search, font), TEXT);
+            Rect key = new Rect(search.right() - 33f, top + 10f, 23f, 24f);
+            renderer.roundedRect(key, 5f, BUTTON);
+            centered(renderer, font, key, "F", MUTED);
         }
+        addHot(search, view::beginSearch);
 
-        float buttonY = bar.y() + 6f;
-        float buttonH = bar.height() - 12f;
-        float rightX = bar.right() - 8f;
-        rightX = placeTopButton(renderer, font, rightX, buttonY, buttonH, "Close", STYLE_NORMAL,
-                () -> view.show(MapPreview.Mode.CLOSED));
-        rightX = placeTopButton(renderer, font, rightX, buttonY, buttonH, "Minimap", STYLE_NORMAL,
-                () -> view.show(MapPreview.Mode.MINI));
-        String themeLabel = "Theme: " + themeName(session.theme());
-        rightX = placeTopButton(renderer, font, rightX, buttonY, buttonH, themeLabel, STYLE_NORMAL,
-                session::cycleTheme);
-
-        String searchLabel = "Search: name or X,Y";
-        float searchW = Math.max(52f, textWidth(font, searchLabel) + 20f);
-        if (rightX - searchW < badgeEnd + 8f) {
-            searchLabel = "Search";
-            searchW = Math.max(52f, textWidth(font, searchLabel) + 20f);
-        }
-        float searchX = rightX - searchW;
-        if (searchX >= badgeEnd + 4f) {
-            button(renderer, font, new Rect(searchX, buttonY, searchW, buttonH), searchLabel,
-                    STYLE_ACCENT, true, view::beginSearch);
-        }
-        return bar;
-    }
-
-    private float placeTopButton(RenderManager renderer, Font font, float rightX, float y, float height,
-                                 String label, int style, Runnable action) {
-        float width = Math.max(44f, textWidth(font, label) + 18f);
-        Rect rect = new Rect(rightX - width, y, width, height);
-        button(renderer, font, rect, label, style, true, action);
-        return rect.x() - 6f;
-    }
-
-    private float drawCard(RenderManager renderer, Font font, MapPreview view, MapSession session,
-                           float x, float y, float width) {
-        if (collapsed || activeTab != TAB_HISTORY) {
-            clearHistoryArmed = false;
-        }
-        float contentH = collapsed ? 0f : tabContentHeight(font);
-        int tabRows = (6 + TABS_PER_ROW - 1) / TABS_PER_ROW;
-        float floorY = y + CARD_HEADER + 5f;
-        float tabsY = floorY + 22f + 4f;
-        float contentY = tabsY + tabRows * TAB_HEIGHT + (tabRows - 1) * TAB_GAP + 6f;
-        float totalH = collapsed ? CARD_HEADER : contentY - y + contentH + 10f;
-        Rect card = new Rect(x, y, width, totalH);
-        addHot(card, () -> { });
-        panel(renderer, card, 7f, PANEL, BORDER);
-
-        float lineH = lineHeight(font);
-        Rect header = new Rect(x, y, width, CARD_HEADER);
-        drawText(renderer, font, "Map tools", x + 10f, y + (CARD_HEADER - lineH) / 2f, TEXT);
-        String toggleLabel = collapsed ? "Show" : "Hide";
-        float toggleW = textWidth(font, toggleLabel);
-        drawText(renderer, font, toggleLabel, header.right() - 10f - toggleW,
-                y + (CARD_HEADER - lineH) / 2f, TEAL);
-        addHot(header, () -> {
-            collapsed = !collapsed;
-            clearHistoryArmed = false;
-        });
-        if (collapsed) {
-            return card.bottom();
-        }
-
-        renderer.fillRect(new Rect(x + 1f, header.bottom(), width - 2f, 1f), Paint.solid(BORDER));
-        drawFloorRow(renderer, font, session, x + 8f, floorY, width - 16f, 22f);
-
-        float tabsX = x + 8f;
-        float tabsW = width - 16f;
-        float gap = 4f;
-        float tabW = (tabsW - 2f * gap) / 3f;
-        String[] tabLabels = {"Legend", "Layers", "Pins", "Draw", "History", "Route"};
-        int[] tabIds = {TAB_LEGEND, TAB_LAYERS, TAB_PINS, TAB_DRAW, TAB_HISTORY, TAB_ROUTE};
-        for (int i = 0; i < tabLabels.length; i++) {
-            int tabId = tabIds[i];
-            int col = i % TABS_PER_ROW;
-            int row = i / TABS_PER_ROW;
-            float tabY = tabsY + row * (TAB_HEIGHT + TAB_GAP);
-            Rect tab = new Rect(tabsX + col * (tabW + gap), tabY, tabW, TAB_HEIGHT);
-            int style = activeTab == tabId ? STYLE_ACCENT : STYLE_NORMAL;
-            button(renderer, font, tab, tabLabels[i], style, true, () -> {
-                activeTab = tabId;
+        Rect rail = new Rect(left, railY, step + 8f, step * TABS.length + 8f);
+        surface(renderer, rail);
+        for (int i = 0; i < TABS.length; i++) {
+            int tab = i;
+            Rect slot = new Rect(left + 4f, railY + 4f + step * i, step, step);
+            iconButton(renderer, slot, TAB_ICONS[i], TABS[i], !collapsed && activeTab == tab, () -> {
+                collapsed = !collapsed && activeTab == tab;
+                activeTab = tab;
+                if (!collapsed && tab == TAB_PINS) {
+                    session.showLayer(MapSession.Layer.PINS);
+                } else if (!collapsed && tab == TAB_DRAW) {
+                    session.showLayer(MapSession.Layer.DRAWINGS);
+                }
+                miniSetupOpen = false;
                 clearHistoryArmed = false;
             });
         }
-
-        float contentX = x + 10f;
-        float contentW = width - 20f;
-        switch (activeTab) {
-            case TAB_LEGEND:
-                drawLegend(renderer, font, session, contentX, contentY);
-                break;
-            case TAB_LAYERS:
-                drawLayers(renderer, font, session, contentX, contentY, contentW);
-                break;
-            case TAB_PINS:
-                drawPins(renderer, font, view, session, contentX, contentY, contentW);
-                break;
-            case TAB_DRAW:
-                drawDrawTab(renderer, font, session, contentX, contentY, contentW);
-                break;
-            case TAB_HISTORY:
-                drawHistoryTab(renderer, font, session, contentX, contentY, contentW);
-                break;
-            case TAB_ROUTE:
-                drawRouteTab(renderer, font, view, session, contentX, contentY, contentW);
-                break;
-            default:
-                break;
+        drawRightStack(renderer, session, right, bottom, step);
+        drawStatus(renderer, font, view, session, viewport);
+        if (!popupOpen && view.input() == null) {
+            drawSelection(renderer, font, view, session, viewport);
         }
-        return card.bottom();
+        if (!collapsed) {
+            drawCard(renderer, font, view, session, drawerX, railY, drawerW);
+        }
+        if (miniSetupOpen) {
+            drawMiniSetup(renderer, font, view, viewport, commands);
+        }
+    }
+
+    private void drawCard(RenderManager renderer, Font font, MapPreview view, MapSession session,
+                          float x, float y, float width) {
+        boolean floors = activeTab == TAB_LAYERS;
+        boolean previewMaps = view.preview() && activeTab == TAB_LEGEND;
+        float contentY = y + 52f + (floors ? 38f : 0f);
+        List<MapSession.Pin> pins = activeTab == TAB_PINS ? filteredPins(session) : List.of();
+        float contentH = tabContentHeight(font, pins.size(), session.stops().size());
+        float totalH = contentY - y + contentH + 12f + (previewMaps ? 60f : 0f);
+        Rect card = new Rect(x, y, width, totalH);
+        surface(renderer, card);
+        icon(renderer, TAB_ICONS[activeTab], new Rect(x + 8f, y + 6f, 32f, 32f), ACCENT);
+        drawText(renderer, font, TABS[activeTab], x + 44f, y + (44f - lineHeight(font)) / 2f, TEXT);
+        iconButton(renderer, new Rect(card.right() - 38f, y + 6f, 32f, 32f), "multiplication",
+                "Close panel", false, () -> {
+                    collapsed = true;
+                    clearHistoryArmed = false;
+                });
+        divider(renderer, x + 12f, y + 43f, width - 24f, 1f);
+        if (floors) {
+            drawFloorRow(renderer, font, session, x + 12f, y + 52f, width - 24f, 28f);
+        }
+        if (previewMaps) {
+            drawReadButtons(renderer, font, session, x + 12f, contentY + contentH + 8f, width - 24f);
+        }
+        float contentX = x + 12f;
+        float contentW = width - 24f;
+        switch (activeTab) {
+            case TAB_LEGEND -> drawLegend(renderer, font, session, contentX, contentY, contentW);
+            case TAB_LAYERS -> drawLayers(renderer, font, session, contentX, contentY, contentW);
+            case TAB_PINS -> drawPins(renderer, font, view, session, pins, contentX, contentY, contentW);
+            case TAB_DRAW -> drawDrawTab(renderer, font, session, contentX, contentY, contentW);
+            case TAB_HISTORY -> drawHistoryTab(renderer, font, session, contentX, contentY, contentW);
+            case TAB_ROUTE -> drawRouteTab(renderer, font, view, session, contentX, contentY, contentW);
+            default -> throw new IllegalStateException("Unknown map panel " + activeTab);
+        }
     }
 
     private void drawFloorRow(RenderManager renderer, Font font, MapSession session, float x, float y,
                               float width, float height) {
-        float shiftW = 26f;
-        float autoW = 54f;
-        float gap = 4f;
-        float labelX = x + shiftW + gap;
-        float plusX = labelX + Math.max(0f, width - 2f * shiftW - autoW - 3f * gap);
-        float autoX = x + width - autoW;
-        button(renderer, font, new Rect(x, y, shiftW, height), "-", STYLE_NORMAL, true,
-                () -> session.shiftFloor(-1));
-        button(renderer, font, new Rect(plusX, y, shiftW, height), "+", STYLE_NORMAL, true,
-                () -> session.shiftFloor(1));
-        button(renderer, font, new Rect(autoX, y, autoW, height), "Auto",
+        iconButton(renderer, new Rect(x, y, height, height), "arrow-down", "Floor down",
+                false, () -> session.shiftFloor(-1));
+        centered(renderer, font, new Rect(x + height, y, width - 2f * height - 90f, height),
+                "Floor " + session.floor(), TEXT);
+        iconButton(renderer, new Rect(x + width - 90f - height, y, height, height), "arrow-up",
+                "Floor up", false, () -> session.shiftFloor(1));
+        button(renderer, font, new Rect(x + width - 84f, y, 84f, height), "target", "Auto",
                 session.automaticFloor() ? STYLE_ACCENT : STYLE_NORMAL, true, session::followFloor);
-        String label = "Floor " + session.floor();
-        float labelW = plusX - gap - labelX;
-        float lineH = lineHeight(font);
-        drawText(renderer, font, fit(font, label, labelW), labelX,
-                y + (height - lineH) / 2f, TEXT);
     }
 
     private void drawReadButtons(RenderManager renderer, Font font, MapSession session, float x, float y,
@@ -433,28 +440,37 @@ final class MapChrome {
         String stashLabel = stashRead ? "Stash map: known" : "Read stash map";
         float buttonH = 24f;
         float gap = 4f;
-        button(renderer, font, new Rect(x, y, width, buttonH), townLabel,
+        button(renderer, font, new Rect(x, y, width, buttonH), "town", townLabel,
                 townRead ? STYLE_NORMAL : STYLE_ACCENT, true, () -> session.readMap(false));
-        button(renderer, font, new Rect(x, y + buttonH + gap, width, buttonH), stashLabel,
+        button(renderer, font, new Rect(x, y + buttonH + gap, width, buttonH), "chest", stashLabel,
                 stashRead ? STYLE_NORMAL : STYLE_ACCENT, true, () -> session.readMap(true));
     }
 
-    private float tabContentHeight(Font font) {
+    private List<MapSession.Pin> filteredPins(MapSession session) {
+        List<MapSession.Pin> pins = session.pins();
+        if (session.pinFilter() == null) {
+            return pins;
+        }
+        return pins.stream().filter(pin -> pin.category() == session.pinFilter()).toList();
+    }
+
+    private float tabContentHeight(Font font, int pins, int stops) {
         float lineH = lineHeight(font);
         switch (activeTab) {
             case TAB_LEGEND:
-                return (MapScene.Kind.values().length + 1) * LEGEND_ROW;
+                return ((MapScene.Kind.values().length + 1) / 2 + 1) * LEGEND_ROW;
             case TAB_LAYERS:
-                return MapSession.Layer.values().length * LAYER_ROW;
+                return ((MapSession.Layer.values().length + 1) / 2) * LAYER_ROW;
             case TAB_PINS:
-                return pinFilterHeight() + PINS_VISIBLE * PIN_ROW + PAGER_ROW;
+                int rows = pins == 0 ? 2 : Math.min(pins, PINS_VISIBLE);
+                return pinFilterHeight() + rows * PIN_ROW + (pins > PINS_VISIBLE ? PAGER_ROW : 0f);
             case TAB_DRAW:
                 return 24f + 6f + lineH + 6f + 24f + 6f + lineH + 2f + lineH;
             case TAB_HISTORY:
                 return lineH + 3f + lineH + 3f + lineH + 8f + 24f + 4f + 24f + 6f + lineH;
             case TAB_ROUTE:
                 return lineH + 3f + lineH + 6f + lineH + 4f
-                        + ROUTE_STOPS_VISIBLE * ROUTE_STOP_ROW + 4f + 24f + 4f + 24f;
+                        + Math.clamp(stops, 1, ROUTE_STOPS_VISIBLE) * ROUTE_STOP_ROW + 4f + 24f + 4f + 24f;
             default:
                 return 0f;
         }
@@ -465,23 +481,25 @@ final class MapChrome {
         return rows * PIN_FILTER_ROW + (rows - 1) * PIN_FILTER_GAP + 6f;
     }
 
-    private void drawLegend(RenderManager renderer, Font font, MapSession session, float x, float y) {
+    private void drawLegend(RenderManager renderer, Font font, MapSession session, float x, float y,
+                            float width) {
         MapPalette palette = MapPalette.of(session.theme());
         MapScene.Kind[] kinds = MapScene.Kind.values();
         float lineH = lineHeight(font);
         for (int i = 0; i < kinds.length; i++) {
             MapScene.Kind kind = kinds[i];
-            float rowY = y + i * LEGEND_ROW;
-            Rect swatch = new Rect(x, rowY + (LEGEND_ROW - 11f) / 2f, 11f, 11f);
+            float rowY = y + (i / 2) * LEGEND_ROW;
+            float rowX = x + (i % 2) * width / 2f;
+            Rect swatch = new Rect(rowX, rowY + (LEGEND_ROW - 11f) / 2f, 11f, 11f);
             Color fill = palette.color(kind);
             if (fill != null) {
                 renderer.fillRect(swatch, Paint.solid(fill));
             }
             renderer.strokeRect(swatch, 1f, Paint.solid(BORDER));
-            drawText(renderer, font, kindName(kind), x + 18f,
+            drawText(renderer, font, kindName(kind), rowX + 18f,
                     rowY + (LEGEND_ROW - lineH) / 2f, TEXT);
         }
-        float knownY = y + kinds.length * LEGEND_ROW;
+        float knownY = y + ((kinds.length + 1) / 2) * LEGEND_ROW;
         Rect knownSwatch = new Rect(x, knownY + (LEGEND_ROW - 11f) / 2f, 11f, 11f);
         renderer.fillRect(knownSwatch, Paint.solid(KNOWN_SWATCH));
         renderer.strokeRect(knownSwatch, 1f, Paint.solid(BORDER));
@@ -495,65 +513,54 @@ final class MapChrome {
         float lineH = lineHeight(font);
         for (int i = 0; i < layers.length; i++) {
             MapSession.Layer layer = layers[i];
-            float rowY = y + i * LAYER_ROW;
-            Rect row = new Rect(x, rowY, width, LAYER_ROW - 2f);
+            float rowY = y + (i / 2) * LAYER_ROW;
+            float rowX = x + (i % 2) * (width / 2f + 2f);
+            Rect row = new Rect(rowX, rowY, width / 2f - 2f, LAYER_ROW - 2f);
             addHot(row, () -> session.toggle(layer));
+            if (hovered(row)) {
+                renderer.roundedRect(row, 4f, HOVER);
+            }
             boolean visible = session.visible(layer);
-            Rect track = new Rect(x, rowY + (LAYER_ROW - 2f - 12f) / 2f, 26f, 12f);
+            Rect track = new Rect(rowX, rowY + (LAYER_ROW - 2f - 12f) / 2f, 22f, 12f);
             if (visible) {
-                renderer.roundedRect(track, 6f, TEAL);
+                renderer.roundedRect(track, 6f, ACCENT);
             } else {
                 renderer.roundedRect(track, 6f, BUTTON);
-                renderer.strokeRoundedRect(track, 6f, 1f, Paint.solid(BUTTON_BORDER));
+                renderer.strokeRoundedRect(track, 6f, 1f, Paint.solid(BORDER));
             }
             float knobX = visible ? track.right() - 6f : track.x() + 6f;
             Point knob = new Point(knobX, track.y() + 6f);
-            renderer.fillCircle(knob, 4f, Paint.solid(visible ? Color.hex("#06231F") : MUTED));
-            drawText(renderer, font, layerName(layer), x + 34f,
+            renderer.fillCircle(knob, 4f, Paint.solid(visible ? INK : MUTED));
+            drawText(renderer, font, fit(font, layerName(layer), row.width() - 28f), rowX + 28f,
                     rowY + (LAYER_ROW - 2f - lineH) / 2f, visible ? TEXT : MUTED);
         }
     }
 
     private void drawPins(RenderManager renderer, Font font, MapPreview view, MapSession session,
-                          float x, float y, float width) {
+                          List<MapSession.Pin> pins, float x, float y, float width) {
         MapSession.Category[] categories = MapSession.Category.values();
         int filterCount = categories.length + 1;
         int filterCols = 2;
-        int filterRows = (filterCount + filterCols - 1) / filterCols;
-        float filterGap = 3f;
-        float colW = (width - filterGap) / 2f;
+        float colW = (width - PIN_FILTER_GAP) / 2f;
         for (int i = 0; i < filterCount; i++) {
             MapSession.Category category = i == 0 ? null : categories[i - 1];
             int col = i % filterCols;
             int row = i / filterCols;
-            Rect rect = new Rect(x + col * (colW + filterGap),
+            Rect rect = new Rect(x + col * (colW + PIN_FILTER_GAP),
                     y + row * (PIN_FILTER_ROW + PIN_FILTER_GAP), colW, PIN_FILTER_ROW);
             String label = category == null ? "All" : categoryName(category);
-            boolean selected = category == pinFilter;
-            button(renderer, font, rect, label, selected ? STYLE_ACCENT : STYLE_NORMAL, true, () -> {
-                pinFilter = category;
+            boolean selected = category == session.pinFilter();
+            int style = selected ? STYLE_ACCENT : STYLE_NORMAL;
+            button(renderer, font, rect, categoryIcon(category), label, style, true, () -> {
+                session.pinFilter(category);
                 pinsPage = 0;
             });
         }
-        float filterH = filterRows * PIN_FILTER_ROW + (filterRows - 1) * PIN_FILTER_GAP + 6f;
-        float listY = y + filterH;
+        float listY = y + pinFilterHeight();
 
-        List<MapSession.Pin> allPins = session.pins();
-        if (allPins == null) {
-            allPins = List.of();
-        }
-        List<MapSession.Pin> pins = new ArrayList<>();
-        for (MapSession.Pin pin : allPins) {
-            if (pin == null) {
-                continue;
-            }
-            if (pinFilter == null || pin.category() == pinFilter) {
-                pins.add(pin);
-            }
-        }
         float lineH = lineHeight(font);
         if (pins.isEmpty()) {
-            String empty = allPins.isEmpty() ? "No pins yet" : "No pins in category";
+            String empty = session.pins().isEmpty() ? "No pins yet" : "No pins in category";
             drawText(renderer, font, empty, x, listY + (PIN_ROW - lineH) / 2f, MUTED);
             drawText(renderer, font, fit(font, "Right-click the map to add one", width), x,
                     listY + PIN_ROW + (PIN_ROW - lineH) / 2f, DIM);
@@ -578,6 +585,9 @@ final class MapChrome {
             MapScene.Point point = pin.point();
             float rowY = listY + slot * PIN_ROW;
             Rect row = new Rect(x, rowY, width, PIN_ROW - 2f);
+            if (hovered(row)) {
+                renderer.roundedRect(row, 5f, HOVER);
+            }
             addHot(row, () -> {
                 if (point != null) {
                     session.camera(false).center(point.x(), point.y());
@@ -585,25 +595,28 @@ final class MapChrome {
                 }
             });
             Rect categoryRect = new Rect(x, rowY + (PIN_ROW - 2f - 18f) / 2f, categoryW, 18f);
-            categoryButton(renderer, font, categoryRect, pin, session);
+            categoryButton(renderer, categoryRect, pin, session);
             boolean selected = point != null && point.equals(target);
             String name = pin.name() == null ? "" : pin.name();
             float nameX = x + categoryW + 4f;
             float nameW = width - categoryW - 4f - removeW - 4f;
             String fitted = fit(font, name, nameW);
             drawText(renderer, font, fitted, nameX, rowY + (PIN_ROW - 2f - lineH) / 2f,
-                    selected ? TEAL : TEXT);
+                    selected ? ACCENT : TEXT);
             Rect remove = new Rect(x + width - removeW, rowY + 1f, removeW, PIN_ROW - 4f);
-            button(renderer, font, remove, "X", STYLE_NORMAL, true, () -> session.removePin(pin));
+            iconButton(renderer, remove, "trash", "Remove pin", false, () -> session.removePin(pin));
         }
 
+        if (pages == 1) {
+            return;
+        }
         float pagerY = listY + PINS_VISIBLE * PIN_ROW;
         float pagerH = PAGER_ROW - 4f;
         boolean canPrev = pinsPage > 0;
         boolean canNext = pinsPage < pages - 1;
-        button(renderer, font, new Rect(x, pagerY, 26f, pagerH), "<", STYLE_NORMAL, canPrev,
+        button(renderer, font, new Rect(x, pagerY, 26f, pagerH), "arrow-left", "Previous", STYLE_NORMAL, canPrev,
                 () -> pinsPage = Math.max(0, pinsPage - 1));
-        button(renderer, font, new Rect(x + width - 26f, pagerY, 26f, pagerH), ">", STYLE_NORMAL,
+        button(renderer, font, new Rect(x + width - 26f, pagerY, 26f, pagerH), "arrow-right", "Next", STYLE_NORMAL,
                 canNext, () -> pinsPage = Math.min(pages - 1, pinsPage + 1));
         String pageText = (pinsPage + 1) + " / " + pages;
         float pageW = textWidth(font, pageText);
@@ -611,20 +624,11 @@ final class MapChrome {
                 pagerY + (pagerH - lineH) / 2f, MUTED);
     }
 
-    private void categoryButton(RenderManager renderer, Font font, Rect rect, MapSession.Pin pin,
+    private void categoryButton(RenderManager renderer, Rect rect, MapSession.Pin pin,
                                 MapSession session) {
         MapSession.Category category = pin.category();
-        Color color = category == null ? null : MapExtras.color(category);
-        if (color == null) {
-            color = AMBER;
-        }
-        renderer.roundedRect(rect, 4f, color);
-        renderer.strokeRoundedRect(rect, 4f, 1f, Paint.solid(color));
-        String code = categoryCode(category);
-        float lineH = lineHeight(font);
-        drawText(renderer, font, code,
-                rect.x() + (rect.width() - textWidth(font, code)) / 2f,
-                rect.y() + (rect.height() - lineH) / 2f, Color.hex("#081118"));
+        icon(renderer, categoryIcon(category), rect, MapExtras.color(category));
+        hint(rect, manualCategory(category) ? "Change category" : categoryName(category));
         if (manualCategory(category)) {
             addHot(rect, () -> session.cycleCategory(pin));
         }
@@ -640,19 +644,21 @@ final class MapChrome {
         float third = (width - 2f * gap) / 3f;
         MapJournal.Tool[] tools = {MapJournal.Tool.PAN, MapJournal.Tool.DRAW, MapJournal.Tool.RULER};
         String[] labels = {"Pan", "Draw", "Ruler"};
+        String[] icons = {"cursor-move", "pencil", "ruler"};
         for (int i = 0; i < tools.length; i++) {
             MapJournal.Tool candidate = tools[i];
             Rect rect = new Rect(x + i * (third + gap), y, third, rowH);
-            button(renderer, font, rect, labels[i], tool == candidate ? STYLE_ACCENT : STYLE_NORMAL,
-                    true, () -> journal.tool(candidate));
+            button(renderer, font, rect, icons[i], labels[i],
+                    tool == candidate ? STYLE_ACCENT : STYLE_NORMAL,
+                    true, () -> session.selectTool(candidate));
         }
         float cursorY = y + rowH + 6f;
         drawText(renderer, font, "Ruler: " + formatDistance(journal.measured()), x, cursorY, MUTED);
         cursorY += lineH + 6f;
         float half = (width - 4f) / 2f;
-        button(renderer, font, new Rect(x, cursorY, half, rowH), "Undo", STYLE_NORMAL, true,
+        button(renderer, font, new Rect(x, cursorY, half, rowH), "undo", "Undo", STYLE_NORMAL, true,
                 journal::undo);
-        button(renderer, font, new Rect(x + half + 4f, cursorY, half, rowH), "Clear ruler",
+        button(renderer, font, new Rect(x + half + 4f, cursorY, half, rowH), "eraser", "Clear ruler",
                 STYLE_NORMAL, true, journal::clearRuler);
         cursorY += rowH + 6f;
         String hint1;
@@ -661,7 +667,7 @@ final class MapChrome {
             hint1 = "Hold LMB on map to draw";
             hint2 = "Undo removes last stroke";
         } else if (tool == MapJournal.Tool.RULER) {
-            hint1 = "Hold LMB on map to measure";
+            hint1 = "Click to add measure points";
             hint2 = "Clear ruler resets length";
         } else {
             hint1 = "Drag on map to pan view";
@@ -690,16 +696,16 @@ final class MapChrome {
         cursorY += lineH + 3f;
         drawText(renderer, font, "Heat cells: " + heatCount, x, cursorY, TEXT);
         cursorY += lineH + 8f;
-        button(renderer, font, new Rect(x, cursorY, half, rowH), "Heat",
+        button(renderer, font, new Rect(x, cursorY, half, rowH), "fire", "Heat",
                 journal.heat() ? STYLE_ACCENT : STYLE_NORMAL, true, journal::toggleHeat);
-        button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH), "Tracking",
+        button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH), "target", "Tracking",
                 journal.tracking() ? STYLE_ACCENT : STYLE_NORMAL, true, journal::toggleTracking);
         cursorY += rowH + gap;
-        button(renderer, font, new Rect(x, cursorY, half, rowH), "Trail",
+        button(renderer, font, new Rect(x, cursorY, half, rowH), "branch", "Trail",
                 session.visible(MapSession.Layer.TRAIL) ? STYLE_ACCENT : STYLE_NORMAL, true,
                 () -> session.toggle(MapSession.Layer.TRAIL));
         button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH),
-                clearHistoryArmed ? "Confirm?" : "Clear history",
+                "trash", clearHistoryArmed ? "Confirm?" : "Clear history",
                 clearHistoryArmed ? STYLE_ACCENT : STYLE_NORMAL, true, () -> {
                     if (!clearHistoryArmed) {
                         clearHistoryArmed = true;
@@ -713,7 +719,7 @@ final class MapChrome {
                 ? "Click again to confirm clear"
                 : "Resets trail and distance";
         drawText(renderer, font, fit(font, hint, width), x, cursorY,
-                clearHistoryArmed ? AMBER : MUTED);
+                clearHistoryArmed ? ACCENT : MUTED);
     }
 
     private void drawRouteTab(RenderManager renderer, Font font, MapPreview view, MapSession session,
@@ -753,25 +759,25 @@ final class MapChrome {
         }
         drawText(renderer, font, stopsLabel, x, cursorY, TEXT);
         if (pages > 1) {
-            float pagerH = 16f;
+            float pagerH = 20f;
             float pagerY = cursorY - 1f;
-            float arrowW = 18f;
+            float arrowW = 22f;
             float nextX = x + width - arrowW;
             String pageText = (routeStopsPage + 1) + "/" + pages;
             float pageW = textWidth(font, pageText);
             float pageX = nextX - 4f - pageW;
             float prevX = pageX - 4f - arrowW;
-            button(renderer, font, new Rect(prevX, pagerY, arrowW, pagerH), "<", STYLE_NORMAL,
+            button(renderer, font, new Rect(prevX, pagerY, arrowW, pagerH), "arrow-left", "Previous", STYLE_NORMAL,
                     routeStopsPage > 0,
                     () -> routeStopsPage = Math.max(0, routeStopsPage - 1));
             drawText(renderer, font, pageText, pageX, cursorY, MUTED);
-            button(renderer, font, new Rect(nextX, pagerY, arrowW, pagerH), ">", STYLE_NORMAL,
+            button(renderer, font, new Rect(nextX, pagerY, arrowW, pagerH), "arrow-right", "Next", STYLE_NORMAL,
                     routeStopsPage < pages - 1,
                     () -> routeStopsPage = Math.min(pages - 1, routeStopsPage + 1));
         }
         cursorY += lineH + 4f;
 
-        float guideButtonW = 44f;
+        float guideButtonW = 78f;
         for (int slot = 0; slot < ROUTE_STOPS_VISIBLE; slot++) {
             float rowY = cursorY + slot * ROUTE_STOP_ROW;
             int index = routeStopsPage * ROUTE_STOPS_VISIBLE + slot;
@@ -783,159 +789,92 @@ final class MapChrome {
                             rowY + (ROUTE_STOP_ROW - 2f - lineH) / 2f, TEXT);
                     Rect guide = new Rect(x + width - guideButtonW, rowY, guideButtonW,
                             ROUTE_STOP_ROW - 2f);
-                    button(renderer, font, guide, "Guide", STYLE_NORMAL, true, () -> view.guide(stop));
+                    button(renderer, font, guide, "compass", "Guide", STYLE_NORMAL, true,
+                            () -> view.guide(stop));
                 }
             } else if (slot == 0 && stops.isEmpty()) {
                 drawText(renderer, font, "No stops", x, rowY + (ROUTE_STOP_ROW - 2f - lineH) / 2f,
                         DIM);
             }
         }
-        cursorY += ROUTE_STOPS_VISIBLE * ROUTE_STOP_ROW + 4f;
+        cursorY += Math.clamp(stops.size(), 1, ROUTE_STOPS_VISIBLE) * ROUTE_STOP_ROW + 4f;
         MapScene.Point target = view.target();
         MapScene.Point guidePoint = target;
         if (guidePoint == null && !stops.isEmpty()) {
             guidePoint = stops.get(0);
         }
         MapScene.Point goal = guidePoint;
-        button(renderer, font, new Rect(x, cursorY, half, rowH), "Guide target", STYLE_NORMAL,
+        button(renderer, font, new Rect(x, cursorY, half, rowH), "compass", "Guide target", STYLE_NORMAL,
                 goal != null, () -> view.guide(goal));
-        button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH), "Clear guide",
+        button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH), "invisible", "Clear guide",
                 STYLE_NORMAL, true, () -> view.guide(null));
         cursorY += rowH + gap;
-        button(renderer, font, new Rect(x, cursorY, width, rowH), "Clear route", STYLE_NORMAL,
+        button(renderer, font, new Rect(x, cursorY, width, rowH), "trash", "Clear route", STYLE_NORMAL,
                 hasRoute || !stops.isEmpty(), () -> {
                     routeStopsPage = 0;
-                    session.clearRoute();
+                    view.clearRoute();
                 });
     }
 
-    private void drawRightStack(RenderManager renderer, Font font, MapPreview view, MapSession session,
-                                Rect viewport, float topY) {
-        float x = viewport.right() - MARGIN - RIGHT_STACK_WIDTH;
-        if (x < viewport.x() + MARGIN) {
-            x = viewport.x() + MARGIN;
-        }
-        float y = topY;
-        Rect compass = new Rect(x, y, RIGHT_STACK_WIDTH, 46f);
-        addHot(compass, () -> { });
-        panel(renderer, compass, 7f, PANEL, BORDER);
+    private void drawRightStack(RenderManager renderer, MapSession session, float right, float bottom,
+                                float step) {
         MapCamera camera = session.camera(false);
-        double angle = camera.angle();
-        Point dial = new Point(compass.x() + 24f, compass.y() + compass.height() / 2f);
-        renderer.strokeCircle(dial, 15f, 1f, Paint.solid(BUTTON_BORDER));
-        float dirX = (float) Math.sin(angle);
-        float dirY = (float) -Math.cos(angle);
-        Point tail = new Point(dial.x() - dirX * 8f, dial.y() - dirY * 8f);
-        Point tip = new Point(dial.x() + dirX * 11f, dial.y() + dirY * 11f);
-        renderer.strokeLine(tail, tip, 2f, Paint.solid(TEAL));
-        renderer.fillCircle(tip, 2.5f, Paint.solid(TEAL));
-        float lineH = lineHeight(font);
-        drawText(renderer, font, "N", compass.x() + 50f,
-                compass.y() + (compass.height() - lineH) / 2f, TEXT);
-
-        float gap = 4f;
-        float half = (RIGHT_STACK_WIDTH - gap) / 2f;
-        float rowH = 26f;
-        float rowY = compass.bottom() + 6f;
-        button(renderer, font, new Rect(x, rowY, half, rowH), "+", STYLE_NORMAL, true,
-                () -> session.camera(false).zoomAt(0.0, 0.0, ZOOM_IN));
-        button(renderer, font, new Rect(x + half + gap, rowY, half, rowH), "-", STYLE_NORMAL, true,
-                () -> session.camera(false).zoomAt(0.0, 0.0, ZOOM_OUT));
-        rowY += rowH + gap;
-        button(renderer, font, new Rect(x, rowY, half, rowH), "Rot L", STYLE_NORMAL, true,
-                () -> session.camera(false).rotateAt(0.0, 0.0, -ROTATE_STEP));
-        button(renderer, font, new Rect(x + half + gap, rowY, half, rowH), "Rot R", STYLE_NORMAL, true,
-                () -> session.camera(false).rotateAt(0.0, 0.0, ROTATE_STEP));
-        rowY += rowH + gap;
-        button(renderer, font, new Rect(x, rowY, RIGHT_STACK_WIDTH, rowH), "Center", STYLE_NORMAL, true,
-                () -> session.recenter(false));
-        rowY += rowH + gap;
-        Rect setupButton = new Rect(x, rowY, RIGHT_STACK_WIDTH, rowH);
-        button(renderer, font, setupButton, "Mini setup",
-                miniSetupOpen ? STYLE_ACCENT : STYLE_NORMAL, true,
-                () -> miniSetupOpen = !miniSetupOpen);
-        if (miniSetupOpen) {
-            drawMiniSetup(renderer, font, view, viewport, setupButton);
+        float x = right - step - 4f;
+        float y = bottom - step * 6f - 18f;
+        surface(renderer, new Rect(x - 4f, y - 4f, step + 8f, 6f * step + 22f));
+        Rect north = new Rect(x, y, step, step);
+        if (hovered(north)) {
+            renderer.roundedRect(north, 7f, HOVER);
         }
+        Transform rotation = Transform.rotation((float) (camera.angle() - Math.PI / 4.0)).around(north.center());
+        renderer.withTransform(rotation, () -> icon(renderer, "compass", north, ACCENT));
+        hint(north, "North up  /  " + Math.round(Math.toDegrees(camera.angle())) + "°");
+        addHot(north, () -> camera.setAngle(0.0));
+        iconButton(renderer, new Rect(x, y + step, step, step), "rotate-left", "Rotate left  [Q]",
+                false, () -> camera.rotateAt(0.0, 0.0, -ROTATE_STEP));
+        iconButton(renderer, new Rect(x, y + step * 2f, step, step), "rotate-right", "Rotate right  [E]",
+                false, () -> camera.rotateAt(0.0, 0.0, ROTATE_STEP));
+        y += step * 3f + 7f;
+        divider(renderer, x + 5f, y - 4f, step - 10f, 1f);
+        iconButton(renderer, new Rect(x, y, step, step), "target", "Center on player  [C]",
+                false, () -> session.recenter(false));
+        y += step + 7f;
+        divider(renderer, x + 5f, y - 4f, step - 10f, 1f);
+        iconButton(renderer, new Rect(x, y, step, step), "plus", "Zoom in",
+                false, () -> camera.zoomAt(0.0, 0.0, ZOOM_IN));
+        iconButton(renderer, new Rect(x, y + step, step, step), "minus", "Zoom out",
+                false, () -> camera.zoomAt(0.0, 0.0, ZOOM_OUT));
     }
 
     private void drawMiniSetup(RenderManager renderer, Font font, MapPreview view, Rect viewport,
                                Rect anchor) {
         MiniLayout layout = view.layoutMini();
         MiniLayout.State state = layout.state();
-        boolean round = state != null && state.round();
-        boolean follow = state != null && state.follow();
-        boolean rotate = state != null && state.rotate();
-        boolean autoZoom = state != null && state.autoZoom();
-
-        float width = 196f;
-        float maxWidth = viewport.width() - 2f * MARGIN;
-        if (maxWidth > 0f && width > maxWidth) {
-            width = maxWidth;
-        }
-        float padding = 10f;
-        float gap = 4f;
-        float rowH = 24f;
-        float contentW = width - 2f * padding;
-        float half = (contentW - gap) / 2f;
-        float lineH = lineHeight(font);
-        float hintsH = lineH * 2f + 2f;
-        float height = padding + lineH + 6f + rowH * 3f + gap * 2f + 8f + hintsH + padding;
-
-        float statusTop = viewport.bottom() - MARGIN - STATUS_HEIGHT;
-        float maxBottom = statusTop - 4f;
-        float y = anchor.bottom() + 6f;
-        if (y + height > maxBottom) {
-            y = maxBottom - height;
-        }
-        if (y < viewport.y() + MARGIN) {
-            y = viewport.y() + MARGIN;
-        }
-        float x = viewport.right() - MARGIN - width;
-        if (x < viewport.x() + MARGIN) {
-            x = viewport.x() + MARGIN;
-        }
-        Rect panelRect = new Rect(x, y, width, height);
-        addHot(panelRect, () -> { });
-        panel(renderer, panelRect, 6f, PANEL_DEEP, BORDER);
-
-        float textX = x + padding;
-        float textY = y + padding;
-        drawText(renderer, font, "Mini setup", textX, textY, TEAL);
-        textY += lineH + 6f;
-
-        float left = textX;
-        float right = textX + half + gap;
-        button(renderer, font, new Rect(left, textY, half, rowH), "Follow",
-                follow ? STYLE_ACCENT : STYLE_NORMAL, true, () -> {
-                    layout.toggleFollow();
-                    view.applyMini();
-                });
-        button(renderer, font, new Rect(right, textY, half, rowH), "Heading up",
-                rotate ? STYLE_ACCENT : STYLE_NORMAL, true, () -> {
-                    layout.toggleRotate();
-                    view.applyMini();
-                });
-        textY += rowH + gap;
-        button(renderer, font, new Rect(left, textY, half, rowH), "Auto zoom",
-                autoZoom ? STYLE_ACCENT : STYLE_NORMAL, true, () -> {
-                    layout.toggleAutoZoom();
-                    view.applyMini();
-                });
-        button(renderer, font, new Rect(right, textY, half, rowH), round ? "Round" : "Square",
-                round ? STYLE_ACCENT : STYLE_NORMAL, true, () -> {
-                    layout.toggleRound();
-                    view.applyMini();
-                });
-        textY += rowH + gap;
-        button(renderer, font, new Rect(left, textY, contentW, rowH), "Reset", STYLE_NORMAL, true, () -> {
-            layout.reset();
-            view.applyMini();
-        });
-        textY += rowH + 8f;
-        drawText(renderer, font, "Arrows: move minimap", textX, textY, MUTED);
-        textY += lineH + 2f;
-        drawText(renderer, font, "Stripes: resize minimap", textX, textY, MUTED);
+        float width = Math.min(278f, viewport.width() - 2f * MARGIN - 58f);
+        float x = anchor.right() - width - 58f;
+        float y = anchor.bottom() + 10f;
+        Rect box = new Rect(x, y, width, 204f);
+        surface(renderer, box);
+        drawText(renderer, font, "Minimap settings", x + 14f, y + 22f - lineHeight(font) / 2f, TEXT);
+        iconButton(renderer, new Rect(box.right() - 38f, y + 6f, 32f, 32f), "multiplication",
+                "Close settings", false, () -> miniSetupOpen = false);
+        float half = (width - 30f) / 2f;
+        x += 12f;
+        y += 46f;
+        float right = x + half + 6f;
+        button(renderer, font, new Rect(x, y, half, 32f), "target", "Follow",
+                state.follow() ? STYLE_ACCENT : STYLE_NORMAL, true, layout::toggleFollow);
+        button(renderer, font, new Rect(right, y, half, 32f), "compass", "Heading up",
+                state.rotate() ? STYLE_ACCENT : STYLE_NORMAL, true, layout::toggleRotate);
+        y += 38f;
+        button(renderer, font, new Rect(x, y, half, 32f), "zoom-in", "Auto zoom",
+                state.autoZoom() ? STYLE_ACCENT : STYLE_NORMAL, true, layout::toggleAutoZoom);
+        button(renderer, font, new Rect(right, y, half, 32f), state.round() ? "circle" : "square",
+                state.round() ? "Round" : "Square", STYLE_NORMAL, true, layout::toggleRound);
+        y += 38f;
+        button(renderer, font, new Rect(x, y, width - 24f, 32f), "restore", "Reset minimap",
+                STYLE_NORMAL, true, layout::reset);
+        drawText(renderer, font, "Drag the corners to move or resize.", x, y + 44f, MUTED);
     }
 
     private void drawSelection(RenderManager renderer, Font font, MapPreview view, MapSession session,
@@ -945,108 +884,91 @@ final class MapChrome {
             return;
         }
         MapCamera camera = session.camera(false);
-        float centerX = viewport.x() + viewport.width() / 2f;
-        float centerY = viewport.y() + viewport.height() / 2f;
-        float sx = centerX + (float) camera.screenX(target.x(), target.y());
-        float sy = centerY + (float) camera.screenY(target.x(), target.y());
-        if (sx >= viewport.x() - 12f && sx <= viewport.right() + 12f
-                && sy >= viewport.y() - 12f && sy <= viewport.bottom() + 12f) {
-            Point ring = new Point(sx, sy);
-            renderer.strokeCircle(ring, 10f, 2f, Paint.solid(TEAL));
-            renderer.fillCircle(ring, 2.5f, Paint.solid(TEAL));
+        float sx = viewport.center().x() + (float) camera.screenX(target.x(), target.y());
+        float sy = viewport.center().y() + (float) camera.screenY(target.x(), target.y());
+        if (!hit(sx, sy) && viewport.contains(sx, sy)) {
+            targetRing(renderer, new Point(sx, sy), 16f);
         }
+        String coords = formatPoint(target);
+        float width = Math.min(viewport.width() - 156f, textWidth(font, coords) + 154f);
+        float y = viewport.bottom() - MARGIN - 94f;
+        Rect bar = new Rect(viewport.center().x() - width / 2f, y, width, 44f);
+        surface(renderer, bar);
+        drawText(renderer, font, fit(font, coords, width - 144f), bar.x() + 14f, middle(bar, font), TEXT);
+        float x = bar.right() - 120f;
+        Rect go = new Rect(x, y + 4f, 36f, 36f);
+        if (session.known(target)) {
+            iconButton(renderer, go, "sign", "Navigate  [R]", true, view::navigate);
+        } else {
+            icon(renderer, "sign", go, DIM);
+            hint(go, "Explore this area to navigate");
+        }
+        iconButton(renderer, new Rect(x + 40f, y + 4f, 36f, 36f), "pushpin", "Add pin",
+                false, () -> view.beginPin(target));
+        iconButton(renderer, new Rect(x + 80f, y + 4f, 36f, 36f), "multiplication", "Clear selection",
+                false, () -> view.select(null));
+    }
 
-        float lineH = lineHeight(font);
-        String coords = "Target  " + formatPoint(target);
-        String navLabel = "Navigate";
-        String pinLabel = "Add pin";
-        float navW = Math.max(64f, textWidth(font, navLabel) + 20f);
-        float pinW = Math.max(60f, textWidth(font, pinLabel) + 20f);
-        float barW = 10f + textWidth(font, coords) + 8f + navW + 6f + pinW + 10f;
-        float barH = 32f;
-        float statusTop = viewport.bottom() - MARGIN - STATUS_HEIGHT;
-        float barY = statusTop - MARGIN - barH;
-        float barX = clamp(centerX - barW / 2f, viewport.x() + MARGIN, viewport.right() - MARGIN - barW);
-        Rect bar = new Rect(barX, barY, barW, barH);
-        addHot(bar, () -> { });
-        panel(renderer, bar, 7f, PANEL, BORDER);
-        drawText(renderer, font, coords, bar.x() + 10f, bar.y() + (barH - lineH) / 2f, TEXT);
-        float buttonX = bar.x() + 10f + textWidth(font, coords) + 8f;
-        float buttonY = bar.y() + (barH - 24f) / 2f;
-        boolean canNavigate = view.preview() || session.known(target);
-        button(renderer, font, new Rect(buttonX, buttonY, navW, 24f), navLabel, STYLE_ACCENT, canNavigate,
-                view::navigate);
-        button(renderer, font, new Rect(buttonX + navW + 6f, buttonY, pinW, 24f), pinLabel,
-                STYLE_NORMAL, true, () -> view.beginPin(target));
+    private static void targetRing(RenderManager renderer, Point center, float radius) {
+        renderer.strokeCircle(center, radius, 4f, Paint.solid(PANEL_DEEP));
+        renderer.strokeCircle(center, radius, 2f, Paint.solid(ACCENT));
     }
 
     private void drawStatus(RenderManager renderer, Font font, MapPreview view, MapSession session,
                             Rect viewport) {
-        float width = Math.max(0f, viewport.width() - 2f * MARGIN);
-        Rect status = new Rect(viewport.x() + MARGIN, viewport.bottom() - MARGIN - STATUS_HEIGHT,
-                width, STATUS_HEIGHT);
-        if (status.width() <= 0f) {
-            return;
-        }
-        addHot(status, () -> { });
-        panel(renderer, status, 6f, PANEL, BORDER);
-        float lineH = lineHeight(font);
-        float textY = status.y() + (status.height() - lineH) / 2f;
         MapCamera camera = session.camera(false);
         MapScene.Point cursor = view.worldCursor();
-        String coords;
-        if (cursor != null) {
-            coords = String.format(Locale.ROOT, "X %.0f   Y %.0f", cursor.x(), cursor.y());
-        } else {
-            coords = String.format(Locale.ROOT, "Center %.0f, %.0f", camera.x(), camera.y());
+        String coords = cursor == null || hit(hoverX, hoverY)
+                ? String.format(Locale.ROOT, "X %.0f, Y %.0f", camera.x(), camera.y()) : formatPoint(cursor);
+        float left = viewport.x() + MARGIN;
+        float y = viewport.bottom() - MARGIN - 38f;
+        float right = viewport.right() - MARGIN - 62f;
+        if (!session.route().isEmpty()) {
+            String distance = formatDistance(session.remaining()) + " left";
+            float width = textWidth(font, distance) + 86f;
+            Rect route = new Rect(right - width, y, width, 38f);
+            surface(renderer, route);
+            icon(renderer, "flag", new Rect(route.x() + 5f, y + 3f, 32f, 32f), ACCENT);
+            drawText(renderer, font, distance, route.x() + 40f, middle(route, font), TEXT);
+            iconButton(renderer, new Rect(right - 35f, y + 3f, 32f, 32f), "multiplication",
+                    "Clear route", false, view::clearRoute);
+            right = route.x() - 10f;
         }
-        String leftText = coords + "   |   " + String.format(Locale.ROOT, "Zoom %.2fx", camera.scale());
-        float leftX = status.x() + 10f;
-        drawText(renderer, font, leftText, leftX, textY, TEXT);
-        float leftEnd = leftX + textWidth(font, leftText);
-        float rightEdge = status.right() - 10f;
-
-        List<MapScene.Point> route = session.route();
-        if (route != null && !route.isEmpty()) {
-            String clearLabel = "Clear";
-            float clearW = Math.max(46f, textWidth(font, clearLabel) + 16f);
-            Rect clear = new Rect(rightEdge - clearW, status.y() + 3f, clearW, status.height() - 6f);
-            button(renderer, font, clear, clearLabel, STYLE_NORMAL, true, session::clearRoute);
-            rightEdge = clear.x() - 8f;
-            String routeText = String.format(Locale.ROOT, "Route %.1f", session.routeDistance());
-            float routeW = textWidth(font, routeText);
-            drawText(renderer, font, routeText, rightEdge - routeW, textY, TEAL);
-            rightEdge -= routeW + 12f;
-        }
-        String hintsFull = "Drag: pan   RMB drag: rotate   Wheel: zoom   Q/E: rotate";
-        String hintsCompact = "Drag: pan   RMB drag/Q/E: rotate   Wheel: zoom";
+        MapJournal.Tool tool = session.journal().tool();
         String message = view.message();
-        boolean hasMessage = message != null && !message.isEmpty();
-        float messageX = leftEnd + 14f;
-        if (hasMessage && rightEdge - messageX > 24f) {
-            String fitted = fit(font, message, rightEdge - messageX);
-            drawText(renderer, font, fitted, messageX, textY, MESSAGE);
-            float hintMinX = messageX + textWidth(font, fitted) + 12f;
-            drawHints(renderer, font, rightEdge, hintMinX, textY, hintsFull, hintsCompact);
-        } else {
-            drawHints(renderer, font, rightEdge, leftEnd + 10f, textY, hintsFull, hintsCompact);
+        if (message.isBlank() && tool != MapJournal.Tool.PAN) {
+            message = tool == MapJournal.Tool.DRAW ? "Drawing   /   Esc to finish"
+                    : "Ruler   /   " + formatDistance(session.journal().measured()) + "   /   Esc to finish";
         }
-    }
-
-    private void drawHints(RenderManager renderer, Font font, float rightEdge, float minX, float y,
-                           String full, String compact) {
-        float available = rightEdge - minX;
-        if (available <= 24f) {
+        if (!message.isBlank()) {
+            String fitted = fit(font, message, right - left - 28f);
+            float width = textWidth(font, fitted) + 28f;
+            Rect notice = new Rect(Math.max(left, (left + right - width) / 2f), y, width, 38f);
+            surface(renderer, notice);
+            centered(renderer, font, notice, fitted, ACCENT);
+            right = notice.x() - 10f;
+        }
+        float coordW = textWidth(font, coords) + 28f;
+        if (right - left < coordW) {
             return;
         }
-        String chosen = null;
-        if (textWidth(font, full) <= available) {
-            chosen = full;
-        } else if (textWidth(font, compact) <= available) {
-            chosen = compact;
+        boolean scaleVisible = right - left >= coordW + 106f;
+        Rect status = new Rect(left, y, coordW + (scaleVisible ? 106f : 0f), 38f);
+        surface(renderer, status);
+        drawText(renderer, font, coords, left + 14f, middle(status, font), TEXT);
+        if (hovered(status)) {
+            hint(status, String.format(Locale.ROOT, "Zoom %.2fx", camera.scale()));
         }
-        if (chosen != null) {
-            drawText(renderer, font, chosen, rightEdge - textWidth(font, chosen), y, MUTED);
+        if (scaleVisible) {
+            divider(renderer, left + coordW, y + 8f, 1f, 22f);
+            double distance = camera.scaleBarDistance();
+            float length = (float) (distance * camera.scale());
+            float center = status.right() - 53f;
+            String label = distance >= 1000 ? (int) (distance / 1000) + " km" : (int) distance + " m";
+            centered(renderer, font, new Rect(center - 44f, y + 2f, 88f, 22f), label, MUTED);
+            renderer.fillRect(new Rect(center - length / 2f, y + 28f, length, 2f), Paint.solid(ACCENT));
+            renderer.fillRect(new Rect(center - length / 2f, y + 24f, 2f, 6f), Paint.solid(ACCENT));
+            renderer.fillRect(new Rect(center + length / 2f - 2f, y + 24f, 2f, 6f), Paint.solid(ACCENT));
         }
     }
 
@@ -1069,19 +991,16 @@ final class MapChrome {
             boolean inside;
             if (view.round()) {
                 float radius = Math.min(map.width(), map.height()) / 2f;
-                // Ring radius 8 plus half of the 2 px stroke must stay inside the circular mask.
-                float limit = radius - 9f;
+                float limit = radius - 14f;
                 float dx = sx - centerX;
                 float dy = sy - centerY;
                 inside = limit > 0f && dx * dx + dy * dy <= limit * limit;
             } else {
-                inside = sx >= map.x() + 11f && sx <= map.right() - 11f
-                        && sy >= map.y() + 11f && sy <= map.bottom() - 11f;
+                inside = sx >= map.x() + 14f && sx <= map.right() - 14f
+                        && sy >= map.y() + 14f && sy <= map.bottom() - 14f;
             }
             if (inside) {
-                Point ring = new Point(sx, sy);
-                renderer.strokeCircle(ring, 8f, 2f, Paint.solid(TEAL));
-                renderer.fillCircle(ring, 2f, Paint.solid(TEAL));
+                targetRing(renderer, new Point(sx, sy), 12f);
             }
         }
 
@@ -1095,159 +1014,79 @@ final class MapChrome {
             renderer.strokeRoundedRect(map, 4f, 1.5f, Paint.solid(FRAME));
         }
 
+        MiniLayout.Box box = new MiniLayout.Box(map.x(), map.y(), map.width());
+        boolean show = !modal && acceptsMiniPointer(box, view.round(), hoverX, hoverY);
+        optionsArea = Rect.EMPTY;
+        if (!show) {
+            miniToolbar = null;
+            miniOptions = false;
+            return;
+        }
+        miniToolbar = box.toolbar(viewport.width());
         drawMiniHandles(renderer, view);
-        drawMiniControls(renderer, font, view, map);
+        drawMiniControls(renderer, view, map);
     }
 
     private void drawMiniHandles(RenderManager renderer, MapPreview view) {
         Rect move = view.miniMoveHandle();
-        if (move != null && move.width() > 0f && move.height() > 0f) {
-            drawMoveHandle(renderer, move);
-        }
         Rect resize = view.miniResizeHandle();
-        if (resize != null && resize.width() > 0f && resize.height() > 0f) {
-            drawResizeHandle(renderer, resize);
-        }
+        renderer.roundedRect(move, 7f, hovered(move) ? HOVER : PANEL);
+        renderer.roundedRect(resize, 7f, hovered(resize) ? HOVER : PANEL);
+        icon(renderer, "cursor-move", move, TEXT);
+        icon(renderer, "cursor-diagonal-resize", resize, TEXT);
+        hint(move, "Drag to move");
+        hint(resize, "Drag to resize");
     }
 
-    private void drawMoveHandle(RenderManager renderer, Rect rect) {
-        Rect box = handleBox(rect);
-        panel(renderer, box, 4f, PANEL_DEEP, BUTTON_BORDER);
-        float cx = box.x() + box.width() / 2f;
-        float cy = box.y() + box.height() / 2f;
-        float len = Math.min(box.width(), box.height()) * 0.27f;
-        float head = Math.max(2f, len * 0.45f);
-        Paint paint = Paint.solid(TEAL);
-        renderer.strokeLine(new Point(cx - len, cy), new Point(cx + len, cy), 1.5f, paint);
-        renderer.strokeLine(new Point(cx, cy - len), new Point(cx, cy + len), 1.5f, paint);
-        renderer.strokeLine(new Point(cx + len, cy), new Point(cx + len - head, cy - head), 1.5f, paint);
-        renderer.strokeLine(new Point(cx + len, cy), new Point(cx + len - head, cy + head), 1.5f, paint);
-        renderer.strokeLine(new Point(cx - len, cy), new Point(cx - len + head, cy - head), 1.5f, paint);
-        renderer.strokeLine(new Point(cx - len, cy), new Point(cx - len + head, cy + head), 1.5f, paint);
-        renderer.strokeLine(new Point(cx, cy - len), new Point(cx - head, cy - len + head), 1.5f, paint);
-        renderer.strokeLine(new Point(cx, cy - len), new Point(cx + head, cy - len + head), 1.5f, paint);
-        renderer.strokeLine(new Point(cx, cy + len), new Point(cx - head, cy + len - head), 1.5f, paint);
-        renderer.strokeLine(new Point(cx, cy + len), new Point(cx + head, cy + len - head), 1.5f, paint);
-    }
-
-    private void drawResizeHandle(RenderManager renderer, Rect rect) {
-        Rect box = handleBox(rect);
-        panel(renderer, box, 4f, PANEL_DEEP, BUTTON_BORDER);
-        float inset = Math.min(box.width(), box.height()) * 0.28f;
-        float left = box.x() + inset;
-        float right = box.right() - inset;
-        float top = box.y() + inset;
-        float bottom = box.bottom() - inset;
-        float step = (right - left) * 0.32f;
-        Paint paint = Paint.solid(TEAL);
-        for (int i = 0; i < 3; i++) {
-            float offset = i * step;
-            renderer.strokeLine(new Point(left + offset, bottom), new Point(right, top + offset),
-                    1.5f, paint);
-        }
-    }
-
-    private static Rect handleBox(Rect rect) {
-        float inset = 2f;
-        float width = Math.max(0f, rect.width() - 2f * inset);
-        float height = Math.max(0f, rect.height() - 2f * inset);
-        return new Rect(rect.x() + inset, rect.y() + inset, width, height);
-    }
-
-    private void drawMiniControls(RenderManager renderer, Font font, MapPreview view, Rect map) {
+    private void drawMiniControls(RenderManager renderer, MapPreview view, Rect map) {
         MiniLayout layout = view.layoutMini();
         MiniLayout.State state = layout.state();
-        boolean round = state != null && state.round();
-        boolean follow = state != null && state.follow();
-        boolean rotate = state != null && state.rotate();
-        boolean autoZoom = state != null && state.autoZoom();
-
-        String[] row1Labels = {"Full", round ? "Round" : "Square", "+", "-", "Close"};
-        Runnable[] row1Actions = {
-                () -> view.show(MapPreview.Mode.FULL),
-                () -> {
-                    layout.toggleRound();
-                    view.applyMini();
-                },
-                () -> view.zoomMini(ZOOM_IN),
-                () -> view.zoomMini(ZOOM_OUT),
-                () -> view.show(MapPreview.Mode.CLOSED)
-        };
-        int[] row1Styles = {
-                STYLE_ACCENT,
-                round ? STYLE_ACCENT : STYLE_NORMAL,
-                STYLE_NORMAL,
-                STYLE_NORMAL,
-                STYLE_NORMAL
-        };
-        String[] row2Labels = {"Follow", "Heading", "Auto"};
-        Runnable[] row2Actions = {
-                () -> {
-                    layout.toggleFollow();
-                    view.applyMini();
-                },
-                () -> {
-                    layout.toggleRotate();
-                    view.applyMini();
-                },
-                () -> {
-                    layout.toggleAutoZoom();
-                    view.applyMini();
-                }
-        };
-        int[] row2Styles = {
-                follow ? STYLE_ACCENT : STYLE_NORMAL,
-                rotate ? STYLE_ACCENT : STYLE_NORMAL,
-                autoZoom ? STYLE_ACCENT : STYLE_NORMAL
-        };
-
-        float gap = 3f;
-        float buttonH = 24f;
-        float rowGap = 4f;
-        float x = map.x();
-        float y = map.bottom() + 6f;
-        drawMiniRow(renderer, font, x, y, map.width(), row1Labels, row1Actions, row1Styles, gap, buttonH);
-        drawMiniRow(renderer, font, x, y + buttonH + rowGap, map.width(), row2Labels, row2Actions,
-                row2Styles, gap, buttonH);
-    }
-
-    private void drawMiniRow(RenderManager renderer, Font font, float x, float y, float width,
-                             String[] labels, Runnable[] actions, int[] styles, float gap, float height) {
-        if (labels == null || labels.length == 0 || width <= 0f) {
-            return;
+        float width = miniToolbar.width();
+        float step = miniToolbar.step();
+        float x = miniToolbar.x();
+        float y = miniToolbar.y();
+        addHot(new Rect(x, map.bottom(), width, y - map.bottom()), () -> { });
+        surface(renderer, new Rect(x, y, width, step + 8f));
+        x += 4f;
+        y += 4f;
+        if (view.fullAllowed()) {
+            iconButton(renderer, new Rect(x, y, step, step), "expand", "Full map", false,
+                    () -> view.show(MapPreview.Mode.FULL));
+        } else {
+            x -= step / 2f;
         }
-        float available = Math.max(0f, width - gap * (labels.length - 1));
-        float[] widths = new float[labels.length];
-        float total = 0f;
-        for (int i = 0; i < labels.length; i++) {
-            String symbol = labels[i];
-            float minWidth = "+".equals(symbol) || "-".equals(symbol) ? 22f : 24f;
-            float natural = Math.max(minWidth, textWidth(font, symbol) + 8f);
-            widths[i] = natural;
-            total += natural;
-        }
-        if (total > available && total > 0f) {
-            float scale = available / total;
-            float adjusted = 0f;
-            for (int i = 0; i < widths.length; i++) {
-                widths[i] = Math.max(16f, widths[i] * scale);
-                adjusted += widths[i];
+        iconButton(renderer, new Rect(x + step, y, step, step), "minus", "Zoom out", false,
+                () -> view.zoomMini(ZOOM_OUT));
+        iconButton(renderer, new Rect(x + 2f * step, y, step, step), "plus", "Zoom in", false,
+                () -> view.zoomMini(ZOOM_IN));
+        iconButton(renderer, new Rect(x + 3f * step, y, step, step), "target", "Follow player",
+                state.follow(), layout::toggleFollow);
+        iconButton(renderer, new Rect(x + 4f * step, y, step, step), "settings", "Minimap settings",
+                miniOptions, () -> miniOptions = !miniOptions);
+        iconButton(renderer, new Rect(x + 5f * step, y, step, step), "multiplication", "Hide minimap",
+                false, () -> view.show(MapPreview.Mode.CLOSED));
+        if (miniOptions) {
+            float optionsX = map.x() > step + 24f ? map.x() - step - 12f : map.right() + 12f;
+            float optionsY = map.bottom() - 3f * step - 4f;
+            boolean beside = optionsX + step + 4f <= view.localBounds().right() && optionsY >= 4f;
+            if (!beside) {
+                optionsX = x + 3f * step;
+                optionsY = y - step - 14f;
             }
-            if (adjusted > available && adjusted > 0f) {
-                float shrink = available / adjusted;
-                for (int i = 0; i < widths.length; i++) {
-                    widths[i] *= shrink;
-                }
-            }
-        }
-        float cursor = x;
-        for (int i = 0; i < labels.length; i++) {
-            float w = Math.max(0f, widths[i]);
-            Rect rect = new Rect(cursor, y, w, height);
-            if (w > 0f) {
-                button(renderer, font, rect, labels[i], styles[i], true, actions[i]);
-            }
-            cursor += w + gap;
+            float dx = beside ? 0f : step;
+            float dy = beside ? step : 0f;
+            // Keep the path from the settings button to the side panel inside the widget.
+            float left = Math.min(optionsX - 4f, miniToolbar.x());
+            float right = Math.max(optionsX + step + 2f * dx + 4f, miniToolbar.x() + width);
+            optionsArea = new Rect(left, optionsY - 4f, right - left, miniToolbar.bottom() - optionsY + 4f);
+            surface(renderer, new Rect(optionsX - 4f, optionsY - 4f, step + 2f * dx + 8f, step + 2f * dy + 8f));
+            iconButton(renderer, new Rect(optionsX, optionsY, step, step),
+                    state.round() ? "square" : "circle", state.round() ? "Square map" : "Round map",
+                    false, layout::toggleRound);
+            iconButton(renderer, new Rect(optionsX + dx, optionsY + dy, step, step), "compass",
+                    "Heading up", state.rotate(), layout::toggleRotate);
+            iconButton(renderer, new Rect(optionsX + 2f * dx, optionsY + 2f * dy, step, step), "zoom-in",
+                    "Auto zoom", state.autoZoom(), layout::toggleAutoZoom);
         }
     }
 
@@ -1301,7 +1140,7 @@ final class MapChrome {
         List<PopupItem> items = new ArrayList<>();
         List<String> hints = new ArrayList<>();
         if (popupPage == POPUP_MAIN) {
-            items.add(new PopupItem("Center here", STYLE_NORMAL, true, () -> {
+            items.add(new PopupItem("target", "Center here", STYLE_NORMAL, true, () -> {
                 closePopup();
                 boolean mini = view.mode() == MapPreview.Mode.MINI;
                 if (mini) {
@@ -1314,39 +1153,34 @@ final class MapChrome {
                 }
                 session.camera(mini).center(point.x(), point.y());
             }));
-            items.add(new PopupItem("Add pin", STYLE_NORMAL, true, () -> {
+            items.add(new PopupItem("pushpin", "Add pin", STYLE_NORMAL, true, () -> {
                 closePopup();
-                if (view.mode() == MapPreview.Mode.MINI) {
-                    if (!view.preview()) {
-                        session.addPin("", point);
-                        view.select(point);
-                        return;
-                    }
+                if (view.mode() == MapPreview.Mode.MINI && view.preview()) {
                     view.show(MapPreview.Mode.FULL);
                 }
                 view.beginPin(point);
             }));
-            boolean canNavigate = view.preview() || known;
-            items.add(new PopupItem("Navigate", STYLE_ACCENT, canNavigate, () -> {
+            boolean canNavigate = known;
+            items.add(new PopupItem("sign", "Navigate", STYLE_ACCENT, canNavigate, () -> {
                 closePopup();
                 view.select(point);
                 view.navigate();
             }));
             if (hasRoute) {
-                items.add(new PopupItem("Add stop", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("flag", "Add stop", STYLE_NORMAL, known, () -> {
                     closePopup();
                     view.appendStop(point);
                 }));
             }
             if (hasGroupPerm) {
-                items.add(new PopupItem("Group >", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("user-group", "Group", STYLE_NORMAL, true, () -> {
                     popupPage = POPUP_GROUP;
                     popupBringArmed = false;
                     popupBringTarget = null;
                 }));
             }
             if (hasAdminPerm) {
-                items.add(new PopupItem("Admin >", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("shield", "Admin", STYLE_NORMAL, true, () -> {
                     popupPage = POPUP_ADMIN;
                     popupBringArmed = false;
                     popupBringTarget = null;
@@ -1354,13 +1188,13 @@ final class MapChrome {
             }
         } else if (popupPage == POPUP_GROUP) {
             if (known && permPingFaction) {
-                items.add(new PopupItem("Ping Faction chat", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("message", "Ping Faction chat", STYLE_NORMAL, true, () -> {
                     closePopup();
                     view.action(new MapContext.Request(MapContext.Action.PING_FACTION, point, ""));
                 }));
             }
             if (known && permPingHouse) {
-                items.add(new PopupItem("Ping House chat", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("message", "Ping House chat", STYLE_NORMAL, true, () -> {
                     closePopup();
                     view.action(new MapContext.Request(MapContext.Action.PING_HOUSE, point, ""));
                 }));
@@ -1372,14 +1206,14 @@ final class MapChrome {
                 final String pinName = sharePin.name() == null ? "" : sharePin.name();
                 final MapScene.Point pinPoint = sharePin.point();
                 if (permShareFaction) {
-                    items.add(new PopupItem("Share pin: Faction", STYLE_NORMAL, true, () -> {
+                    items.add(new PopupItem("share", "Share pin: Faction", STYLE_NORMAL, true, () -> {
                         closePopup();
                         view.action(new MapContext.Request(MapContext.Action.SHARE_FACTION, pinPoint,
                                 pinName));
                     }));
                 }
                 if (permShareHouse) {
-                    items.add(new PopupItem("Share pin: House", STYLE_NORMAL, true, () -> {
+                    items.add(new PopupItem("share", "Share pin: House", STYLE_NORMAL, true, () -> {
                         closePopup();
                         view.action(new MapContext.Request(MapContext.Action.SHARE_HOUSE, pinPoint,
                                 pinName));
@@ -1388,20 +1222,20 @@ final class MapChrome {
             } else if (permShareFaction || permShareHouse) {
                 hints.add("Share needs a personal pin within 16 px");
             }
-            items.add(new PopupItem("Back", STYLE_NORMAL, true, () -> {
+            items.add(new PopupItem("arrow-left", "Back", STYLE_NORMAL, true, () -> {
                 popupPage = POPUP_MAIN;
                 popupBringArmed = false;
                 popupBringTarget = null;
             }));
         } else {
             if (permTeleport) {
-                items.add(new PopupItem("Teleport here", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("location", "Teleport here", STYLE_NORMAL, true, () -> {
                     closePopup();
                     view.action(new MapContext.Request(MapContext.Action.TELEPORT, point, ""));
                 }));
             }
             if (permZones) {
-                items.add(new PopupItem("Zone editor", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("grid", "Zone editor", STYLE_NORMAL, true, () -> {
                     closePopup();
                     view.action(new MapContext.Request(MapContext.Action.ZONES, point, ""));
                 }));
@@ -1412,7 +1246,7 @@ final class MapChrome {
                     final MapScene.Point targetPoint = target.point();
                     final String targetName = personName(target);
                     if (permToPlayer) {
-                        items.add(new PopupItem("To player: " + targetName, STYLE_NORMAL, true, () -> {
+                        items.add(new PopupItem("friends", "To player: " + targetName, STYLE_NORMAL, true, () -> {
                             closePopup();
                             view.action(new MapContext.Request(MapContext.Action.TO_PLAYER, targetPoint,
                                     targetName));
@@ -1424,7 +1258,7 @@ final class MapChrome {
                         final String bringLabel = bringArmedForTarget
                                 ? "Confirm bring: " + targetName
                                 : "Bring: " + targetName;
-                        items.add(new PopupItem(bringLabel, STYLE_NORMAL, true, () -> {
+                        items.add(new PopupItem("user-add", bringLabel, STYLE_NORMAL, true, () -> {
                             if (!(popupBringArmed && targetName.equals(popupBringTarget))) {
                                 popupBringArmed = true;
                                 popupBringTarget = targetName;
@@ -1442,7 +1276,7 @@ final class MapChrome {
                     hints.add("No visible player nearby");
                 }
             }
-            items.add(new PopupItem("Back", STYLE_NORMAL, true, () -> {
+            items.add(new PopupItem("arrow-left", "Back", STYLE_NORMAL, true, () -> {
                 popupPage = POPUP_MAIN;
                 popupBringArmed = false;
                 popupBringTarget = null;
@@ -1451,14 +1285,14 @@ final class MapChrome {
 
         float contentW = Math.max(textWidth(font, coords), textWidth(font, title));
         for (PopupItem item : items) {
-            contentW = Math.max(contentW, textWidth(font, item.label()) + 26f);
+            contentW = Math.max(contentW, textWidth(font, item.label()) + 48f);
         }
         for (String hint : hints) {
             contentW = Math.max(contentW, textWidth(font, hint) + 4f);
         }
         contentW = Math.max(148f, Math.min(280f, contentW));
         float padding = 10f;
-        float buttonH = 24f;
+        float buttonH = 30f;
         float gap = 4f;
         float width = contentW + 2f * padding;
         float bodyH = padding + lineH + 2f + lineH + 8f;
@@ -1472,11 +1306,11 @@ final class MapChrome {
         Rect rect = new Rect(x, y, width, height);
         popupRect = rect;
         addHot(rect, () -> { });
-        panel(renderer, rect, 6f, PANEL_DEEP, TEAL.withAlpha(0.65f));
+        panel(renderer, rect, 6f, PANEL_DEEP, ACCENT.withAlpha(0.65f));
 
         float textX = x + padding;
         float textY = y + padding;
-        drawText(renderer, font, title, textX, textY, TEAL);
+        drawText(renderer, font, title, textX, textY, ACCENT);
         textY += lineH + 2f;
         drawText(renderer, font, coords, textX, textY, TEXT);
         textY += lineH + 8f;
@@ -1485,7 +1319,7 @@ final class MapChrome {
         float buttonW = width - 2f * padding;
         for (int i = 0; i < items.size(); i++) {
             PopupItem item = items.get(i);
-            button(renderer, font, new Rect(buttonX, textY, buttonW, buttonH), item.label(),
+            button(renderer, font, new Rect(buttonX, textY, buttonW, buttonH), item.icon(), item.label(),
                     item.style(), item.enabled(), item.action());
             textY += buttonH + (i < items.size() - 1 ? gap : 0f);
         }
@@ -1512,72 +1346,166 @@ final class MapChrome {
         }
         boolean naming = view.naming();
         String title = naming ? "Name pin" : "Search map";
-        String prompt = naming ? "Enter a name for the new pin" : "Search by place name or X,Y";
-        String hint = "Enter - confirm    Esc - cancel";
+        String prompt = naming ? "Leave blank for an automatic name" : "Place, street, pin or X,Y";
+        if (view.searchMiss()) {
+            prompt = "No match. Try a different name or coordinates.";
+        }
+        float actionH = 28f;
         float lineH = lineHeight(font);
         float padding = 14f;
         float width = Math.min(440f, Math.max(220f, viewport.width() - 32f));
         float fieldH = Math.max(28f, lineH + 12f);
-        float height = padding + lineH + 6f + lineH + 8f + fieldH + 8f + lineH + padding;
+        float height = padding + lineH + 6f + lineH + 8f + fieldH + 12f + actionH + padding;
         float x = viewport.x() + (viewport.width() - width) / 2f;
         float y = viewport.y() + Math.max(16f, viewport.height() * 0.24f);
         Rect rect = new Rect(x, y, width, height);
         addHot(rect, () -> { });
-        panel(renderer, rect, 8f, PANEL_DEEP, TEAL_FILL);
+        panel(renderer, rect, 8f, PANEL_DEEP, BORDER);
 
         float textX = x + padding;
         float textY = y + padding;
-        drawText(renderer, font, title, textX, textY, TEAL);
+        drawText(renderer, font, title, textX, textY, ACCENT);
         textY += lineH + 6f;
-        drawText(renderer, font, prompt, textX, textY, MUTED);
+        drawText(renderer, font, fit(font, prompt, width - 2f * padding), textX, textY,
+                view.searchMiss() ? ACCENT : MUTED);
         textY += lineH + 8f;
         Rect field = new Rect(textX, textY, width - 2f * padding, fieldH);
-        panel(renderer, field, 5f, INPUT_BG, TEAL_FILL);
+        panel(renderer, field, 5f, INPUT_BG, BORDER);
         String shown = value + "|";
         float maxTextW = field.width() - 16f;
         if (textWidth(font, shown) > maxTextW) {
             int start = 0;
             while (start < shown.length() - 1
                     && textWidth(font, shown.substring(start)) > maxTextW) {
-                start++;
+                start = shown.offsetByCodePoints(start, 1);
             }
             shown = shown.substring(start);
         }
         drawText(renderer, font, shown, field.x() + 8f, field.y() + (field.height() - lineH) / 2f, TEXT);
-        textY += fieldH + 8f;
-        drawText(renderer, font, hint, textX, textY, MUTED);
+        textY += fieldH + 12f;
+        float half = (field.width() - 8f) / 2f;
+        button(renderer, font, new Rect(textX, textY, half, actionH), "multiplication", "Cancel  [Esc]",
+                STYLE_NORMAL, true, view::cancelEditing);
+        button(renderer, font, new Rect(textX + half + 8f, textY, half, actionH),
+                naming ? "tick" : "search", naming ? "Save pin  [Enter]" : "Search  [Enter]", STYLE_ACCENT,
+                naming || !value.isBlank(), view::commitInput);
     }
 
-    private void button(RenderManager renderer, Font font, Rect rect, String label, int style,
-                        boolean enabled, Runnable action) {
-        Color fill;
-        Color border;
-        Color labelColor;
-        if (!enabled) {
-            fill = Color.hex("#111B24");
-            border = Color.hex("#1D2A36");
-            labelColor = DIM;
-        } else if (style == STYLE_ACCENT) {
-            fill = TEAL_FILL;
-            border = TEAL;
-            labelColor = TEXT;
-        } else {
-            fill = BUTTON;
-            border = BUTTON_BORDER;
-            labelColor = TEXT;
+    private void surface(RenderManager renderer, Rect bounds) {
+        addHot(bounds, () -> { });
+        renderer.softShadow(bounds, 11f, 5f, SHADOW);
+        panel(renderer, bounds, 11f, PANEL, BORDER);
+    }
+
+    private static void divider(RenderManager renderer, float x, float y, float width, float height) {
+        renderer.fillRect(new Rect(x, y, width, height), Paint.solid(BORDER));
+    }
+
+    private static float middle(Rect rect, Font font) {
+        return rect.center().y() - lineHeight(font) / 2f;
+    }
+
+    private static void centered(RenderManager renderer, Font font, Rect rect, String text, Color color) {
+        drawText(renderer, font, text, rect.center().x() - textWidth(font, text) / 2f, middle(rect, font), color);
+    }
+
+    private boolean hovered(Rect rect) {
+        return !modal && rect.contains(hoverX, hoverY);
+    }
+
+    private void vehicleHint(MapPreview view, MapSession session, boolean mini) {
+        Rect map = view.mapBounds();
+        float cx = map.x() + map.width() / 2f;
+        float cy = map.y() + map.height() / 2f;
+        if (!map.contains(hoverX, hoverY) || mini && view.round()
+                && Math.hypot(hoverX - cx, hoverY - cy) > map.width() / 2f) {
+            return;
         }
-        panel(renderer, rect, 5f, fill, border);
-        float lineH = lineHeight(font);
-        float textX = rect.x() + (rect.width() - textWidth(font, label)) / 2f;
-        float textY = rect.y() + (rect.height() - lineH) / 2f;
-        drawText(renderer, font, label, textX, textY, labelColor);
+        MapCamera camera = session.camera(mini);
+        double nearest = Double.MAX_VALUE;
+        for (MapDetails.Vehicle car : session.detailsContext().details().vehicles()) {
+            float x = cx + (float) camera.screenX(car.point().x(), car.point().y());
+            float y = cy + (float) camera.screenY(car.point().x(), car.point().y());
+            float r = (float) car.radius(mini) + 2f;
+            double distance = Math.hypot(x - hoverX, y - hoverY);
+            if (distance < r && distance < nearest && session.known(car.point())) {
+                nearest = distance;
+                hint(new Rect(x - r, y - r, 2 * r, 2 * r),
+                        car.name() + (car.remembered() ? " · Last seen" : ""));
+            }
+        }
+    }
+
+    private void hint(Rect rect, String text) {
+        if (hovered(rect)) {
+            tooltip = text;
+            tooltipAnchor = rect;
+        }
+    }
+
+    private void drawTooltip(RenderManager renderer, Font font, Rect viewport) {
+        if (tooltip == null || tooltipAnchor == null) {
+            return;
+        }
+        float width = textWidth(font, tooltip) + 22f;
+        float height = lineHeight(font) + 14f;
+        float x = tooltipAnchor.right() + 9f;
+        if (x + width > viewport.right() - 6f) {
+            x = tooltipAnchor.x() - width - 9f;
+        }
+        x = clamp(x, 6f, viewport.right() - width - 6f);
+        float y = clamp(tooltipAnchor.center().y() - height / 2f, 6f, viewport.bottom() - height - 6f);
+        Rect bounds = new Rect(x, y, width, height);
+        panel(renderer, bounds, 7f, PANEL_DEEP, BORDER);
+        centered(renderer, font, bounds, tooltip, TEXT);
+    }
+
+    private void icon(RenderManager renderer, String name, Rect slot, Color color) {
+        float size = Math.min(28f, Math.min(slot.width(), slot.height()));
+        Rect bounds = new Rect(slot.center().x() - size / 2f, slot.center().y() - size / 2f, size, size);
+        art.icon(renderer, name, bounds, color);
+    }
+
+    private void iconButton(RenderManager renderer, Rect rect, String name, String description,
+                            boolean active, Runnable action) {
+        if ((active || hovered(rect)) && rect.width() > 2f && rect.height() > 2f) {
+            Rect inset = new Rect(rect.x() + 1f, rect.y() + 1f, rect.width() - 2f, rect.height() - 2f);
+            renderer.roundedRect(inset, 7f, active ? ACCENT : HOVER);
+        }
+        icon(renderer, name, rect, active ? INK : hovered(rect) ? ACCENT : TEXT);
+        hint(rect, description);
+        boolean repeatable = name.equals("plus") || name.equals("minus") || name.startsWith("rotate-")
+                || name.equals("arrow-down") || name.equals("arrow-up");
+        hots.add(new Hot(rect, action, repeatable));
+    }
+
+    private void button(RenderManager renderer, Font font, Rect rect, String name, String label,
+                        int style, boolean enabled, Runnable action) {
+        boolean active = enabled && style == STYLE_ACCENT;
+        boolean hover = enabled && hovered(rect);
+        Color tint = !enabled ? DIM : active ? INK : hover ? ACCENT : TEXT;
+        renderer.roundedRect(rect, 6f, active ? ACCENT : hover ? HOVER : BUTTON);
+        float size = Math.min(24f, Math.min(rect.height(), rect.width()));
+        float inset = 6f;
+        String fitted = fit(font, label, rect.width() - size - 2f * inset - 2f);
+        boolean showLabel = !fitted.isEmpty() && !fitted.equals("...");
+        if (showLabel) {
+            float start = rect.x() + inset;
+            icon(renderer, name, new Rect(start, rect.y(), size, rect.height()), tint);
+            drawText(renderer, font, fitted, start + size + 2f, middle(rect, font), tint);
+        } else {
+            icon(renderer, name, rect, tint);
+        }
+        if (!showLabel || !label.equals(fitted)) {
+            hint(rect, label);
+        }
         if (enabled && action != null) {
             addHot(rect, action);
         }
     }
 
     private void addHot(Rect bounds, Runnable action) {
-        hots.add(new Hot(bounds, action));
+        hots.add(new Hot(bounds, action, false));
     }
 
     private void closePopup() {
@@ -1617,23 +1545,28 @@ final class MapChrome {
     }
 
     private static String fit(Font font, String text, float maxWidth) {
-        if (text == null) {
+        if (text == null || maxWidth <= 0f) {
             return "";
         }
-        if (maxWidth <= 0f || textWidth(font, text) <= maxWidth) {
+        if (textWidth(font, text) <= maxWidth) {
             return text;
         }
         String suffix = "...";
         if (textWidth(font, suffix) >= maxWidth) {
             return "";
         }
-        for (int end = text.length() - 1; end > 0; end--) {
-            String candidate = text.substring(0, end) + suffix;
+        int low = 0;
+        int high = text.codePointCount(0, text.length());
+        while (low < high) {
+            int middle = (low + high + 1) / 2;
+            String candidate = text.substring(0, text.offsetByCodePoints(0, middle)) + suffix;
             if (textWidth(font, candidate) <= maxWidth) {
-                return candidate;
+                low = middle;
+            } else {
+                high = middle - 1;
             }
         }
-        return suffix;
+        return text.substring(0, text.offsetByCodePoints(0, low)) + suffix;
     }
 
     private static float clamp(float value, float min, float max) {
@@ -1725,26 +1658,16 @@ final class MapChrome {
         }
     }
 
-    private static String categoryCode(MapSession.Category category) {
-        if (category == null) {
-            return "?";
-        }
-        switch (category) {
-            case GENERAL:
-                return "GE";
-            case HOME:
-                return "HO";
-            case SUPPLIES:
-                return "SU";
-            case DANGER:
-                return "DA";
-            case DEATH:
-                return "DE";
-            case PARKING:
-                return "PA";
-            default:
-                return "?";
-        }
+    private static String categoryIcon(MapSession.Category category) {
+        return switch (category) {
+            case null -> "grid";
+            case GENERAL -> "location";
+            case HOME -> "house";
+            case SUPPLIES -> "backpack";
+            case DANGER -> "exclamation";
+            case DEATH -> "skull";
+            case PARKING -> "parking";
+        };
     }
 
     private static String formatDistance(double meters) {
@@ -1813,7 +1736,7 @@ final class MapChrome {
             case ROADS:
                 return "Roads";
             case STREETS:
-                return "Street names";
+                return "Streets";
             case PLACES:
                 return "Places";
             case PLAYERS:
@@ -1838,14 +1761,18 @@ final class MapChrome {
                 return "Symbols";
             case PINGS:
                 return "Pings";
+            case ZOMBIES:
+                return "Zombies";
+            case ANIMALS:
+                return "Animals";
             default:
                 return layer.name();
         }
     }
 
-    private record Hot(Rect bounds, Runnable action) {
+    private record Hot(Rect bounds, Runnable action, boolean repeatable) {
     }
 
-    private record PopupItem(String label, int style, boolean enabled, Runnable action) {
+    private record PopupItem(String icon, String label, int style, boolean enabled, Runnable action) {
     }
 }

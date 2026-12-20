@@ -12,7 +12,10 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,7 +24,7 @@ import org.slf4j.LoggerFactory;
  */
 final class MapSession {
     private static final Logger LOGGER = LoggerFactory.getLogger(MapSession.class);
-    private static final double MAIN_SCALE = 1.15;
+    static final double MAIN_SCALE = 1.15;
     private static final double MINI_SCALE = 0.62;
     private static final double BLOCK_SIZE = 32.0;
     private static final double AXIS_TIE_EPSILON = 1e-12;
@@ -35,12 +38,14 @@ final class MapSession {
     private static final int MAX_PINGS = 8;
     private static final int MIN_FLOOR = -32;
     private static final int MAX_FLOOR = 31;
+    private static final Pattern MAP_COORDINATES = Pattern.compile("(?i)x\\s+([^,\\s]+),?\\s+y\\s+(\\S+)");
 
     private MapScene scene;
     private final PreviewDiscovery discovery;
     private final MapJournal journal = new MapJournal();
     private MapContext context = MapContext.empty();
     private Integer manualFloor;
+    private Category pinFilter;
     private MapProfile cachedProfile;
     private MapJournal.State cachedProfileJournalState;
     private Point player;
@@ -51,7 +56,7 @@ final class MapSession {
     private final MapCamera mainCamera;
     private final MapCamera miniCamera;
     private RoadRouter router;
-    private final Set<Layer> visibleLayers = EnumSet.allOf(Layer.class);
+    private final Set<Layer> visibleLayers = Layer.defaults();
     private final List<Pin> pins = new ArrayList<>();
     private final List<Point> activeRoute = new ArrayList<>();
     private final List<Point> routeView = Collections.unmodifiableList(activeRoute);
@@ -98,7 +103,15 @@ final class MapSession {
         /** Map symbols. */
         SYMBOLS,
         /** Map pings. */
-        PINGS
+        PINGS,
+        /** Living zombies in sight. */
+        ZOMBIES,
+        /** Living animals in sight. */
+        ANIMALS;
+
+        static EnumSet<Layer> defaults() {
+            return EnumSet.complementOf(EnumSet.of(TRAIL, ZOMBIES, ANIMALS));
+        }
     }
 
     /**
@@ -294,6 +307,14 @@ final class MapSession {
         return manualFloor == null;
     }
 
+    Category pinFilter() {
+        return pinFilter;
+    }
+
+    void pinFilter(Category category) {
+        pinFilter = category;
+    }
+
     /**
      * Builds or returns the cached restorable profile snapshot for the supplied layout state.
      *
@@ -304,14 +325,18 @@ final class MapSession {
     MapProfile profile(MiniLayout.State layout) {
         MapJournal.State journalState = journal.state();
         if (cachedProfile != null
+                && cachedProfile.view().scale() == mainCamera.scale()
+                && cachedProfile.view().angle() == mainCamera.angle()
+                && Objects.equals(cachedProfile.view().floor(), manualFloor)
+                && cachedProfile.view().filter() == pinFilter
                 && cachedProfile.theme() == theme
                 && cachedProfile.layers().equals(visibleLayers)
-                && cachedProfile.pins().equals(pins)
                 && cachedProfile.layout().equals(layout)
                 && cachedProfileJournalState == journalState) {
             return cachedProfile;
         }
-        cachedProfile = new MapProfile(theme, visibleLayers, pins, layout, journalState);
+        MapProfile.View view = new MapProfile.View(mainCamera.scale(), mainCamera.angle(), manualFloor, pinFilter);
+        cachedProfile = new MapProfile(theme, visibleLayers, pins, layout, journalState, view);
         cachedProfileJournalState = journalState;
         return cachedProfile;
     }
@@ -326,6 +351,10 @@ final class MapSession {
             return;
         }
         theme = profile.theme();
+        mainCamera.setScale(profile.view().scale());
+        mainCamera.setAngle(profile.view().angle());
+        manualFloor = profile.view().floor();
+        pinFilter = profile.view().filter();
         visibleLayers.clear();
         visibleLayers.addAll(profile.layers());
         restorePins(profile.pins());
@@ -431,6 +460,20 @@ final class MapSession {
         if (!visibleLayers.remove(layer)) {
             visibleLayers.add(layer);
         }
+        if (layer == Layer.DRAWINGS && !visible(layer)) {
+            journal.tool(MapJournal.Tool.PAN);
+        }
+    }
+
+    void showLayer(Layer layer) {
+        visibleLayers.add(layer);
+    }
+
+    void selectTool(MapJournal.Tool tool) {
+        if (tool == MapJournal.Tool.DRAW || tool == MapJournal.Tool.RULER) {
+            showLayer(Layer.DRAWINGS);
+        }
+        journal.tool(tool);
     }
 
     /**
@@ -490,6 +533,10 @@ final class MapSession {
         }
         Pin pin = new Pin(resolvedName, point, resolvedCategory);
         pins.add(pin);
+        cachedProfile = null;
+        if (!isAutomatic(resolvedCategory)) {
+            showLayer(Layer.PINS);
+        }
         return pin;
     }
 
@@ -517,6 +564,7 @@ final class MapSession {
             return;
         }
         pins.set(index, new Pin(current.name(), current.point(), next));
+        cachedProfile = null;
     }
 
     /**
@@ -546,6 +594,7 @@ final class MapSession {
         pins.removeIf(pin -> pin.category() == category);
         String name = category == Category.DEATH ? "Last death" : "Parked car";
         pins.add(new Pin(name, point, category));
+        cachedProfile = null;
     }
 
     /**
@@ -557,6 +606,7 @@ final class MapSession {
         List<Pin> copy = values == null ? List.of() : List.copyOf(values);
         pins.clear();
         pins.addAll(copy);
+        cachedProfile = null;
     }
 
     private boolean canAddPin(Category category) {
@@ -585,7 +635,9 @@ final class MapSession {
      * @param pin pin to remove
      */
     void removePin(Pin pin) {
-        pins.remove(pin);
+        if (pins.remove(pin)) {
+            cachedProfile = null;
+        }
     }
 
     /**
@@ -604,6 +656,7 @@ final class MapSession {
             return false;
         }
         activeRoute.addAll(found);
+        showLayer(Layer.ROUTE);
         resetRouteCaches();
         stops.add(target);
         routeOrigin = player;
@@ -625,7 +678,7 @@ final class MapSession {
             return false;
         }
         Point last = stops.get(stops.size() - 1);
-        if (!known(last)) {
+        if (last.equals(point) || !known(last)) {
             return false;
         }
         List<Point> leg = computeRoute(last, point);
@@ -633,6 +686,7 @@ final class MapSession {
             return false;
         }
         appendDistinct(activeRoute, leg);
+        showLayer(Layer.ROUTE);
         resetRouteCaches();
         stops.add(point);
         return true;
@@ -645,6 +699,19 @@ final class MapSession {
      */
     List<Point> stops() {
         return Collections.unmodifiableList(stops);
+    }
+
+    /**
+     * Keeps the HUD anchored to a world location while the route geometry is recalculated.
+     *
+     * @param guide explicit destination selected by the player, or null for automatic guidance
+     * @return the selected destination, the next remaining stop, or null without a target
+     */
+    Point hudTarget(Point guide) {
+        if (guide != null) {
+            return guide;
+        }
+        return stops.isEmpty() ? null : stops.getFirst();
     }
 
     /**
@@ -867,7 +934,10 @@ final class MapSession {
     private List<Point> computeRoute(Point start, Point end) {
         List<Point> found;
         if (worldFog != null) {
-            found = liveRouter().route(start, end, this::connectorAllowed);
+            found = liveRouter().connectedRoute(start, end, this::connectorAllowed);
+            if (found.isEmpty()) {
+                found = LocalRoute.find(scene, worldFog, start, end);
+            }
         } else {
             found = demoRouter().route(start, end);
         }
@@ -904,7 +974,10 @@ final class MapSession {
     }
 
     private boolean connectorAllowed(Point from, Point to) {
-        return distance(from, to) <= MAX_CONNECTOR_DISTANCE && segmentKnown(from, to, worldFog);
+        double dx = from.x() - to.x();
+        double dy = from.y() - to.y();
+        return dx * dx + dy * dy <= MAX_CONNECTOR_DISTANCE * MAX_CONNECTOR_DISTANCE
+                && segmentKnown(from, to, worldFog);
     }
 
     private void dropReachedStops() {
@@ -951,6 +1024,13 @@ final class MapSession {
     private void recomputeActiveRoute() {
         List<Point> found = computeOrderedRoute(player, stops);
         if (found.isEmpty()) {
+            // A smaller map window can contain both endpoints but omit the road between them.
+            if (activeRoute.stream().anyMatch(point -> !worldFog.contains(point))
+                    && routeWithinKnownSnapshot()) {
+                routeOrigin = player;
+                routeNeedsRecalculation = false;
+                return;
+            }
             clearRoute();
             return;
         }
@@ -1212,6 +1292,10 @@ final class MapSession {
     }
 
     private static String[] coordinateParts(String query) {
+        Matcher labeled = MAP_COORDINATES.matcher(query);
+        if (labeled.matches()) {
+            return new String[] {labeled.group(1), labeled.group(2)};
+        }
         String[] parts;
         if (query.indexOf(',') >= 0) {
             parts = query.split(",", -1);

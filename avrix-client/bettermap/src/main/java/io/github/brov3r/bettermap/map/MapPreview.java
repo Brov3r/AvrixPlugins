@@ -24,7 +24,7 @@ public final class MapPreview extends Widget {
     private static final Logger LOGGER = LoggerFactory.getLogger(MapPreview.class);
     private static final int MAX_INPUT_CODE_POINTS = 50;
     private static final float MINI_HANDLE_SIZE = 24f;
-    private static final float MINI_MIN_GESTURE_SIZE = 190f;
+    private static final float MINI_MIN_GESTURE_SIZE = 96f;
     private static final double DRAW_MIN_DISTANCE_PIXELS = 3.0;
     private static final double SCROLL_ZOOM_BASE = 1.15;
     private static final double DOUBLE_CLICK_ZOOM_FACTOR = 1.5;
@@ -38,11 +38,11 @@ public final class MapPreview extends Widget {
     private MapScene scene;
     private final MapSession session;
     private MapPainter painter;
+    private final MapArt art = new MapArt();
     private final MapChrome chrome;
     private final MiniLayout miniLayout;
     private final MapPan pan = new MapPan();
 
-    private volatile HudProjection projection;
     private MapScene.Point guide;
     private WorldProfile profile;
     private MapProfile previousProfile;
@@ -58,11 +58,13 @@ public final class MapPreview extends Widget {
     private boolean liveFailed;
     private boolean editing;
     private boolean naming;
+    private boolean searchMiss;
     private StringBuilder input;
     private MapScene.Point pendingPinPoint;
     private MapScene.Point target;
     private MapScene.Point cursor;
     private MapScene.Point localPlayerPoint;
+    private MapScene.Person motion;
     private double localHeading;
     private double localSpeedKph;
     private String message = "";
@@ -118,8 +120,8 @@ public final class MapPreview extends Widget {
         this.owner = null;
         this.scene = PreviewScene.create();
         this.session = new MapSession(scene, new PreviewDiscovery());
-        this.painter = new MapPainter(scene);
-        this.chrome = new MapChrome();
+        this.painter = new MapPainter(scene, art);
+        this.chrome = new MapChrome(art);
         this.miniLayout = new MiniLayout(true);
         this.mode = autoOpen ? Mode.FULL : Mode.CLOSED;
         this.cursor = session.player();
@@ -147,14 +149,22 @@ public final class MapPreview extends Widget {
         this.owner = owner;
         this.scene = scene;
         this.session = new MapSession(sessionSeedScene(scene, people), null);
-        this.painter = new MapPainter(scene);
-        this.chrome = new MapChrome();
+        this.painter = new MapPainter(scene, art);
+        this.chrome = new MapChrome(art);
         this.miniLayout = new MiniLayout(false);
         this.mode = Mode.CLOSED;
         this.cursor = people.getFirst().point();
         this.localPlayerPoint = cursor;
         initializeWidget(false);
         updateWorld(scene, fog, people);
+    }
+
+    /**
+     * Releases the icon and marker textures owned by this widget before its UI context is detached.
+     */
+    @Override
+    protected void onDetached() {
+        art.release();
     }
 
     private void initializeWidget(boolean focusable) {
@@ -192,9 +202,12 @@ public final class MapPreview extends Widget {
     void updateWorld(MapScene scene, WorldFog fog, List<MapScene.Person> people) {
         if (this.scene != scene) {
             this.scene = scene;
-            this.painter = new MapPainter(scene);
+            this.painter = new MapPainter(scene, art);
         }
-        updateLocalPerson(people);
+        if (motion == null || preview() || owner.tracked() == null) {
+            updateLocalPerson(people);
+            motion = null;
+        }
         boolean followPlayer = miniLayout.state().follow() && !miniDragging;
         session.updateWorld(scene, fog, people.getFirst().point(), followPlayer);
         session.journal().sample(session.player());
@@ -212,6 +225,14 @@ public final class MapPreview extends Widget {
      */
     MiniLayout layoutMini() {
         return miniLayout;
+    }
+
+    boolean miniAllowed() {
+        return owner == null || owner.miniAllowed();
+    }
+
+    boolean fullAllowed() {
+        return owner == null || owner.fullAllowed();
     }
 
     /**
@@ -272,13 +293,9 @@ public final class MapPreview extends Widget {
         guide = point;
     }
 
-    /**
-     * Stores a HUD projection snapshot supplied by the game thread.
-     *
-     * @param value HUD projection snapshot, or null to hide the live HUD
-     */
-    void projection(HudProjection value) {
-        projection = value;
+    void clearRoute() {
+        guide = null;
+        session.clearRoute();
     }
 
     /**
@@ -403,6 +420,7 @@ public final class MapPreview extends Widget {
             suppressedButtons.addAll(downButtons);
             downButtons.clear();
             chrome.dismiss();
+            chrome.closePanel();
             chrome.invalidateHits();
             activeMiniHandle = MiniHandle.NONE;
             miniDragging = false;
@@ -515,6 +533,9 @@ public final class MapPreview extends Widget {
      * Starts editing a search query.
      */
     void beginSearch() {
+        finishPan();
+        chrome.dismiss();
+        searchMiss = false;
         editing = true;
         naming = false;
         input = new StringBuilder();
@@ -528,10 +549,11 @@ public final class MapPreview extends Widget {
      */
     void beginPin(MapScene.Point point) {
         finishPan();
+        chrome.dismiss();
         if (!preview() && mode == Mode.MINI) {
             MapScene.Point location = point != null ? point : cursor;
             if (location != null) {
-                session.addPin("", location);
+                savePin("", location);
             }
             return;
         }
@@ -560,6 +582,10 @@ public final class MapPreview extends Widget {
      */
     boolean naming() {
         return editing && mode != Mode.CLOSED && naming;
+    }
+
+    boolean searchMiss() {
+        return editing && !naming && searchMiss;
     }
 
     /**
@@ -646,6 +672,7 @@ public final class MapPreview extends Widget {
     }
 
     private void drawFrame(RenderManager renderer, FrameInfo frame) {
+        art.prepare(context());
         if (mode == Mode.FULL) {
             if (pan.hasPending()) {
                 pan.advance(session.camera(false), frame.deltaSeconds());
@@ -655,14 +682,25 @@ public final class MapPreview extends Widget {
             pan.reset();
         }
         if (mode != Mode.CLOSED) {
+            MapScene.Person tracked = preview() ? null : owner.tracked();
+            if (tracked != null) {
+                motion = MiniLayout.smooth(motion, tracked, frame.deltaSeconds());
+                localPlayerPoint = motion.point();
+                localHeading = motion.heading();
+                localSpeedKph = motion.speedKph();
+            }
+            painter.motion(motion);
             applyMini();
         }
-        syncProfile();
+        if (!strokeActive && activeMiniHandle == MiniHandle.NONE) {
+            syncProfile();
+        }
         Font font = font();
+        HudProjection projection = preview() ? null : owner.projection();
         if (mode != Mode.FULL && (mode == Mode.MINI || !preview())
                 && (preview() || projection != null)
                 && session.visible(MapSession.Layer.HUD)) {
-            MapHud.draw(renderer, font, localBounds(), session, projection, guide, preview());
+            MapHud.draw(renderer, font, localBounds(), session, art, projection, guide, preview());
         }
         if (mode == Mode.FULL) {
             Rect map = mapBounds();
@@ -716,14 +754,12 @@ public final class MapPreview extends Widget {
         if (!contains(x, y)) {
             return null;
         }
-        if (mode == Mode.FULL) {
+        if (mode == Mode.FULL || chrome.popupOpen()) {
             return this;
         }
         if (mode == Mode.MINI) {
-            Rect map = mapBounds();
-            boolean inside = round() ? insideCircle(map, x, y) : map.contains(x, y);
-            return inside || miniMoveHandle().contains(x, y) || miniResizeHandle().contains(x, y)
-                    || chrome.hit(x, y) ? this : null;
+            MiniLayout.Box map = miniLayout.bounds(bounds().width(), bounds().height());
+            return chrome.acceptsMiniPointer(map, round(), x, y) ? this : null;
         }
         if (mode == Mode.CLOSED) {
             return preview() && chrome.hit(x, y) ? this : null;
@@ -745,6 +781,17 @@ public final class MapPreview extends Widget {
             refreshCursor();
         }
         return true;
+    }
+
+    /**
+     * Clears the hover highlight when the pointer leaves the map widget.
+     */
+    @Override
+    protected void onPointerExit() {
+        chrome.hover(Float.NaN, Float.NaN);
+        if (mode == Mode.MINI && !chrome.popupOpen()) {
+            chrome.invalidateHits();
+        }
     }
 
     /**
@@ -825,6 +872,7 @@ public final class MapPreview extends Widget {
         downButtons.remove(button);
         if (strokeActive || pendingStrokeStart != null) {
             endStroke();
+            saveProfile();
             updateCursor(x, y);
             return true;
         }
@@ -875,7 +923,8 @@ public final class MapPreview extends Widget {
             miniDragging = true;
             return true;
         }
-        return false;
+        return mode == Mode.FULL && !pressOnChrome && !chrome.popupOpen() && !editing
+                && (button == MouseButton.LEFT || button == MouseButton.RIGHT);
     }
 
     /**
@@ -941,7 +990,7 @@ public final class MapPreview extends Widget {
         if (button == MouseButton.LEFT) {
             if (mode == Mode.MINI) {
                 miniDragging = true;
-                session.camera(true).pan(dx, dy);
+                miniLayout.pan(session.camera(true), dx, dy);
                 applyMini();
                 updateCursor(x, y);
                 reportViewportIfChanged();
@@ -986,6 +1035,10 @@ public final class MapPreview extends Widget {
         if (suppressedButtons.contains(button)) {
             return true;
         }
+        if (mode == Mode.MINI && activeMiniHandle != MiniHandle.NONE) {
+            dragMiniHandle(x, y);
+            saveProfile();
+        }
         activeMiniHandle = MiniHandle.NONE;
         if (mode == Mode.MINI) {
             miniDragging = false;
@@ -1011,7 +1064,7 @@ public final class MapPreview extends Widget {
     protected boolean onPointerScroll(float x, float y, float deltaX, float deltaY) {
         finishPan();
         updateCursor(x, y);
-        if (mode != Mode.CLOSED && !editing && !chrome.hit(x, y) && deltaY != 0f) {
+        if (mode != Mode.CLOSED && !editing && !chrome.popupOpen() && !chrome.hit(x, y) && deltaY != 0f) {
             double factor = Math.pow(SCROLL_ZOOM_BASE, deltaY);
             if (Double.isFinite(factor) && factor > 0.0) {
                 zoomAt(x, y, factor);
@@ -1039,6 +1092,9 @@ public final class MapPreview extends Widget {
         }
         if (button == MouseButton.LEFT && chrome.click(x, y)) {
             activeMiniHandle = MiniHandle.NONE;
+            if (previousProfile != session.profile(miniLayout.state())) {
+                saveProfile();
+            }
             if (mode != Mode.CLOSED) {
                 applyMini();
             }
@@ -1054,7 +1110,7 @@ public final class MapPreview extends Widget {
         if (mode == Mode.CLOSED) {
             return false;
         }
-        if (chrome.popupOpen()) {
+        if (chrome.dismiss()) {
             return true;
         }
         if (button == MouseButton.RIGHT) {
@@ -1092,7 +1148,7 @@ public final class MapPreview extends Widget {
                     || miniMoveHandle().contains(x, y) || miniResizeHandle().contains(x, y);
             activeMiniHandle = MiniHandle.NONE;
             updateCursor(x, y);
-            if (!handleClick) {
+            if (!handleClick && fullAllowed()) {
                 show(Mode.FULL);
             }
             return true;
@@ -1123,15 +1179,20 @@ public final class MapPreview extends Widget {
         if (mode != Mode.FULL) {
             releaseFocusIfOwned();
         }
+        if (editing || chrome.popupOpen()) {
+            return true;
+        }
+        if (button == MouseButton.LEFT && chrome.repeatStep(x, y)) {
+            refreshCursor();
+            reportViewportIfChanged();
+            return true;
+        }
         if (mode == Mode.CLOSED || button != MouseButton.LEFT || chrome.hit(x, y)) {
             return false;
         }
         if (mode == Mode.MINI && (miniMoveHandle().contains(x, y)
                 || miniResizeHandle().contains(x, y))) {
             return false;
-        }
-        if (chrome.popupOpen()) {
-            return true;
         }
         finishPan();
         if (mode == Mode.FULL && !editing) {
@@ -1167,6 +1228,7 @@ public final class MapPreview extends Widget {
         if (editing && mode != Mode.CLOSED && input != null) {
             if (key == Key.BACKSPACE) {
                 deleteLastCodePoint();
+                searchMiss = false;
                 return true;
             }
             if (key == Key.ENTER) {
@@ -1181,6 +1243,9 @@ public final class MapPreview extends Widget {
         }
         if (mode == Mode.CLOSED) {
             return false;
+        }
+        if (key == Key.ESCAPE && (repeat || chrome.dismiss())) {
+            return true;
         }
         MapJournal journal = session.journal();
         if (mode == Mode.FULL && key == Key.ESCAPE
@@ -1204,10 +1269,9 @@ public final class MapPreview extends Widget {
         }
         switch (key) {
             case ESCAPE:
-                if (chrome.dismiss()) {
-                    return true;
+                if (!chrome.closePanel()) {
+                    show(Mode.CLOSED);
                 }
-                show(Mode.CLOSED);
                 return true;
             case Q:
                 rotateBy(-KEY_ROTATE_RADIANS);
@@ -1285,6 +1349,7 @@ public final class MapPreview extends Widget {
             return true;
         }
         input.appendCodePoint(codepoint);
+        searchMiss = false;
         return true;
     }
 
@@ -1306,23 +1371,16 @@ public final class MapPreview extends Widget {
         renderer.withClip(map, () -> painter.draw(renderer, font, session, mini, map));
     }
 
-    private void commitInput() {
+    void commitInput() {
+        finishPan();
         String text = input == null ? "" : input.toString().trim();
-        boolean wasNaming = naming;
-        MapScene.Point pinPoint = pendingPinPoint;
-        cancelEditing();
-        if (wasNaming) {
-            MapScene.Point location = pinPoint != null ? pinPoint : cursor;
+        if (naming) {
+            MapScene.Point location = pendingPinPoint != null ? pendingPinPoint : cursor;
+            cancelEditing();
             if (location == null) {
                 return;
             }
-            int previousPinCount = session.pins().size();
-            session.addPin(text, location);
-            if (session.pins().size() <= previousPinCount) {
-                message = "Pin limit reached.";
-                return;
-            }
-            select(location);
+            savePin(text, location);
             return;
         }
         if (text.isEmpty()) {
@@ -1330,16 +1388,34 @@ public final class MapPreview extends Widget {
         }
         MapScene.Point found = session.find(text);
         if (found == null) {
-            message = "No known location found.";
+            searchMiss = true;
             return;
         }
+        cancelEditing();
         session.camera(mode == Mode.MINI).center(found.x(), found.y());
         select(found);
         refreshCursor();
         reportViewportIfChanged();
     }
 
-    private void cancelEditing() {
+    private void savePin(String name, MapScene.Point location) {
+        if (session.addPin(name, location) == null) {
+            message = "Pin limit reached.";
+        } else {
+            select(location);
+            message = "Pin added.";
+            saveProfile();
+        }
+    }
+
+    private void saveProfile() {
+        syncProfile();
+        if (profile != null) {
+            profile.flush();
+        }
+    }
+
+    void cancelEditing() {
         editing = false;
         naming = false;
         input = null;
@@ -1503,6 +1579,7 @@ public final class MapPreview extends Widget {
     }
 
     private void recordPointer(float x, float y) {
+        chrome.hover(x, y);
         lastPointerX = x;
         lastPointerY = y;
         hasPointer = true;
@@ -1638,18 +1715,6 @@ public final class MapPreview extends Widget {
     private static double normalizeAngle(double radians) {
         double normalized = Math.IEEEremainder(radians, Math.PI * 2.0);
         return normalized == 0.0 ? 0.0 : normalized;
-    }
-
-    private static boolean insideCircle(Rect bounds, float x, float y) {
-        if (bounds.isEmpty()) {
-            return false;
-        }
-        double centerX = bounds.x() + bounds.width() / 2.0;
-        double centerY = bounds.y() + bounds.height() / 2.0;
-        double radius = Math.min(bounds.width(), bounds.height()) / 2.0;
-        double dx = x - centerX;
-        double dy = y - centerY;
-        return dx * dx + dy * dy <= radius * radius;
     }
 
     private static boolean isPrintable(int codepoint) {

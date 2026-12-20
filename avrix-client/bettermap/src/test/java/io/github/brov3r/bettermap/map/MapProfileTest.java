@@ -29,7 +29,8 @@ class MapProfileTest {
     void defaultsAndComplexProfileRoundTrip() {
         MapProfile defaults = MapProfile.defaults();
         assertEquals(Theme.CLASSIC, defaults.theme());
-        assertEquals(EnumSet.allOf(Layer.class), defaults.layers());
+        assertEquals(EnumSet.complementOf(EnumSet.of(Layer.TRAIL, Layer.ANIMALS, Layer.ZOMBIES)),
+                defaults.layers());
         assertTrue(defaults.pins().isEmpty());
         assertEquals(new MiniLayout(false).state(), defaults.layout());
         assertEquals(new MapJournal().state(), defaults.journal());
@@ -63,6 +64,23 @@ class MapProfileTest {
     }
 
     @Test
+    void legacyProfileHidesTrailOnceWithoutDiscardingJournalOrMarkers() {
+        MapProfile original = new MapProfile(Theme.DARK, EnumSet.of(Layer.TRAIL, Layer.PINS),
+                List.of(new Pin("Home", new Point(11, 12), Category.HOME)), new MiniLayout(false).state(),
+                new MapJournal.State(List.of(), List.of(new Point(18, 19)), 3.5, false, true));
+        byte[] data = Base64.getDecoder().decode(original.encode());
+        // Version one ended after the tracking flag, before scale, rotation, floor and empty filter.
+        byte[] old = Arrays.copyOf(data, data.length - 19);
+        old[3] = 1;
+        MapProfile migrated = MapProfile.decode(Base64.getEncoder().encodeToString(old));
+        assertEquals(Set.of(Layer.PINS), migrated.layers());
+        assertEquals(original.journal(), migrated.journal());
+        assertEquals(original.pins(), migrated.pins());
+        assertEquals(Theme.DARK, migrated.theme());
+        assertEquals(original, MapProfile.decode(original.encode()));
+    }
+
+    @Test
     void corruptedAndOversizedProfilesAreRejected() {
         String valid = MapProfile.defaults().encode();
         byte[] raw = Base64.getDecoder().decode(valid);
@@ -73,7 +91,7 @@ class MapProfileTest {
         assertCorrupt("A".repeat(4 * 1024 * 1024 + 1));
 
         byte[] wrongVersion = raw.clone();
-        wrongVersion[3] = 2;
+        wrongVersion[3] = 3;
         assertCorrupt(Base64.getEncoder().encodeToString(wrongVersion));
 
         byte[] wrongEnum = raw.clone();

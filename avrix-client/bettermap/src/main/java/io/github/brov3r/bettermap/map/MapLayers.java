@@ -26,8 +26,6 @@ final class MapLayers {
     private static final float MAX_MINI_LABEL_WIDTH = 92.0f;
     private static final int MAX_LABELS = 14;
     private static final int MAX_MINI_LABELS = 4;
-    private static final float VEHICLE_SIZE = 6.0f;
-    private static final float MINI_VEHICLE_SIZE = 4.0f;
     private static final float NOTE_SIZE = 3.6f;
     private static final float MINI_NOTE_SIZE = 2.6f;
     private static final float TOWN_RADIUS = 3.2f;
@@ -46,6 +44,9 @@ final class MapLayers {
     private static final Paint ROOM_FILL = Paint.solid(Color.hex("#E8EEF5").withAlpha(0.18f));
     private static final Paint ROOM_BORDER = Paint.solid(Color.hex("#5C7085").withAlpha(0.60f));
     private static final Paint VEHICLE_FILL = Paint.solid(Color.hex("#F2B45C"));
+    private static final Paint REMEMBERED = Paint.solid(Color.hex("#8499AB"));
+    private static final Paint ZOMBIE = Paint.solid(Color.hex("#D84545"));
+    private static final Paint ANIMAL = Paint.solid(Color.hex("#58BC79"));
     private static final Paint TOWN_FILL = Paint.solid(Color.hex("#2DD4BF"));
     private static final Paint SYMBOL_FILL = Paint.solid(Color.hex("#F59E0B"));
     private static final Paint SHARED_FILL = Paint.solid(Color.hex("#A78BFA"));
@@ -114,7 +115,7 @@ final class MapLayers {
     static void overlay(RenderManager renderer, Font font, Rect bounds, MapSession session,
                         MapPainter painter, MapDetails details, int floor, List<MapNote> notes,
                         List<MapPing> pings, boolean mini) {
-        if (renderer == null || session == null || bounds == null || bounds.isEmpty()) {
+        if (renderer == null || session == null || painter == null || bounds == null || bounds.isEmpty()) {
             return;
         }
         MapCamera camera = session.camera(mini);
@@ -235,6 +236,7 @@ final class MapLayers {
         }
 
         private void draw() {
+            drawCreatures();
             drawPingMarkers();
             drawVehicleMarkers();
             drawNoteMarkers();
@@ -249,9 +251,6 @@ final class MapLayers {
             }
             if (!labelLimitReached()) {
                 drawNoteLabels();
-            }
-            if (!labelLimitReached()) {
-                drawVehicleLabels();
             }
         }
 
@@ -283,13 +282,30 @@ final class MapLayers {
             }
         }
 
+        private void drawCreatures() {
+            if (details == null) {
+                return;
+            }
+            float radius = mini ? 2.5f : 4f;
+            for (MapDetails.Creature creature : details.creatures()) {
+                if (!session.visible(creature.animal() ? MapSession.Layer.ANIMALS : MapSession.Layer.ZOMBIES)
+                        || !session.known(creature.point())) {
+                    continue;
+                }
+                float x = screenX(creature.point());
+                float y = screenY(creature.point());
+                if (inViewport(x, y, radius)) {
+                    painter.drawDisc(new Point(x, y), radius, 1f, creature.animal() ? ANIMAL : ZOMBIE,
+                            palette.markerOutline());
+                }
+            }
+        }
+
         private void drawVehicleMarkers() {
             if (!session.visible(MapSession.Layer.VEHICLES) || details == null
                     || details.vehicles() == null) {
                 return;
             }
-            float size = mini ? MINI_VEHICLE_SIZE : VEHICLE_SIZE;
-            float outline = mini ? 1.0f : 1.2f;
             for (MapDetails.Vehicle vehicle : details.vehicles()) {
                 if (vehicle == null || !finitePoint(vehicle.point())) {
                     continue;
@@ -297,6 +313,7 @@ final class MapLayers {
                 if (!session.known(vehicle.point())) {
                     continue;
                 }
+                float size = (float) vehicle.radius(mini);
                 float x = screenX(vehicle.point());
                 float y = screenY(vehicle.point());
                 if (!inViewport(x, y, size + 2.0f)) {
@@ -304,20 +321,8 @@ final class MapLayers {
                 }
                 double heading = Double.isFinite(vehicle.heading()) ? vehicle.heading() : 0.0;
                 double angle = heading + cameraAngle;
-                float dirX = (float) Math.cos(angle);
-                float dirY = (float) Math.sin(angle);
-                float tipX = x + dirX * size;
-                float tipY = y + dirY * size;
-                float baseX = x - dirX * size * 0.7f;
-                float baseY = y - dirY * size * 0.7f;
-                float perpX = -dirY * size * 0.62f;
-                float perpY = dirX * size * 0.62f;
-                List<Point> arrow = List.of(
-                        new Point(tipX, tipY),
-                        new Point(baseX + perpX, baseY + perpY),
-                        new Point(baseX - perpX, baseY - perpY));
-                renderer.fillPolygon(arrow, VEHICLE_FILL);
-                renderer.strokePolygon(arrow, outline, palette.markerOutline());
+                painter.drawVehicle(new Point(x, y), (float) angle, size,
+                        vehicle.remembered() ? REMEMBERED : VEHICLE_FILL);
             }
         }
 
@@ -343,23 +348,12 @@ final class MapLayers {
                 }
                 if (note.town()) {
                     Point center = new Point(x, y);
-                    renderer.fillCircle(center, townRadius, TOWN_FILL);
-                    renderer.strokeCircle(center, townRadius, outline, palette.markerOutline());
+                    painter.drawDisc(center, townRadius, outline, TOWN_FILL, palette.markerOutline());
                 } else {
                     Paint fill = note.shared() ? SHARED_FILL : SYMBOL_FILL;
-                    drawDiamond(x, y, noteSize, fill, outline);
+                    painter.drawDiamond(new Point(x, y), noteSize, outline, fill);
                 }
             }
-        }
-
-        private void drawDiamond(float x, float y, float size, Paint fill, float outline) {
-            List<Point> diamond = List.of(
-                    new Point(x, y - size),
-                    new Point(x + size, y),
-                    new Point(x, y + size),
-                    new Point(x - size, y));
-            renderer.fillPolygon(diamond, fill);
-            renderer.strokePolygon(diamond, outline, palette.markerOutline());
         }
 
         private void drawZoneLabels() {
@@ -455,35 +449,6 @@ final class MapLayers {
             }
         }
 
-        private void drawVehicleLabels() {
-            if (labelLimitReached() || !session.visible(MapSession.Layer.VEHICLES)
-                    || details == null || details.vehicles() == null) {
-                return;
-            }
-            float size = mini ? MINI_VEHICLE_SIZE : VEHICLE_SIZE;
-            for (MapDetails.Vehicle vehicle : details.vehicles()) {
-                if (labelLimitReached()) {
-                    return;
-                }
-                if (vehicle == null || !finitePoint(vehicle.point())) {
-                    continue;
-                }
-                if (!session.known(vehicle.point())) {
-                    continue;
-                }
-                String name = normalize(vehicle.name());
-                if (name == null) {
-                    continue;
-                }
-                float x = screenX(vehicle.point());
-                float y = screenY(vehicle.point());
-                if (!inViewport(x, y, size + 2.0f)) {
-                    continue;
-                }
-                drawPointLabel(name, x, y, size + 3.0f, 1.0f);
-            }
-        }
-
         private void drawCenteredLabel(String text, float anchorX, float anchorY, float alpha) {
             if (labelLimitReached()) {
                 return;
@@ -539,7 +504,7 @@ final class MapLayers {
         }
 
         private boolean reserveLabel(float x, float y, float width, float height) {
-            if (labelLimitReached() || painter == null) {
+            if (labelLimitReached()) {
                 return false;
             }
             if (!painter.tryReserveLabel(x, y, width, height)) {

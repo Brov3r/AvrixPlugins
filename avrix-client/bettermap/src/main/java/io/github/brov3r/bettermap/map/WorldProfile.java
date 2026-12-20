@@ -22,6 +22,7 @@ final class WorldProfile {
     private static final String SCOPE = "map-profile-v1";
     private static final String PROFILE_KEY = "profile";
     private static final String MINI_KEY = "mini";
+    private static final String VEHICLES_KEY = "vehicles-v1";
     private static final long SAMPLE_INTERVAL_NANOS = 200_000_000L;
     private static final long SAVE_INTERVAL_NANOS = 4_000_000_000L;
 
@@ -32,6 +33,7 @@ final class WorldProfile {
     private volatile boolean closed;
     private volatile MapProfile profile = MapProfile.defaults();
     private volatile boolean miniRequested = true;
+    private volatile VehicleMemory vehicles = new VehicleMemory();
 
     private PersistentData data;
     private boolean writable;
@@ -92,6 +94,10 @@ final class WorldProfile {
      */
     boolean mini() {
         return miniRequested;
+    }
+
+    VehicleMemory vehicles() {
+        return vehicles;
     }
 
     /**
@@ -162,7 +168,7 @@ final class WorldProfile {
             }
             lastSampleNanos = now;
             trackParkingLocked(player);
-            if (resolved && writable && (profileDirty || miniDirty)
+            if (resolved && writable && (profileDirty || miniDirty || vehicles.dirty())
                     && now - lastSaveNanos >= SAVE_INTERVAL_NANOS) {
                 writeLocked(profileDirty, miniDirty);
             }
@@ -276,6 +282,13 @@ final class WorldProfile {
                 fallBackToMemoryLocked();
                 return;
             }
+            try {
+                if (loaded.has(VEHICLES_KEY)) {
+                    vehicles = VehicleMemory.decode(loaded.getString(VEHICLES_KEY, ""));
+                }
+            } catch (RuntimeException exception) {
+                LOGGER.warn("Cannot load saved vehicle locations. Other map data is unaffected.", exception);
+            }
             data = loaded;
             writable = true;
             profile = applyPendingAutomaticLocked(restored);
@@ -386,7 +399,7 @@ final class WorldProfile {
     }
 
     private void writeLocked(boolean includeProfile, boolean includeMini) {
-        if (data == null || !writable || (!includeProfile && !includeMini)) {
+        if (data == null || !writable || (!includeProfile && !includeMini && !vehicles.dirty())) {
             return;
         }
         try {
@@ -397,6 +410,9 @@ final class WorldProfile {
             if (includeMini) {
                 data.set(MINI_KEY, miniRequested);
                 miniDirty = false;
+            }
+            if (vehicles.dirty()) {
+                data.set(VEHICLES_KEY, vehicles.encode());
             }
             data.flushAsync().whenComplete((ignored, error) -> onFlushComplete(error));
             lastSaveNanos = System.nanoTime();

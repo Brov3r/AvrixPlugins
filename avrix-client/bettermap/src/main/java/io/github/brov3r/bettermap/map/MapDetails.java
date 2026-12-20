@@ -8,17 +8,27 @@ import java.util.List;
  * Immutable snapshot of detailed world layers rendered over the map.
  *
  * @param rooms explored room rectangles on all captured floors
- * @param vehicles visible vehicles near local players
+ * @param vehicles current and remembered vehicles
+ * @param creatures visible zombies and animals in enabled layers
  * @param zones multiplayer safehouse and public non-PvP zones
  * @param floor active player floor
  */
-record MapDetails(List<Room> rooms, List<Vehicle> vehicles, List<Zone> zones, int floor) {
+record MapDetails(List<Room> rooms, List<Vehicle> vehicles, List<Zone> zones, int floor,
+        List<Creature> creatures) {
     private static final MapDetails EMPTY = new MapDetails(List.of(), List.of(), List.of(), 0);
 
     MapDetails {
         rooms = List.copyOf(rooms);
         vehicles = List.copyOf(vehicles);
         zones = List.copyOf(zones);
+        creatures = List.copyOf(creatures);
+    }
+
+    MapDetails(List<Room> rooms, List<Vehicle> vehicles, List<Zone> zones, int floor) {
+        this(rooms, vehicles, zones, floor, List.of());
+    }
+
+    record Creature(Point point, boolean animal) {
     }
 
     /**
@@ -34,13 +44,21 @@ record MapDetails(List<Room> rooms, List<Vehicle> vehicles, List<Zone> zones, in
     }
 
     /**
-     * A visible vehicle marker.
+     * A current or last-seen vehicle marker.
      *
      * @param point map position of the vehicle
      * @param name display name of the vehicle
      * @param heading direction angle in radians from east
+     * @param remembered whether the position is a past sighting outside current visibility
      */
-    record Vehicle(Point point, String name, double heading) {
+    record Vehicle(Point point, String name, double heading, boolean remembered) {
+        Vehicle(Point point, String name, double heading) {
+            this(point, name, heading, false);
+        }
+
+        double radius(boolean mini) {
+            return mini ? 8.0 : 13.0;
+        }
     }
 
     /**

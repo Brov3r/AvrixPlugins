@@ -43,6 +43,7 @@ public final class WorldMaps {
     private volatile boolean shutdown;
     private volatile boolean alive;
     private volatile boolean allowedState;
+    private volatile MapAccess access = new MapAccess(true, false);
     private volatile boolean bridgePresent;
     private volatile boolean disabled;
     private volatile boolean renderFailed;
@@ -57,7 +58,8 @@ public final class WorldMaps {
 
     private WorldFog fog;
     private List<MapScene.Person> people = List.of();
-    private HudProjection projection;
+    private volatile HudProjection projection;
+    private volatile MapScene.Person tracked;
     private MapContext context = MapContext.empty();
     private boolean contextPopulated;
     private volatile WorldProfile profile;
@@ -153,7 +155,7 @@ public final class WorldMaps {
         viewport = null;
         actionRequests.clear();
         renderState = new RenderState(gen, false, null, null, List.of(),
-                MapPreview.Mode.CLOSED, null, null, null, 0L, 0L, null, null, MapContext.empty());
+                MapPreview.Mode.CLOSED, null, null, null, 0L, 0L, null, MapContext.empty());
         scheduleWidgetRemoval();
     }
 
@@ -181,7 +183,7 @@ public final class WorldMaps {
     }
 
     /**
-     * Reports whether BetterMap can currently replace the vanilla world map for the active local player.
+     * Reports whether BetterMap can handle map requests for the active local player.
      *
      * @return true when the session, overlay, permissions, atlas scene and attached widget are ready
      */
@@ -218,8 +220,8 @@ public final class WorldMaps {
             if (!ownsMaps() || !profileReady()) {
                 return false;
             }
-            MapAccess currentAccess = WorldPlayers.access();
-            if (!currentAccess.allowed()) {
+            access = WorldPlayers.access();
+            if (!access.allowed()) {
                 allowedState = false;
                 if (dataSession || fullOpen) {
                     teardownData();
@@ -504,6 +506,27 @@ public final class WorldMaps {
         }
     }
 
+    // The camera moves between atlas updates. Publish it separately without rebuilding the scene.
+    @SubscribeEvent("OnPreUIDraw")
+    private void updateProjection() {
+        if (shutdown || !alive || !dataSession || !isAttached() || !ownsMaps()) {
+            projection = null;
+            tracked = null;
+            return;
+        }
+        IsoPlayer player = mainPlayer();
+        tracked = player == null || mode == MapPreview.Mode.CLOSED ? null : WorldPlayers.localPerson(player, true);
+        projection = mode == MapPreview.Mode.FULL ? null : HudProjection.capture(player);
+    }
+
+    MapScene.Person tracked() {
+        return tracked;
+    }
+
+    HudProjection projection() {
+        return projection;
+    }
+
     /**
      * Restores game-side state and releases the world map when entering the main menu.
      */
@@ -597,9 +620,8 @@ public final class WorldMaps {
             return;
         }
 
-        MapAccess currentAccess = WorldPlayers.access();
-        boolean allowed = currentAccess != null && currentAccess.allowed();
-        if (!allowed) {
+        access = WorldPlayers.access();
+        if (!access.allowed()) {
             if (allowedState || dataSession || fullOpen) {
                 allowedState = false;
                 teardownData();
@@ -626,6 +648,8 @@ public final class WorldMaps {
         }
         if (!bridgePresent) {
             bridgePresent = true;
+            LOGGER.info("BetterMap world bridge ready (multiplayer={}, full map allowed={})",
+                    WorldPlayers.connectedClient(), access.allowed());
             forceSample = true;
         }
 
@@ -666,7 +690,7 @@ public final class WorldMaps {
             viewport = null;
             request = null;
         }
-        if (!ownsMaps && (projection != null || contextPopulated)) {
+        if (!ownsMaps && contextPopulated) {
             projection = null;
             context = MapContext.empty();
             contextPopulated = false;
@@ -752,7 +776,7 @@ public final class WorldMaps {
         if (fullOpen) {
             return;
         }
-        MapPreview.Mode next = ownsMaps() && miniVisibleNow()
+        MapPreview.Mode next = ownsMaps() && access.miniVisible(miniRequested)
                 ? MapPreview.Mode.MINI : MapPreview.Mode.CLOSED;
         if (mode == next) {
             return;
@@ -795,12 +819,12 @@ public final class WorldMaps {
         return players != null && players.length > 0 && players[0] == player;
     }
 
-    private boolean miniVisibleNow() {
-        if (!allowedState) {
-            return false;
-        }
-        MapAccess currentAccess = WorldPlayers.access();
-        return currentAccess != null && currentAccess.miniVisible(miniRequested);
+    boolean miniAllowed() {
+        return fullAllowed();
+    }
+
+    boolean fullAllowed() {
+        return allowedState && access.allowed();
     }
 
     private void updateMiniRequested(boolean requested) {
@@ -890,6 +914,9 @@ public final class WorldMaps {
         switch (requested) {
             case FULL -> handleFullRequest();
             case MINI -> {
+                if (!miniAllowed()) {
+                    return;
+                }
                 if (fullOpen) {
                     controls.restore();
                     fullOpen = false;
@@ -976,7 +1003,7 @@ public final class WorldMaps {
     }
 
     private void handleFullRequest() {
-        if (!fullOpen && ready()) {
+        if (!fullOpen && fullAllowed() && ready()) {
             toggleVanillaWorldMap();
         }
     }
@@ -1037,19 +1064,13 @@ public final class WorldMaps {
         IsoPlayer player = mainPlayer();
         WorldProfile activeProfile = currentProfile();
         if (activeProfile != null && player != null) {
+            WorldContext observer = currentWorldContext();
+            if (observer != null) {
+                observer.sampleVehicles(player, activeProfile.vehicles());
+            }
             activeProfile.sample(player);
         }
-        HudProjection nextProjection = null;
-        if (ownsMaps() && mode != MapPreview.Mode.FULL && player != null) {
-            nextProjection = HudProjection.capture(player);
-        }
-        boolean changed = false;
-        if (!Objects.equals(nextProjection, projection)) {
-            projection = nextProjection;
-            changed = true;
-        }
         if (atlas == null || world == null) {
-            publishDataChange(changed);
             return;
         }
         MapScene.Point local = snapshot.getFirst().point();
@@ -1069,7 +1090,6 @@ public final class WorldMaps {
         double centerY = finiteOr(center.y(), local.y());
         IsoMetaGrid metaGrid = world.getMetaGrid();
         if (metaGrid == null) {
-            publishDataChange(changed);
             return;
         }
         int worldMinX = metaGrid.getMinX();
@@ -1077,7 +1097,6 @@ public final class WorldMaps {
         int worldMaxX = metaGrid.getMaxX();
         int worldMaxY = metaGrid.getMaxY();
         if (worldMinX > worldMaxX || worldMinY > worldMaxY) {
-            publishDataChange(changed);
             return;
         }
         MapWindow window = MapWindow.compute(worldMinX, worldMinY, worldMaxX, worldMaxY,
@@ -1095,17 +1114,14 @@ public final class WorldMaps {
                 ? atlas.overview(minCellX, minCellY, maxCellX, maxCellY, snapshot)
                 : atlas.snapshot(minCellX, minCellY, maxCellX, maxCellY, snapshot);
         if (nextScene == null) {
-            publishDataChange(changed);
             return;
         }
         WorldMapVisited visited = WorldMapVisited.getInstance();
         if (visited == null) {
-            publishDataChange(changed);
             return;
         }
         WorldFog nextFog = sampleFog(overview, minCellX, minCellY, maxCellX, maxCellY, visited);
         if (nextFog == null) {
-            publishDataChange(changed);
             return;
         }
         if (mode == MapPreview.Mode.FULL && !overview) {
@@ -1119,7 +1135,8 @@ public final class WorldMaps {
         boolean captureContext = ownsMaps && mode != MapPreview.Mode.CLOSED
                 && currentContext != null && player != null;
         if (captureContext) {
-            nextContext = currentContext.capture(player, center, span, nextFog, snapshot);
+            nextContext = currentContext.capture(player, center, span, nextFog, snapshot,
+                    activeProfile == null ? null : activeProfile.current());
         }
         contextPopulated = captureContext;
         if (nextScene != scene || nextFog != fog || !Objects.equals(snapshot, people)
@@ -1128,18 +1145,10 @@ public final class WorldMaps {
             fog = nextFog;
             people = snapshot;
             context = nextContext;
-            changed = true;
+            dataVersion++;
+            publishRenderState();
+            requestSync();
         }
-        publishDataChange(changed);
-    }
-
-    private void publishDataChange(boolean changed) {
-        if (!changed) {
-            return;
-        }
-        dataVersion++;
-        publishRenderState();
-        requestSync();
     }
 
     private Viewport currentViewport(boolean mini) {
@@ -1191,6 +1200,7 @@ public final class WorldMaps {
         viewport = null;
         request = null;
         overviewFogValid = false;
+        tracked = null;
         projection = null;
         context = MapContext.empty();
         contextPopulated = false;
@@ -1208,7 +1218,7 @@ public final class WorldMaps {
         dataVersion++;
         displayVersion++;
         renderState = new RenderState(gen, false, null, null, List.of(),
-                MapPreview.Mode.CLOSED, null, null, null, dataVersion, displayVersion, null, null,
+                MapPreview.Mode.CLOSED, null, null, null, dataVersion, displayVersion, null,
                 MapContext.empty());
         requestSync();
     }
@@ -1239,6 +1249,7 @@ public final class WorldMaps {
         viewport = null;
         request = null;
         overviewFogValid = false;
+        tracked = null;
         projection = null;
         context = MapContext.empty();
         contextPopulated = false;
@@ -1281,15 +1292,7 @@ public final class WorldMaps {
         if (!alive || disabled || renderFailed || !hasLivingPlayer() || !ownsMaps() || !profileReady()) {
             return false;
         }
-        MapAccess currentAccess = WorldPlayers.access();
-        if (currentAccess == null || !currentAccess.allowed()) {
-            allowedState = false;
-            if (dataSession || fullOpen) {
-                teardownData();
-            }
-            return false;
-        }
-        return ready();
+        return WorldPlayers.access().allowed() && ready();
     }
 
     private void closeAtlas() {
@@ -1313,11 +1316,10 @@ public final class WorldMaps {
         Double y = mode == MapPreview.Mode.FULL ? shownY : null;
         Double zoom = mode == MapPreview.Mode.FULL ? shownZoom : null;
         WorldProfile profileRef = attach ? currentProfile() : null;
-        HudProjection projectionRef = attach ? projection : null;
         MapContext contextRef = attach ? context : MapContext.empty();
         renderState = new RenderState(gen, attach, attach ? scene : null, attach ? fog : null,
                 attach ? people : List.of(), mode, x, y, zoom, dataVersion, displayVersion,
-                profileRef, projectionRef, contextRef);
+                profileRef, contextRef);
     }
 
     private void requestSync() {
@@ -1359,7 +1361,6 @@ public final class WorldMaps {
             if (current == null) {
                 current = new MapPreview(this, state.scene(), state.fog(), state.people());
                 current.bindProfile(state.profile());
-                current.projection(state.projection());
                 current.updateContext(state.context());
                 AvrixUi.manager().add(current);
                 widget = current;
@@ -1373,7 +1374,6 @@ public final class WorldMaps {
             }
             if (state.dataVersion() != renderedDataVersion) {
                 current.updateWorld(state.scene(), state.fog(), state.people());
-                current.projection(state.projection());
                 current.updateContext(state.context());
                 renderedDataVersion = state.dataVersion();
             }
@@ -1451,12 +1451,11 @@ public final class WorldMaps {
      * @param dataVersion version incremented when world data changes
      * @param displayVersion version incremented when display parameters change
      * @param profile world profile bound to the widget, or null when no profile exists
-     * @param projection latest HUD projection, or null when HUD is disabled
      * @param context latest map context snapshot
      */
     private record RenderState(long generation, boolean attach, MapScene scene, WorldFog fog,
             List<MapScene.Person> people, MapPreview.Mode mode, Double x, Double y, Double zoom,
-            long dataVersion, long displayVersion, WorldProfile profile, HudProjection projection,
+            long dataVersion, long displayVersion, WorldProfile profile,
             MapContext context) {
     }
 

@@ -14,7 +14,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,12 +70,12 @@ final class MapPainter {
     private static final float MINI_PLACE_RADIUS = 2.4f;
     private static final float FRIEND_RADIUS = 4.2f;
     private static final float MINI_FRIEND_RADIUS = 3.2f;
-    private static final float LOCAL_ARROW_SIZE = 8.0f;
-    private static final float MINI_LOCAL_ARROW_SIZE = 5.5f;
-    private static final float PIN_RADIUS = 6.6f;
-    private static final float MINI_PIN_RADIUS = 4.6f;
-    private static final float PIN_HEAD_RATIO = 1.55f;
-    private static final float PIN_TOTAL_RATIO = 2.55f;
+    private static final float LOCAL_ARROW_SIZE = 11.0f;
+    private static final float MINI_LOCAL_ARROW_SIZE = 9.0f;
+    private static final Color MARKER_SHADOW = Color.hex("#171A19").withAlpha(0.80f);
+    private static final float PIN_RADIUS = 8.0f;
+    private static final float MINI_PIN_RADIUS = 6.0f;
+    private static final float PIN_TOTAL_RATIO = 2.5f;
     private static final float STOP_RADIUS = 9.0f;
     private static final float MINI_STOP_RADIUS = 7.0f;
     private static final float STOP_OUTLINE = 1.6f;
@@ -116,13 +115,15 @@ final class MapPainter {
     private final List<RoadShape> roads = new ArrayList<>();
     private final List<PlaceShape> places = new ArrayList<>();
     private final List<PersonShape> people = new ArrayList<>();
+    private final MapArt art;
+    private Point localArrow;
+    private MapScene.Person motion;
+    private float localAngle;
     private List<MapScene.Person> lastPeople = List.of();
 
     private final List<Shape> buildingBuffer = new ArrayList<>();
     private final List<RoadShape> roadBuffer = new ArrayList<>();
     private final List<Point> overlayBuffer = new ArrayList<>();
-    private final EnumMap<MapSession.Category, Paint> categoryPaints =
-            new EnumMap<>(MapSession.Category.class);
     private List<MapScene.Point> trailSource = List.of();
     private List<Point> trailPoints = List.of();
     private Map<MapScene.Point, Integer> heatSource = Map.of();
@@ -161,8 +162,10 @@ final class MapPainter {
      * Creates a painter and preprojects all immutable scene geometry once.
      *
      * @param scene immutable map scene to project, or null for an empty scene
+     * @param art textures shared across scene updates by the owning map widget
      */
-    MapPainter(MapScene scene) {
+    MapPainter(MapScene scene, MapArt art) {
+        this.art = art;
         if (scene == null) {
             return;
         }
@@ -267,6 +270,11 @@ final class MapPainter {
         MapContext context = session.detailsContext();
         MapLayers.overlay(renderer, font, bounds, session, this, context.details(), session.floor(),
                 context.notes(), context.pings(), mini);
+        // A vehicle, pin or route stop can share the player's exact position.
+        if (localArrow != null) {
+            float side = (mini ? MINI_LOCAL_ARROW_SIZE : LOCAL_ARROW_SIZE) * 2f;
+            art.arrow(renderer, localArrow, localAngle, side, MARKER_SHADOW, palette.playerLocal().colorAt(localArrow));
+        }
     }
 
     private void drawWorld() {
@@ -301,9 +309,6 @@ final class MapPainter {
         if (session.visible(MapSession.Layer.TRAIL)) {
             drawTrail();
         }
-        if (session.visible(MapSession.Layer.DRAWINGS)) {
-            drawDrawings();
-        }
         MapLayers.world(renderer, session, session.detailsContext().details(), session.floor(), mini);
 
         if (session.visible(MapSession.Layer.ROUTE)) {
@@ -316,10 +321,19 @@ final class MapPainter {
             }
         }
         List<MeshVertex> fogMesh = new ArrayList<>();
-        drawBands(fogMesh);
+        WorldFog live = session.worldFog();
+        if (live != null && live.mask() != null) {
+            art.fog(renderer, live, palette.color(MapScene.Kind.FOG));
+        } else {
+            drawBands(fogMesh);
+        }
         drawWorldFog(fogMesh);
         if (!fogMesh.isEmpty()) {
             renderer.mesh(fogMesh);
+        }
+        // Personal annotations can cross unexplored land without exposing the underlying terrain.
+        if (session.visible(MapSession.Layer.DRAWINGS)) {
+            drawDrawings();
         }
     }
 
@@ -760,6 +774,7 @@ final class MapPainter {
             Point previous = trailPoints.get(index - 1);
             Point current = trailPoints.get(index);
             if (!overlaySegmentAllowed(previousWorld, currentWorld, previous, current)
+                    || !session.known(previousWorld) || !session.known(currentWorld)
                     || Math.hypot(currentWorld.x() - previousWorld.x(),
                             currentWorld.y() - previousWorld.y()) > TRAIL_MAX_GAP) {
                 flushOverlayBuffer(width, TRAIL_STROKE);
@@ -855,7 +870,7 @@ final class MapPainter {
         for (int index = 0; index < rulerSource.size(); index++) {
             MapScene.Point world = rulerSource.get(index);
             Point point = rulerPoints.get(index);
-            if (point == null || !isFinite(world) || !session.known(world)
+            if (point == null || !isFinite(world)
                     || !pointIntersectsViewport(point, vertexRadius)) {
                 continue;
             }
@@ -902,9 +917,6 @@ final class MapPainter {
                                           Point previous, Point current) {
         if (previous == null || current == null
                 || !isFinite(previousWorld) || !isFinite(currentWorld)) {
-            return false;
-        }
-        if (!session.known(previousWorld) || !session.known(currentWorld)) {
             return false;
         }
         return segmentIntersectsViewport(previous, current);
@@ -1033,8 +1045,7 @@ final class MapPainter {
             float x = (float) screenX;
             float y = (float) screenY;
             Point center = new Point(x, y);
-            renderer.fillCircle(center, radius, STOP_FILL);
-            renderer.strokeCircle(center, radius, outline, outlinePaint);
+            drawDisc(center, radius, outline, STOP_FILL, outlinePaint);
             if (font != null) {
                 String label = Integer.toString(index + 1);
                 Size size = font.measure(label);
@@ -1049,6 +1060,7 @@ final class MapPainter {
 
     private void drawOverlay() {
         occupiedCount = 0;
+        localArrow = null;
         boolean placesVisible = session.visible(MapSession.Layer.PLACES);
         boolean playersVisible = session.visible(MapSession.Layer.PLAYERS);
         boolean pinsVisible = session.visible(MapSession.Layer.PINS);
@@ -1100,8 +1112,7 @@ final class MapPainter {
             float x = (float) screenX;
             float y = (float) screenY;
             Point center = new Point(x, y);
-            renderer.fillCircle(center, radius, palette.paint(place.kind));
-            renderer.strokeCircle(center, radius, outline, palette.markerOutline());
+            drawDisc(center, radius, outline, palette.paint(place.kind), palette.markerOutline());
             reserve(x - radius - 1.0f, y - radius - 1.0f, radius * 2.0f + 2.0f, radius * 2.0f + 2.0f);
         }
     }
@@ -1122,6 +1133,10 @@ final class MapPainter {
         return outline + (1.0f - lodFactor()) * LIVE_LOD_PLACE_OUTLINE_BOOST;
     }
 
+    void motion(MapScene.Person person) {
+        motion = person;
+    }
+
     private void drawPeopleMarkers() {
         double camAngle = camera.angle();
         float arrowSize = mini ? MINI_LOCAL_ARROW_SIZE : LOCAL_ARROW_SIZE;
@@ -1130,8 +1145,9 @@ final class MapPainter {
             if (!person.local && !session.known(person.anchor)) {
                 continue;
             }
-            double screenX = centerX + camera.screenX(person.anchor.x(), person.anchor.y());
-            double screenY = centerY + camera.screenY(person.anchor.x(), person.anchor.y());
+            MapScene.Point point = person.local && motion != null ? motion.point() : person.anchor;
+            double screenX = centerX + camera.screenX(point.x(), point.y());
+            double screenY = centerY + camera.screenY(point.x(), point.y());
             double margin = (person.local ? arrowSize : dotRadius) + 2.0;
             if (!inScreenBounds(screenX, screenY, margin)) {
                 continue;
@@ -1139,27 +1155,13 @@ final class MapPainter {
             float x = (float) screenX;
             float y = (float) screenY;
             if (person.local) {
-                double angle = person.heading + camAngle;
-                float dirX = (float) Math.cos(angle);
-                float dirY = (float) Math.sin(angle);
-                float tipX = x + dirX * arrowSize;
-                float tipY = y + dirY * arrowSize;
-                float baseX = x - dirX * arrowSize * 0.7f;
-                float baseY = y - dirY * arrowSize * 0.7f;
-                float perpX = -dirY * arrowSize * 0.62f;
-                float perpY = dirX * arrowSize * 0.62f;
-                List<Point> arrow = List.of(
-                        new Point(tipX, tipY),
-                        new Point(baseX + perpX, baseY + perpY),
-                        new Point(baseX - perpX, baseY - perpY));
-                renderer.fillPolygon(arrow, palette.playerLocal());
-                renderer.strokePolygon(arrow, 1.5f, palette.markerOutline());
-                reserve(x - arrowSize - 1.0f, y - arrowSize - 1.0f,
-                        arrowSize * 2.0f + 2.0f, arrowSize * 2.0f + 2.0f);
+                localArrow = new Point(x, y);
+                localAngle = (float) ((motion == null ? person.heading : motion.heading()) + camAngle);
+                reserve(x - arrowSize - 2.0f, y - arrowSize - 2.0f,
+                        arrowSize * 2.0f + 4.0f, arrowSize * 2.0f + 4.0f);
             } else {
                 Point center = new Point(x, y);
-                renderer.fillCircle(center, dotRadius, palette.playerRemote());
-                renderer.strokeCircle(center, dotRadius, mini ? 1.0f : 1.4f, palette.markerOutline());
+                drawDisc(center, dotRadius, mini ? 1.0f : 1.4f, palette.playerRemote(), palette.markerOutline());
                 reserve(x - dotRadius - 1.0f, y - dotRadius - 1.0f,
                         dotRadius * 2.0f + 2.0f, dotRadius * 2.0f + 2.0f);
             }
@@ -1196,34 +1198,30 @@ final class MapPainter {
 
     private void drawTeardrop(float anchorX, float anchorY, float radius, float outline,
                               MapSession.Category category) {
-        drawTeardropLayer(anchorX, anchorY, radius + outline, palette.markerOutline());
-        drawTeardropLayer(anchorX, anchorY, radius, pinPaint(category));
+        float outer = radius + outline;
+        float centerY = anchorY - outer * PIN_TOTAL_RATIO / 2f;
+        float side = outer * 32f / 12f;
+        Color border = palette.markerOutline().colorAt(new Point(anchorX, centerY));
+        art.marker(renderer, MarkerMask.PIN, anchorX, centerY + 1f, side + 2f, MARKER_SHADOW);
+        art.marker(renderer, MarkerMask.PIN, anchorX, centerY, side, border);
+        art.marker(renderer, MarkerMask.PIN, anchorX, centerY, radius * 32f / 12f, MapExtras.color(category));
+        art.disc(renderer, new Point(anchorX, centerY - outer / 4f), radius * 0.34f, border);
     }
 
-    private Paint pinPaint(MapSession.Category category) {
-        if (category == null) {
-            return palette.pin();
-        }
-        Paint cached = categoryPaints.get(category);
-        if (cached == null) {
-            cached = Paint.solid(MapExtras.color(category));
-            categoryPaints.put(category, cached);
-        }
-        return cached;
+    void drawVehicle(Point center, float angle, float size, Paint fill) {
+        art.car(renderer, center, angle, size * 2f, palette.markerOutline().colorAt(center), fill.colorAt(center));
     }
 
-    private void drawTeardropLayer(float anchorX, float anchorY, float radius, Paint paint) {
-        float height = radius * PIN_HEAD_RATIO;
-        float centerY = anchorY - height;
-        float ratio = radius / height;
-        float spread = (float) Math.sqrt(Math.max(0.0, 1.0 - ratio * ratio));
-        float tangentX = radius * spread;
-        float tangentY = centerY + radius * ratio;
-        renderer.fillCircle(new Point(anchorX, centerY), radius, paint);
-        renderer.fillPolygon(List.of(
-                new Point(anchorX, anchorY),
-                new Point(anchorX + tangentX, tangentY),
-                new Point(anchorX - tangentX, tangentY)), paint);
+    void drawDiamond(Point center, float size, float outline, Paint fill) {
+        float side = size * 32f / 15f;
+        art.marker(renderer, MarkerMask.DIAMOND, center.x(), center.y(), side + outline * 2f,
+                palette.markerOutline().colorAt(center));
+        art.marker(renderer, MarkerMask.DIAMOND, center.x(), center.y(), side - outline, fill.colorAt(center));
+    }
+
+    void drawDisc(Point center, float radius, float outline, Paint fill, Paint edge) {
+        art.disc(renderer, center, radius + outline / 2f, edge.colorAt(center));
+        art.disc(renderer, center, radius - outline / 2f, fill.colorAt(center));
     }
 
     private void drawPinLabels() {

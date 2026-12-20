@@ -21,6 +21,7 @@ import java.util.function.BiPredicate;
 final class RoadRouter {
     private final List<Point> nodes;
     private final List<List<Edge>> adjacency;
+    private int[] components;
 
     /**
      * Builds a bidirectional graph from adjacent vertices of the given roads.
@@ -98,6 +99,88 @@ final class RoadRouter {
                 || !connectorAllowed.test(nodes.get(endIndex), end)) {
             return List.of();
         }
+        return routeBetween(start, end, startIndex, endIndex);
+    }
+
+    /**
+     * Tries the closest reachable pair on one network if the nearest streets are disconnected.
+     *
+     * @param start starting position
+     * @param end destination
+     * @param connectorAllowed distance and exploration checks for both approaches
+     * @return road route with the least combined approach distance, or an empty list
+     */
+    List<Point> connectedRoute(Point start, Point end, BiPredicate<Point, Point> connectorAllowed) {
+        List<Point> nearest = route(start, end, connectorAllowed);
+        if (!nearest.isEmpty() || nodes.isEmpty()) {
+            return nearest;
+        }
+        if (components == null) {
+            components = labelComponents();
+        }
+        Map<Integer, Integer> starts = new HashMap<>();
+        Map<Integer, Integer> ends = new HashMap<>();
+        for (int i = 0; i < nodes.size(); i++) {
+            int component = components[i];
+            Point node = nodes.get(i);
+            if (connectorAllowed.test(start, node)) {
+                keepClosest(starts, component, i, start);
+            }
+            if (connectorAllowed.test(node, end)) {
+                keepClosest(ends, component, i, end);
+            }
+        }
+        double shortest = Double.POSITIVE_INFINITY;
+        int from = -1;
+        int to = -1;
+        for (Map.Entry<Integer, Integer> entry : starts.entrySet()) {
+            Integer target = ends.get(entry.getKey());
+            if (target == null) {
+                continue;
+            }
+            double length = euclideanDistance(start, nodes.get(entry.getValue()))
+                    + euclideanDistance(nodes.get(target), end);
+            if (length < shortest) {
+                shortest = length;
+                from = entry.getValue();
+                to = target;
+            }
+        }
+        return from < 0 ? List.of() : routeBetween(start, end, from, to);
+    }
+
+    private void keepClosest(Map<Integer, Integer> candidates, int component, int index, Point point) {
+        Integer previous = candidates.get(component);
+        if (previous == null || euclideanDistance(point, nodes.get(index))
+                < euclideanDistance(point, nodes.get(previous))) {
+            candidates.put(component, index);
+        }
+    }
+
+    private int[] labelComponents() {
+        int[] labels = new int[nodes.size()];
+        Arrays.fill(labels, -1);
+        int[] queue = new int[nodes.size()];
+        for (int root = 0; root < labels.length; root++) {
+            if (labels[root] >= 0) {
+                continue;
+            }
+            labels[root] = root;
+            queue[0] = root;
+            int count = 1;
+            for (int i = 0; i < count; i++) {
+                for (Edge edge : adjacency.get(queue[i])) {
+                    if (labels[edge.to()] == -1) {
+                        labels[edge.to()] = root;
+                        queue[count++] = edge.to();
+                    }
+                }
+            }
+        }
+        return labels;
+    }
+
+    private List<Point> routeBetween(Point start, Point end, int startIndex, int endIndex) {
         List<Integer> nodePath = findPath(startIndex, endIndex);
         if (nodePath.isEmpty()) {
             return List.of();

@@ -8,7 +8,7 @@ package io.github.brov3r.bettermap.map;
  */
 record MapAccess(boolean tutorial, boolean allowWorldMap) {
     /**
-     * Reports whether BetterMap is allowed to show its map surfaces.
+     * Reports whether the full-screen map and its actions are allowed.
      *
      * @return true when the world map is allowed and the tutorial is not active
      */
@@ -20,7 +20,7 @@ record MapAccess(boolean tutorial, boolean allowWorldMap) {
      * Reports whether the mini map should be rendered.
      *
      * @param requested whether the player has the mini map enabled locally
-     * @return true when maps are allowed and the mini map is requested
+     * @return true when the world map is allowed and the player has requested the minimap
      */
     boolean miniVisible(boolean requested) {
         return allowed() && requested;

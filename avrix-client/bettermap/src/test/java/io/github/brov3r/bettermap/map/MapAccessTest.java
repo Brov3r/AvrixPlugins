@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
  */
 class MapAccessTest {
     @Test
-    void mapsAreDisabledWhenWorldMapIsProhibited() {
+    void prohibitedWorldMapAlsoBlocksRequestedMinimap() {
         MapAccess access = new MapAccess(false, false);
 
         assertFalse(access.allowed());

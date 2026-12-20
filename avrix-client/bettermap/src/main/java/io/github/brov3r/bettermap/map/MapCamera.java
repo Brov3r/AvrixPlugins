@@ -66,6 +66,20 @@ final class MapCamera {
     }
 
     /**
+     * Returns the largest readable 1, 2 or 5 step fitting the map's 84 pixel scale bar.
+     *
+     * @return whole world meters represented by the scale bar
+     */
+    int scaleBarDistance() {
+        double limit = 84.0 / scale;
+        int base = (int) Math.pow(10.0, Math.floor(Math.log10(limit)));
+        if (5 * base <= limit) {
+            return 5 * base;
+        }
+        return 2 * base <= limit ? 2 * base : base;
+    }
+
+    /**
      * Returns the clockwise rotation angle normalized to the range {@code [-PI, PI]}.
      *
      * @return normalized rotation angle in radians

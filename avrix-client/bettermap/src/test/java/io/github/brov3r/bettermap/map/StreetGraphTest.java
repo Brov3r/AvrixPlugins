@@ -96,6 +96,20 @@ class StreetGraphTest {
     }
 
     @Test
+    void joinsInteriorStreetsAtAPavedCrossingButNotOverWater() {
+        Road east = new Road("East", true, List.of(point(10, 100), point(510, 100)));
+        Road north = new Road("North", true, List.of(point(300, 10), point(300, 340)));
+        Area pavement = rectangle(Kind.ROAD, 290, 90, 310, 110);
+        List<Road> streets = List.of(east, north);
+        RoadRouter router = new RoadRouter(StreetGraph.connect(scene(List.of(pavement), streets)));
+        assertTrue(router.route(point(10, 100), point(300, 340)).contains(point(300, 100)));
+
+        Area river = rectangle(Kind.WATER, 295, 95, 305, 105);
+        RoadRouter bridge = new RoadRouter(StreetGraph.connect(scene(List.of(pavement, river), streets)));
+        assertTrue(bridge.route(point(10, 100), point(300, 340)).isEmpty());
+    }
+
+    @Test
     void keepsUnsupportedInteriorCrossingDisconnected() {
         Road horizontal = new Road("Horizontal Rd", true,
                 List.of(point(0.0, 0.0), point(48.0, 0.0)));

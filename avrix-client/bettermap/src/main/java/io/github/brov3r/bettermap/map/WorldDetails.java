@@ -4,7 +4,9 @@ import com.avrix.api.permissions.PermissionsManager;
 import com.avrix.api.utils.SafehouseUtils;
 import org.joml.Vector3f;
 import zombie.characters.Capability;
+import zombie.characters.IsoGameCharacter;
 import zombie.characters.IsoPlayer;
+import zombie.core.Translator;
 import zombie.iso.IsoCell;
 import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoMetaCell;
@@ -31,6 +33,7 @@ final class WorldDetails {
     private static final double ROOM_CACHE_CENTER_EPSILON = 24.0;
     private static final int META_CELL_SIZE = 256;
 
+    private List<MapDetails.Vehicle> vehicles = List.of();
     private List<MapDetails.Room> roomCache = List.of();
     private double roomCacheCenterX;
     private double roomCacheCenterY;
@@ -50,17 +53,58 @@ final class WorldDetails {
      * @param center viewport center in world coordinates
      * @param span viewport diagonal span in tiles
      * @param fog current fog snapshot used to hide unknown content
+     * @param profile current layer preferences, if available
      * @return immutable detail snapshot for the current game state
      */
-    MapDetails capture(IsoPlayer player, MapScene.Point center, double span, WorldFog fog) {
+    MapDetails capture(IsoPlayer player, MapScene.Point center, double span, WorldFog fog, MapProfile profile) {
         if (player == null) {
             return MapDetails.empty();
         }
         int floor = (int) Math.floor(player.getZ());
-        List<MapDetails.Room> rooms = captureRooms(center, span, fog);
-        List<MapDetails.Vehicle> vehicles = captureVehicles(player, fog);
-        List<MapDetails.Zone> zones = captureZones(player, fog);
-        return new MapDetails(rooms, vehicles, zones, floor);
+        Set<MapSession.Layer> layers = profile == null ? MapSession.Layer.defaults() : profile.layers();
+        List<MapDetails.Room> rooms = layers.contains(MapSession.Layer.ROOMS)
+                ? captureRooms(center, span, fog) : List.of();
+        List<MapDetails.Zone> zones = layers.contains(MapSession.Layer.ZONES)
+                ? captureZones(player, fog) : List.of();
+        List<MapDetails.Vehicle> cars = layers.contains(MapSession.Layer.VEHICLES)
+                ? vehicles.stream().filter(car -> fog.contains(car.point())).toList() : List.of();
+        return new MapDetails(rooms, cars, zones, floor, creatures(player, profile));
+    }
+
+    private static List<MapDetails.Creature> creatures(IsoPlayer player, MapProfile profile) {
+        if (profile == null) {
+            return List.of();
+        }
+        boolean zombies = profile.layers().contains(MapSession.Layer.ZOMBIES);
+        boolean animals = profile.layers().contains(MapSession.Layer.ANIMALS);
+        if (!zombies && !animals) {
+            return List.of();
+        }
+        IsoCell cell = player.getCell();
+        if (cell == null) {
+            return List.of();
+        }
+        List<MapDetails.Creature> result = new ArrayList<>();
+        if (zombies) {
+            collect(result, cell.getZombieList(), false);
+        }
+        if (animals) {
+            collect(result, cell.getAnimals(), true);
+        }
+        return result;
+    }
+
+    private static void collect(List<MapDetails.Creature> result,
+            Iterable<? extends IsoGameCharacter> characters, boolean animal) {
+        for (IsoGameCharacter character : characters) {
+            if (character == null || character.isDead() || character.isInvisible()) {
+                continue;
+            }
+            IsoGridSquare square = character.getCurrentSquare();
+            if (square != null && square.isCanSee(0)) {
+                result.add(new MapDetails.Creature(new MapScene.Point(character.getX(), character.getY()), animal));
+            }
+        }
     }
 
     private List<MapDetails.Room> captureRooms(MapScene.Point center, double span, WorldFog fog) {
@@ -173,26 +217,16 @@ final class WorldDetails {
         return dx * dx + dy * dy <= radiusSquared;
     }
 
-    private static List<MapDetails.Vehicle> captureVehicles(IsoPlayer player, WorldFog fog) {
-        if (fog == null) {
-            return List.of();
-        }
+    void sampleVehicles(IsoPlayer player, VehicleMemory memory) {
         IsoWorld world = IsoWorld.instance;
-        if (world == null) {
-            return List.of();
+        IsoCell cell = world == null ? null : world.getCell();
+        if (cell == null || cell.getVehicles() == null) {
+            return;
         }
-        IsoCell cell = world.getCell();
-        if (cell == null) {
-            return List.of();
-        }
-        Set<BaseVehicle> source = cell.getVehicles();
-        if (source == null || source.isEmpty()) {
-            return List.of();
-        }
-        BaseVehicle ownVehicle = player.getVehicle();
-        List<MapDetails.Vehicle> vehicles = new ArrayList<>();
-        for (BaseVehicle vehicle : source) {
-            if (vehicle == null || vehicle == ownVehicle) {
+        BaseVehicle own = player.getVehicle();
+        List<VehicleMemory.Sighting> visible = new ArrayList<>();
+        for (BaseVehicle vehicle : cell.getVehicles()) {
+            if (vehicle == null || vehicle == own) {
                 continue;
             }
             IsoGridSquare square = vehicle.getSquare();
@@ -201,18 +235,40 @@ final class WorldDetails {
             }
             double x = vehicle.getX();
             double y = vehicle.getY();
-            if (!Double.isFinite(x) || !Double.isFinite(y)) {
-                continue;
+            if (Math.hypot(player.getX() - x, player.getY() - y) <= 30) {
+                visible.add(new VehicleMemory.Sighting(vehicleId(vehicle), new MapScene.Point(x, y),
+                        square.getZ(), vehicleHeading(vehicle), vehicleName(vehicle)));
             }
-            MapScene.Point point = new MapScene.Point(x, y);
-            if (!fog.known(point)) {
-                continue;
-            }
-            String name = vehicle.getScriptName();
-            vehicles.add(new MapDetails.Vehicle(point, name == null ? "" : name,
-                    vehicleHeading(vehicle)));
         }
-        return List.copyOf(vehicles);
+        vehicles = memory.observe(visible, own == null ? null : vehicleId(own), car -> {
+            double x = car.point().x();
+            double y = car.point().y();
+            if (Math.hypot(player.getX() - x, player.getY() - y) > 30) {
+                return false;
+            }
+            IsoGridSquare square = cell.getGridSquare((int) Math.floor(x), (int) Math.floor(y), car.floor());
+            return square != null && square.isCanSee(0);
+        });
+    }
+
+    private static String vehicleId(BaseVehicle vehicle) {
+        // Network IDs are reassigned on reconnect, while the mechanical ID is serialized with the car.
+        return vehicle.getMechanicalID() + ":" + vehicle.getScriptName();
+    }
+
+    private static String vehicleName(BaseVehicle vehicle) {
+        var script = vehicle.getScript();
+        if (script != null) {
+            String model = script.getCarModelName();
+            if (model == null || model.isBlank()) {
+                model = script.getName();
+            }
+            String name = Translator.getTextOrNull("IGUI_VehicleName" + model);
+            if (name != null && !name.isBlank()) {
+                return name;
+            }
+        }
+        return "Vehicle";
     }
 
     private static double vehicleHeading(BaseVehicle vehicle) {

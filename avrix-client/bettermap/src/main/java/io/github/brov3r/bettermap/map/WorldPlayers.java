@@ -89,7 +89,7 @@ final class WorldPlayers {
         return List.copyOf(people);
     }
 
-    private static MapScene.Person localPerson(IsoPlayer player, boolean local) {
+    static MapScene.Person localPerson(IsoPlayer player, boolean local) {
         float x = player.getX();
         float y = player.getY();
         double heading = Math.atan2(player.getForwardDirectionY(), player.getForwardDirectionX());
