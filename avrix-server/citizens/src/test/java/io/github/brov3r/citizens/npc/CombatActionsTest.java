@@ -3,7 +3,9 @@ package io.github.brov3r.citizens.npc;
 import io.github.brov3r.citizens.movement.Gait;
 import io.github.brov3r.citizens.network.Replication;
 import org.junit.jupiter.api.Test;
+import zombie.core.network.ByteBufferWriter;
 
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.UUID;
 
@@ -214,6 +216,53 @@ class CombatActionsTest {
         assertFalse(actions.automatic(npc, enabled, 0L));
         assertFalse(actions.lastRanged(NPC_ID));
         assertFalse(actions.lastRanged(null));
+    }
+
+    @Test
+    void strikeFacesTargetWithoutDisplacingCitizenOrDelayingCriticalRetreat() {
+        Citizen npc = citizen(NPC_ID, "Alice", 10.5f, 20.5f, 0, 60, true);
+        CombatActions.Strike strike = new CombatActions.Strike(false, 25);
+        CombatVisual visual = new CombatVisual(10.5f, 19.5f, strike, null);
+        assertEquals(npc.at(10.5f, 20.5f, 0, (float) (-Math.PI / 2)), visual.face(npc));
+        assertEquals(npc, new CombatVisual(npc.x(), npc.y(), strike, null).face(npc));
+        assertEquals(0, CombatVisual.holdMillis(25, 25, 1_500));
+        assertEquals(1_000, CombatVisual.holdMillis(26, 25, 1_500));
+        assertEquals(500, CombatVisual.holdMillis(60, 25, 500));
+    }
+
+    @Test
+    void firstCounterShoveWaitsForBiteWithoutOverrunningTheCurrentStrike() {
+        CombatMemory memory = new CombatMemory();
+        memory.remember(CombatMemory.Source.ZOMBIE, (short) 42, 1f, 0f, 0, 1_000L, false);
+        assertEquals(750, CombatVisual.shoveDelay(1_000, memory, 1_450L));
+        assertEquals(900, CombatVisual.shoveDelay(1_000, memory, 1_010L));
+        assertEquals(500, CombatVisual.shoveDelay(1_000, memory, 2_500L));
+        memory.remember(CombatMemory.Source.PLAYER, (short) 11, 1f, 0f, 0, 3_000L, false);
+        assertEquals(500, CombatVisual.shoveDelay(1_000, memory, 3_100L));
+    }
+
+    @Test
+    void unarmedFollowThroughFitsInsideTheStrikeAndDoesNotDelayRetreat() {
+        assertEquals(0, CombatVisual.shoveDelay(CombatVisual.holdMillis(25, 25, 1_500)));
+        assertEquals(125, CombatVisual.shoveDelay(CombatVisual.holdMillis(60, 25, 250)));
+        assertEquals(500, CombatVisual.shoveDelay(CombatVisual.holdMillis(60, 25, 1_500)));
+    }
+
+    @Test
+    void relayedZombieImpactPreservesDirectionAndDamageAfterClientReduction() {
+        ByteBuffer bytes = ByteBuffer.allocate(64);
+        CombatVisual.impact((float) Math.PI, 25, 0.5f).write(new ByteBufferWriter(bytes));
+        bytes.flip();
+        assertEquals(0.5f, bytes.getFloat());
+        assertEquals(-1f, bytes.getFloat(), 0.0001f);
+        assertEquals(0f, bytes.getFloat(), 0.0001f);
+        assertEquals(0, bytes.get());
+        assertEquals(0, bytes.get());
+        assertEquals(0, bytes.get(), "Damage must not be ignored");
+        assertEquals(0, bytes.get(), "The server already confirmed contact");
+        assertEquals(0, bytes.get());
+        assertEquals(0.25f, bytes.getFloat() * 0.5f);
+        assertFalse(bytes.hasRemaining());
     }
 
     private static CombatActions actions(CitizenIndex index) {

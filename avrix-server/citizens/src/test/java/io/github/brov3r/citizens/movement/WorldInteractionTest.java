@@ -23,6 +23,24 @@ class WorldInteractionTest {
     private static final float STEP_BUDGET = Navigator.SPEED * 0.1f;
 
     @Test
+    void autonomousRouteOpensDoorAndStopsAtSolidCabinet() {
+        FakeGrid grid = corridorGrid(3, 0);
+        FakePassage door = new FakePassage();
+        grid.passage(0, 0, 1, 0, door);
+        Citizen start = citizen(0.5f, 0.5f, 0f);
+        Navigator route = Navigator.autonomous(start, 3, 0, null, grid);
+
+        Citizen end = runToEnd(route, start, 3, 0);
+
+        assertTrue(route.done());
+        assertFalse(route.blocked());
+        assertEquals(2.5f, end.x(), TOLERANCE);
+        assertEquals(0.5f, end.y(), TOLERANCE);
+        assertEquals(1, door.openCalls);
+        assertEquals(1, door.closeCalls);
+    }
+
+    @Test
     void approachStopsBesideSolidCabinetWithoutUsingPassagesOrClimbing() {
         FakeGrid grid = new FakeGrid();
         grid.solidTarget(3, 0);

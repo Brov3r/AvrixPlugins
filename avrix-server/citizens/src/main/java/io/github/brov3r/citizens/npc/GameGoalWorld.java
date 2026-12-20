@@ -9,6 +9,7 @@ import zombie.inventory.ItemContainer;
 import zombie.inventory.types.Food;
 import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoObject;
+import zombie.iso.objects.IsoDoor;
 import zombie.network.ServerMap;
 
 import java.util.List;
@@ -27,6 +28,25 @@ final class GameGoalWorld implements GoalWorld {
     private static final int MAX_OBJECTS_PER_SQUARE = 8;
     private static final int MAX_CONTAINERS_PER_OBJECT = 2;
     private static final int MAX_ITEMS_PER_CONTAINER = 16;
+    private final boolean allowDoors;
+
+    GameGoalWorld(boolean allowDoors) {
+        this.allowDoors = allowDoors;
+    }
+
+    /**
+     * Checks local connectivity through loaded terrain and permitted doors.
+     *
+     * @param x starting tile x coordinate
+     * @param y starting tile y coordinate
+     * @param z current floor
+     * @param radius goal scan radius in tiles
+     * @return reachable stand tiles for this selection
+     */
+    @Override
+    public LocalRoutes routesFrom(int x, int y, int z, int radius) {
+        return LocalRoutes.scan(this, x, y, z, radius);
+    }
 
     /**
      * Checks whether a same-floor server tile is currently loaded.
@@ -195,8 +215,8 @@ final class GameGoalWorld implements GoalWorld {
      */
     @Override
     public boolean routeAccessible(int sourceX, int sourceY, int targetX, int targetY, int z) {
-        if (approachable(sourceX, sourceY, targetX, targetY, z)) {
-            return true;
+        if (Math.abs(targetX - sourceX) + Math.abs(targetY - sourceY) != 1) {
+            return false;
         }
         IsoGridSquare source = square(sourceX, sourceY, z);
         IsoGridSquare target = square(targetX, targetY, z);
@@ -207,7 +227,16 @@ final class GameGoalWorld implements GoalWorld {
             if (!WorldInteraction.walkable(source) || !WorldInteraction.walkable(target)) {
                 return false;
             }
-            return source.getDoorTo(target) != null || target.getDoorTo(source) != null;
+            if (approachable(sourceX, sourceY, targetX, targetY, z)) {
+                return !source.testCollideAdjacentAdvanced(targetX - sourceX, targetY - sourceY, 0, false);
+            }
+            return source.getDoorTo(target) instanceof IsoDoor door
+                    && !door.isDestroyed() && !door.isBarricaded() && !door.isForceLocked()
+                    && !door.isGarageDoor() && IsoDoor.getDoubleDoorIndex(door) == -1
+                    && !door.isHoppable()
+                    && (door.isOpen() ? !source.isDoorBlockedTo(target)
+                    : allowDoors && !door.isLocked() && !door.isLockedByKey() && !door.isObstructed()
+                    && (!door.hasModData() || !Boolean.TRUE.equals(door.getModData().rawget("CustomLock"))));
         } catch (RuntimeException e) {
             LOGGER.debug("Failed to inspect route access from ({},{},{}) to ({},{},{})",
                     sourceX, sourceY, z, targetX, targetY, z, e);

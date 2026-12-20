@@ -329,6 +329,10 @@ autonomy:
   intervalMillis: 500
   # Pause in seconds after /npc stop before the citizen resumes autonomy.
   pauseSeconds: 60
+  # Stored citizens allowed to explore and rest without a schedule, e.g. [Alice, Boris].
+  # Names ignore case. Requires autonomy.enabled and population.survival.enabled.
+  # Population spawning can stay disabled. Personal and profile schedules take priority.
+  freeRoam: []
   # Schedules keyed by citizen UUID or display name -> list of intervals.
   # Interval fields: optional from/until (HH:mm; equal times mean all day,
   # ranges may cross midnight), priority (higher wins, ties use list order),
@@ -379,14 +383,18 @@ population:
   # Whether population-spawned citizens are visible to and targeted by zombies. The bundled
   # template enables this as true; configurations without this flag (legacy) keep it false.
   zombieVisible: true
-  # Autonomous survival goals for temporary population groups. Effective only when
-  # population.enabled is true. Activities selected by these goals are automatic simulations:
+  # Shared goals for temporary groups and stored citizens listed in autonomy.freeRoam.
+  # Outdoor movement considers recent sounds on the same floor and previous stops.
+  # Zombie-visible citizens make world noise during automatic runs and combat.
+  # Groups spread out while traveling, leave one member on watch during rest
+  # and assign one searcher per container. Nearby threats interrupt these activities.
+  # Simulated food and water affect need priorities without removing world items.
+  # Activities selected by these goals are automatic simulations:
   # they do not consume inventory or world supplies and do not change HP. Real consumption and
   # looting remain controlled by the activities section and require opt-in with explicit targets.
   # Automatic treatment is governed separately by the healing section.
   survival:
-    # Enables autonomous survival goals for population-spawned citizens. Default: true.
-    # Requires population.enabled: true to take effect.
+    # Enables survival goals for both groups and free-roaming stored citizens. Default: true.
     enabled: true
     # Interval between group goal selections in seconds. Valid range: 1-3600; default 8.
     intervalSeconds: 8
@@ -398,7 +406,8 @@ population:
     memoryEntries: 64
     # Square scan radius around the group in tiles. Valid range: 2-8; default 8.
     scanRadius: 8
-    # Maximum loaded tile inspections per goal selection. Valid range: 8-512; default 96.
+    # Maximum candidate inspections per goal selection. Valid range: 8-512; default 96.
+    # A local connectivity check also covers scanRadius plus two tiles for detours.
     scanBudget: 96
     # Maximum separation in tiles before leading members wait for stragglers.
     # Valid range: 2-16; default 6.
@@ -611,7 +620,7 @@ activities:
   allowLoot: false
   # Allows real OPEN_DOOR and CLOSE_DOOR interactions only when an action explicitly sets
   # real: true and supplies a target. Also controls whether autonomous path planning may use
-  # interactive passages: by default autonomous routes go without opening doors, while manual
+  # ordinary unlocked doors, including on the way to furniture. Disabled by default. Manual
   # /npc come navigation keeps its existing passage rules.
   allowDoors: false
   # Whitelist of item types eligible for real LOOT container pickup and real EAT consumption,
@@ -739,6 +748,8 @@ combat:
   # The global gate applies to automatic behavior and one-shot API commands as well.
   enabled: true
   # Allows a hurt citizen to defend itself after recent confirmed aggression. Default: true.
+  # Zombie-visible free roamers also defend against visible zombies already pursuing
+  # them or a nearby group member. They retreat if injured or outnumbered.
   selfDefense: true
   # Allows followers to protect their leader. Global false caps profile overrides at false.
   # Default: true.

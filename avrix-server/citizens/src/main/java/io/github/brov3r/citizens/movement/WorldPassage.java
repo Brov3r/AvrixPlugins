@@ -30,6 +30,7 @@ final class WorldPassage implements Passage {
     private final IsoDoor door;
     private final IsoWindow window;
     private boolean openedByUs;
+    private boolean requireUnlocked;
 
     /**
      * Creates a passage bound to one validated door or window object.
@@ -255,6 +256,20 @@ final class WorldPassage implements Passage {
         }
     }
 
+    /**
+     * Restricts this route's door descriptor to doors that stay unlocked until opened.
+     *
+     * @return this descriptor for an unlocked door, otherwise null
+     */
+    @Override
+    public Passage autonomousDoor() {
+        if (door == null || door.isLocked() || door.isLockedByKey() || door.isForceLocked()) {
+            return null;
+        }
+        requireUnlocked = true;
+        return this;
+    }
+
     private boolean openDoor(IsoPlayer actor) {
         if (!doorActorUsable(actor)) {
             return false;
@@ -265,7 +280,7 @@ final class WorldPassage implements Passage {
         }
         IsoGridSquare actorSquare = actor.getCurrentSquare();
         if ((door.isLocked() || door.isLockedByKey())
-                && (actorSquare == null || actorSquare != current.from)) {
+                && (requireUnlocked || actorSquare == null || actorSquare != current.from)) {
             return false;
         }
         if (!doorAccessAllowed(actorSquare, door, current)) {

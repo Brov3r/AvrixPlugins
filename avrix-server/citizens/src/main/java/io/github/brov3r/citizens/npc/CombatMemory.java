@@ -108,6 +108,14 @@ final class CombatMemory {
         this.hasTarget = true;
     }
 
+    long biteReactionRemaining(long now) {
+        if (!hasTarget || source != Source.ZOMBIE || now < lastObservationMillis) {
+            return 0L;
+        }
+        // The remote player cannot initiate a shove until its bite reaction finishes.
+        return Math.max(0L, 1_200L - (now - lastObservationMillis));
+    }
+
     /**
      * Computes an abstract reaction to the remembered attacker at the current time.
      * <p>

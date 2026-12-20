@@ -1,6 +1,7 @@
 package io.github.brov3r.citizens.npc;
 
 import io.github.brov3r.citizens.api.CitizenActivity;
+import io.github.brov3r.citizens.api.RoutineRegistry;
 import io.github.brov3r.citizens.movement.Gait;
 import org.junit.jupiter.api.Test;
 import org.spongepowered.configurate.CommentedConfigurationNode;
@@ -423,6 +424,312 @@ class SurvivalGoalsTest {
                 recording(started, true));
         assertNotNull(afterExpiry);
         assertEquals(20L, world.roomKey(afterExpiry.x(), afterExpiry.y(), 0));
+    }
+
+    @Test
+    void defaultScanFindsAnExitBeyondDangerEvenWhenAllNearbyTilesAreUnsafe() {
+        FakeGoalWorld world = new FakeGoalWorld();
+        for (int x = -8; x <= 8; x++) {
+            for (int y = -8; y <= 8; y++) {
+                world.walkableExterior(x, y, 0);
+            }
+        }
+        SurvivalGoals goals = new SurvivalGoals(SurvivalOptions.defaults(), world);
+        SurvivalGoals.GroupState state = new SurvivalGoals.GroupState();
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        goals.recordDanger(state, 0, 0, 0L);
+        Routines.Target exit = goals.goal(state, List.of(ALICE), alice, 1_000L, null,
+                new CitizenIndex(), null);
+        assertNotNull(exit);
+        assertTrue(Math.hypot(exit.x(), exit.y()) > 6);
+        assertTrue(world.loadedCalls() <= 96);
+    }
+
+    @Test
+    void outdoorExplorationAvoidsReturningToThePreviousStopWhenAnotherExitExists() {
+        FakeGoalWorld world = new FakeGoalWorld().walkableExterior(5, 0, 0);
+        SurvivalOptions options = SurvivalOptions.parse(config(node -> node.node("scanBudget").raw(289)));
+        SurvivalGoals goals = new SurvivalGoals(options, world);
+        SurvivalGoals.GroupState state = new SurvivalGoals.GroupState();
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        assertEquals(new Routines.Target(5, 0, false),
+                goals.goal(state, List.of(ALICE), alice, 0L, null, index, null));
+        world.walkableExterior(4, 0, 0).walkableExterior(0, 0, 0).walkableExterior(8, 0, 0);
+        Citizen arrived = alice.at(4.5f, 0.5f, 0, 0f);
+        assertNull(goals.goal(state, List.of(ALICE), arrived, 2_000L, null, index, null));
+        assertEquals(new Routines.Target(8, 0, false),
+                goals.goal(state, List.of(ALICE), arrived, 8_000L, null, index, null));
+    }
+
+    @Test
+    void curiousRoamerInvestigatesSoundButMovesAwayFromNearbyCombat() {
+        FakeGoalWorld world = new FakeGoalWorld().walkableExterior(5, 0, 0).walkableExterior(-5, 0, 0);
+        SurvivalOptions options = SurvivalOptions.parse(config(node -> node.node("scanBudget").raw(289)));
+        SurvivalGoals goals = new SurvivalGoals(options, world);
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        goals.noises().observe(7, 0, 0, 10, false, 1_000L);
+        assertEquals(new Routines.Target(5, 0, false), goals.goal(new SurvivalGoals.GroupState(),
+                List.of(ALICE), alice, 1_200L, null, index, null));
+        goals.noises().observe(8, 0, 0, 20, true, 1_300L);
+        assertEquals(new Routines.Target(-5, 0, false), goals.goal(new SurvivalGoals.GroupState(),
+                List.of(ALICE), alice, 1_400L, null, index, null));
+        goals.noises().observe(1, 0, 1, 10, true, 9_000L);
+        goals.noises().observe(30, 0, 0, 100, true, 9_000L);
+        assertNull(goals.noises().heard(alice, 9_300L));
+    }
+
+    @Test
+    void injuredExplorerPrioritizesMedicalSuppliesOverCloserFood() {
+        FakeGoalWorld world = new FakeGoalWorld().interiorFloor(1, 0, 0, 1L)
+                .container(2, 0, 0, 1L, GoalWorld.SUPPLY_FOOD)
+                .interiorFloor(3, 0, 0, 2L).container(4, 0, 0, 2L, GoalWorld.SUPPLY_MEDICAL);
+        SurvivalOptions options = SurvivalOptions.parse(config(node -> node.node("scanBudget").raw(289)));
+        SurvivalGoals goals = new SurvivalGoals(options, world);
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        assertEquals(new Routines.Target(2, 0, true), goals.goal(new SurvivalGoals.GroupState(),
+                List.of(ALICE), alice, 1_000L, null, index, null));
+        assertEquals(new Routines.Target(4, 0, true), goals.goal(new SurvivalGoals.GroupState(),
+                List.of(ALICE), alice.withHealth(40), 1_000L, null, index, null));
+    }
+
+    @Test
+    void failedFreeRoamRouteCanReplanBeforePersonalityWalkInterval() {
+        CommentedConfigurationNode root = config(node -> node.node("intervalSeconds").raw(1));
+        FakeGoalWorld world = new FakeGoalWorld().walkableExterior(3, 0, 0);
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        index.put(alice);
+        Autonomy autonomy = new Autonomy(root, new RoutineRegistry(), false, new Wanderers(root, world));
+        autonomy.accepted(List.of(alice), 0L);
+        Personalities.Profile profile = profile("citizens:quiet", 4, 0.0, 5_000L);
+        Routines.Target first = autonomy.goal(alice, 0L, profile, index, null);
+        assertNotNull(first);
+        autonomy.trackGroupRoute(ALICE, first);
+        assertTrue(autonomy.groupRouteFailed(ALICE, 100L));
+        world.walkableExterior(-3, 0, 0);
+        assertNull(autonomy.goal(alice, 900L, profile, index, null));
+        assertEquals(new Routines.Target(-3, 0, false),
+                autonomy.goal(alice, 1_000L, profile, index, null));
+    }
+
+    @Test
+    void oneSearcherWorksBothCabinetsWhileCompanionWatchesTheApproach() {
+        CommentedConfigurationNode root = config(node -> {
+            node.node("intervalSeconds").raw(1);
+            node.node("scanBudget").raw(289);
+        });
+        FakeGoalWorld world = new FakeGoalWorld()
+                .interiorFloor(1, 0, 0, 8L).container(2, 0, 0, 8L, GoalWorld.SUPPLY_FOOD)
+                .interiorFloor(4, 0, 0, 8L).container(5, 0, 0, 8L, GoalWorld.SUPPLY_WATER);
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        Citizen bob = citizen(BOB, "Bob", 1.5f, 0.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        index.put(alice);
+        index.put(bob);
+        Wanderers group = new Wanderers(root, world);
+        group.accepted(List.of(alice, bob), 0L);
+        List<CitizenActivity> actions = new ArrayList<>();
+        assertEquals(new Routines.Target(2, 0, true), group.goal(alice, 0L, null, index, null));
+        assertNull(group.goal(bob, 100L, null, index, recording(actions, true)));
+        assertTrue(actions.isEmpty());
+        assertTrue(group.facing(BOB).x() < bob.x());
+        Citizen arrived = alice.at(1.5f, 0.5f, 0, 0f);
+        index.put(arrived);
+        assertNull(group.goal(arrived, 500L, null, index, recording(actions, true)));
+        assertEquals(List.of(CitizenActivity.LOOT), actions);
+        assertEquals(new SurvivalGoals.Facing(2.5f, 0.5f), group.facing(ALICE));
+        assertEquals(new Routines.Target(5, 0, true), group.goal(arrived, 1_100L, null, index, null));
+    }
+
+    @Test
+    void foundFoodChangesNextNeedAndRejectedAnimationDoesNotConsumeIt() {
+        CommentedConfigurationNode root = config(node -> {
+            node.node("intervalSeconds").raw(1);
+            node.node("needIntervalSeconds").raw(2);
+        });
+        FakeGoalWorld world = new FakeGoalWorld().interiorFloor(1, 0, 0, 8L)
+                .container(2, 0, 0, 8L, GoalWorld.SUPPLY_FOOD);
+        Citizen alice = citizen(ALICE, "Alice", 1.5f, 0.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        index.put(alice);
+        Wanderers group = new Wanderers(root, world);
+        group.accepted(List.of(alice), 0L);
+        List<CitizenActivity> actions = new ArrayList<>();
+        group.goal(alice, 0L, null, index, recording(actions, true));
+        group.goal(alice, 2_000L, null, index, recording(actions, false));
+        group.goal(alice, 3_000L, null, index, recording(actions, true));
+        group.goal(alice, 5_000L, null, index, recording(actions, true));
+        assertEquals(List.of(CitizenActivity.LOOT, CitizenActivity.EAT,
+                CitizenActivity.EAT, CitizenActivity.DRINK), actions);
+        assertEquals(GoalWorld.SUPPLY_FOOD, world.containerMask(2, 0, 0));
+    }
+
+    @Test
+    void groupRestRotatesTheLookoutAndNearbyDangerEndsTheStop() {
+        CommentedConfigurationNode root = config(node -> {
+            node.node("intervalSeconds").raw(1);
+            node.node("restIntervalSeconds").raw(2);
+            node.node("restDurationSeconds").raw(1);
+        });
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        Citizen bob = citizen(BOB, "Bob", 2.5f, 0.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        index.put(alice);
+        index.put(bob);
+        Wanderers group = new Wanderers(root, new FakeGoalWorld());
+        group.accepted(List.of(alice, bob), 0L);
+        List<CitizenActivity> first = new ArrayList<>();
+        List<CitizenActivity> second = new ArrayList<>();
+        group.goal(alice, 0L, null, index, null);
+        group.goal(alice, 2_000L, null, index, recording(first, true));
+        group.goal(bob, 2_000L, null, index, recording(second, true));
+        assertTrue(first.isEmpty());
+        assertEquals(List.of(CitizenActivity.SIT), second);
+        assertTrue(group.facing(ALICE).x() < alice.x());
+        group.goal(alice, 4_000L, null, index, recording(first, true));
+        group.goal(bob, 4_000L, null, index, recording(second, true));
+        assertEquals(List.of(CitizenActivity.SIT), first);
+        assertEquals(1, second.size());
+        assertTrue(group.facing(BOB).x() > bob.x());
+        group.danger(BOB, 3, 0, 4_100L);
+        assertEquals(new SurvivalGoals.Facing(3.5f, 0.5f), group.warning(alice, 4_200L));
+        assertNull(group.warning(alice.at(14.5f, 0.5f, 0, 0f), 4_200L));
+        assertNull(group.warning(alice, 6_100L));
+        group.goal(bob, 4_300L, null, index, recording(second, true));
+        assertNull(group.facing(BOB));
+    }
+
+    @Test
+    void companionUsesDistinctFlankAndLosingItDoesNotInvalidateTheScoutRoute() {
+        CommentedConfigurationNode root = config(node -> node.node("scanBudget").raw(289));
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        Citizen bob = citizen(BOB, "Bob", 0.5f, 1.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        index.put(alice);
+        index.put(bob);
+        FakeGoalWorld world = new FakeGoalWorld().walkableExterior(6, 0, 0);
+        Wanderers group = new Wanderers(root, world);
+        group.accepted(List.of(alice, bob), 0L);
+        Routines.Target scout = group.goal(alice, 0L, null, index, null);
+        assertEquals(new Routines.Target(6, 0, false), scout);
+        world.walkableExterior(6, -2, 0).walkableExterior(6, 2, 0);
+        Routines.Target flank = group.goal(bob, 100L, null, index, null);
+        assertEquals(new Routines.Target(6, -2, false), flank);
+        group.routeFailed(BOB, flank, 200L);
+        assertEquals(scout, group.goal(alice, 300L, null, index, null));
+        assertEquals(new Routines.Target(6, 2, false), group.goal(bob, 300L, null, index, null));
+    }
+
+    @Test
+    void namedCitizenExploresWithoutSpawningOrJoiningTemporaryPopulation() {
+        CommentedConfigurationNode root = config(survival -> survival.node("scanBudget").raw(289));
+        root.node("population", "enabled").raw(false);
+        root.node("autonomy", "enabled").raw(true);
+        root.node("autonomy", "freeRoam").raw(List.of(" aLiCe "));
+        FakeGoalWorld world = new FakeGoalWorld().walkableExterior(5, 0, 0);
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        Citizen bob = citizen(BOB, "Bob", 0.5f, 1.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        index.put(alice);
+        index.put(bob);
+        Autonomy autonomy = new Autonomy(root, new RoutineRegistry(), true, new Wanderers(root, world));
+        assertTrue(Autonomy.create(root, new RoutineRegistry()).usesSurvival(alice));
+        assertFalse(autonomy.populationEnabled());
+        assertNull(autonomy.goal(bob, 1_000L, null, index, null));
+        Routines.Target target = autonomy.goal(alice, 1_000L, null, index, null);
+        assertEquals(new Routines.Target(5, 0, false), target);
+        assertFalse(autonomy.temporary(ALICE));
+        assertTrue(autonomy.members(ALICE).isEmpty());
+        autonomy.trackGroupRoute(ALICE, target);
+        autonomy.groupRouteFailed(ALICE, 1_100L);
+        assertNull(autonomy.goal(alice, 1_200L, null, index, null));
+        autonomy.forget(ALICE);
+        assertEquals(target, autonomy.goal(alice, 1_300L, null, index, null));
+    }
+
+    @Test
+    void freeRoamDoesNotEnableStoredCitizensWhenEitherGateIsDisabled() {
+        CommentedConfigurationNode root = config(survival -> { });
+        root.node("autonomy", "freeRoam").raw(List.of("Alice"));
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        assertFalse(Autonomy.create(root, new RoutineRegistry()).usesSurvival(alice));
+        root.node("autonomy", "enabled").raw(true);
+        root.node("population", "survival", "enabled").raw(false);
+        assertFalse(Autonomy.create(root, new RoutineRegistry()).usesSurvival(alice));
+    }
+
+    @Test
+    void failedExteriorRouteExpiresAndLateFailurePreservesReplacementInRain() {
+        CommentedConfigurationNode root = config(survival -> {
+            survival.node("intervalSeconds").raw(1);
+            survival.node("scanBudget").raw(289);
+        });
+        FakeGoalWorld world = new FakeGoalWorld().walkableExterior(10618, 10259, 0);
+        Citizen alice = citizen(ALICE, "Wanderer1", 10620.5f, 10251.5f, 0);
+        Citizen bob = citizen(BOB, "Wanderer2", 10621.5f, 10251.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        index.put(alice);
+        index.put(bob);
+        Autonomy autonomy = new Autonomy(root, new RoutineRegistry(), false, new Wanderers(root, world));
+        autonomy.accepted(List.of(alice, bob), 0L);
+        Routines.Target first = autonomy.goal(alice, 1_000L, null, index, null);
+        assertEquals(new Routines.Target(10618, 10259, false), first);
+        autonomy.trackGroupRoute(ALICE, first);
+        autonomy.trackGroupRoute(BOB, first);
+        autonomy.groupRouteFailed(ALICE, 1_100L);
+        world.rain(true).walkableExterior(10623, 10251, 0);
+        assertNull(autonomy.goal(alice, 1_500L, null, index, null));
+        Routines.Target next = autonomy.goal(alice, 2_000L, null, index, null);
+        assertEquals(new Routines.Target(10623, 10251, false), next);
+        autonomy.groupRouteFailed(BOB, 2_100L);
+        assertEquals(next, autonomy.goal(bob, 2_200L, null, index, null));
+        autonomy.trackGroupRoute(ALICE, next);
+        autonomy.groupRouteFailed(ALICE, 3_000L);
+        assertNull(autonomy.goal(bob, 3_100L, null, index, null));
+        assertEquals(first, autonomy.goal(bob, 6_100L, null, index, null));
+    }
+
+    @Test
+    void rejectedInspectionRetriesDuringWalkCooldownWithNoFreePaths() {
+        CommentedConfigurationNode root = config(survival -> survival.node("intervalSeconds").raw(1));
+        FakeGoalWorld world = new FakeGoalWorld().interiorFloor(2, 0, 0, 1L)
+                .container(3, 0, 0, 1L, GoalWorld.SUPPLY_WATER);
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        index.put(alice);
+        Autonomy autonomy = new Autonomy(root, new RoutineRegistry(), false, new Wanderers(root, world));
+        autonomy.accepted(List.of(alice), 0L);
+        Personalities.Profile profile = profile("citizens:quiet", 4, 0.0, 5_000L);
+        assertNotNull(autonomy.goal(alice, 1_000L, profile, index, null));
+        Citizen arrived = alice.at(2.5f, 0.5f, 0, 0f);
+        index.put(arrived);
+        List<CitizenActivity> attempts = new ArrayList<>();
+        assertNull(autonomy.goal(arrived, 1_200L, profile, index, recording(attempts, false), false));
+        assertNull(autonomy.goal(arrived, 1_500L, profile, index, recording(attempts, true), false));
+        assertNull(autonomy.goal(arrived, 2_500L, profile, index, recording(attempts, true), true));
+        assertEquals(List.of(CitizenActivity.LOOT, CitizenActivity.LOOT), attempts);
+    }
+
+    @Test
+    void rejectedSitRetriesUntilTheRestAnimationStarts() {
+        CommentedConfigurationNode root = config(survival -> {
+            survival.node("intervalSeconds").raw(1);
+            survival.node("restIntervalSeconds").raw(1);
+        });
+        Citizen alice = citizen(ALICE, "Alice", 0.5f, 0.5f, 0);
+        CitizenIndex index = new CitizenIndex();
+        index.put(alice);
+        Wanderers wanderers = new Wanderers(root, new FakeGoalWorld());
+        wanderers.accepted(List.of(alice), 0L);
+        List<CitizenActivity> attempts = new ArrayList<>();
+        wanderers.goal(alice, 0L, null, index, null);
+        wanderers.goal(alice, 1_000L, null, index, recording(attempts, false));
+        wanderers.goal(alice, 1_500L, null, index, recording(attempts, true));
+        wanderers.goal(alice, 2_000L, null, index, recording(attempts, true));
+        assertEquals(List.of(CitizenActivity.SIT, CitizenActivity.SIT), attempts);
     }
 
     private static CommentedConfigurationNode config(Consumer<ConfigurationNode> customizer) {

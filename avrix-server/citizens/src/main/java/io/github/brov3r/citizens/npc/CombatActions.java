@@ -40,7 +40,7 @@ final class CombatActions {
 
     private static final long AGGRESSOR_TTL_MILLIS = 10_000L;
     private static final long SCAN_INTERVAL_MILLIS = 1000L;
-    private static final float MELEE_RANGE = 2.0f;
+    static final float MELEE_RANGE = 2.0f;
     private static final int MIN_GUARD_RADIUS = 1;
     private static final int MAX_GUARD_RADIUS = 8;
     private static final int MAX_GROUP_MEMBERS = 8;
@@ -420,6 +420,29 @@ final class CombatActions {
         return state != null && state.lastRanged;
     }
 
+    synchronized CombatVisual takeVisual(UUID id) {
+        State state = states.get(id);
+        if (state == null) {
+            return null;
+        }
+        CombatVisual visual = state.visual;
+        state.visual = null;
+        return visual;
+    }
+
+    synchronized boolean animating(UUID id, long now) {
+        State state = states.get(id);
+        return state != null && state.holdMillis > 0
+                && !cooldownElapsed(true, state.lastStrikeMillis, state.holdMillis, now);
+    }
+
+    synchronized void releasePose(UUID id) {
+        State state = states.get(id);
+        if (state != null) {
+            state.holdMillis = 0;
+        }
+    }
+
     /**
      * Selects the strike category and damage for a target distance.
      *
@@ -744,7 +767,7 @@ final class CombatActions {
         if (!lineOfSight(npc.x(), npc.y(), npc.z(), x, y, z)) {
             return Attempt.REJECTED;
         }
-        return executeStrike(npc, strike, rules, now,
+        return executeStrike(npc, new CombatVisual(x, y, strike, zombie), rules, now,
                 () -> effects.zombie(zombie, strike.damage(), now));
     }
 
@@ -779,7 +802,7 @@ final class CombatActions {
         if (actor == null) {
             return Attempt.REJECTED;
         }
-        return executeStrike(npc, strike, rules, now,
+        return executeStrike(npc, new CombatVisual(x, y, strike, null), rules, now,
                 () -> effects.player(actor, player, strike.damage()));
     }
 
@@ -803,11 +826,11 @@ final class CombatActions {
         if (!lineOfSight(npc.x(), npc.y(), npc.z(), target.x(), target.y(), target.z())) {
             return Attempt.REJECTED;
         }
-        return executeStrike(npc, strike, rules, now,
+        return executeStrike(npc, new CombatVisual(target.x(), target.y(), strike, null), rules, now,
                 () -> hit.apply(npc, target, strike.damage(), now));
     }
 
-    private Attempt executeStrike(Citizen npc, Strike strike, SurvivalRules.Combat rules,
+    private Attempt executeStrike(Citizen npc, CombatVisual visual, SurvivalRules.Combat rules,
                                   long now, BooleanSupplier callback) {
         UUID id = npc.id();
         if (inFlight.contains(id)) {
@@ -820,6 +843,7 @@ final class CombatActions {
         State state = existing != null ? existing : state(id);
         state.hasStruck = true;
         state.lastStrikeMillis = now;
+        state.holdMillis = 0;
         inFlight.add(id);
         boolean succeeded;
         try {
@@ -832,7 +856,10 @@ final class CombatActions {
         }
         if (succeeded) {
             if (states.get(id) == state) {
-                state.lastRanged = strike.ranged();
+                state.lastRanged = visual.strike().ranged();
+                state.visual = visual;
+                state.holdMillis = CombatVisual.holdMillis(npc.health(), rules.retreatHealth(),
+                        rules.cooldownMillis());
             }
             return Attempt.SUCCESS;
         }
@@ -1139,6 +1166,8 @@ final class CombatActions {
         private boolean hasStruck;
         private long lastStrikeMillis;
         private boolean lastRanged;
+        private CombatVisual visual;
+        private int holdMillis;
         private boolean scanned;
         private long lastScanMillis;
 
@@ -1148,6 +1177,8 @@ final class CombatActions {
             hasStruck = false;
             lastStrikeMillis = 0L;
             lastRanged = false;
+            visual = null;
+            holdMillis = 0;
             scanned = false;
             lastScanMillis = 0L;
         }

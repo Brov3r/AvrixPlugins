@@ -360,7 +360,6 @@ final class Recovery {
             } else if (canRetryExhausted(state, npc, settings, now)) {
                 resetShelterProgress(state);
             } else {
-                logShelterFailure(state, npc, "shelter retry limit reached", now);
                 return IDLE;
             }
         }
@@ -405,6 +404,8 @@ final class Recovery {
     }
 
     private static void markExhausted(State state, Citizen npc, long now) {
+        LOGGER.debug("Citizen {} ({}) shelter retry limit reached after {} failures at ({}, {}, {})",
+                npc.name(), npc.id(), state.shelterFailures, npc.x(), npc.y(), npc.z());
         state.exhausted = true;
         state.exhaustedAt = now;
         state.exhaustedX = tile(npc.x());

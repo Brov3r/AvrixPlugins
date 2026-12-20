@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
@@ -73,6 +74,8 @@ final class Wanderers {
     private final SurvivalGoals survival;
     private final Random random = new Random();
     private final Map<UUID, Group> groupsById = new HashMap<>();
+    private final Set<String> freeRoamNames = new LinkedHashSet<>();
+    private final Map<UUID, SurvivalGoals.GroupState> soloGoals = new HashMap<>();
     private final Set<Group> groups = new LinkedHashSet<>();
     private boolean attempted;
     private long lastAttemptMillis;
@@ -85,7 +88,7 @@ final class Wanderers {
      * @throws NullPointerException if root is null
      */
     Wanderers(ConfigurationNode root) {
-        this(root, new GameGoalWorld());
+        this(root, new GameGoalWorld(Boolean.TRUE.equals(root.node("activities", "allowDoors").raw())));
     }
 
     /**
@@ -100,6 +103,17 @@ final class Wanderers {
         this.settings = loadSettings(root);
         this.survivalOptions = SurvivalOptions.parse(root);
         this.survival = new SurvivalGoals(survivalOptions, world);
+        if (Routines.configured(root)) {
+            for (ConfigurationNode entry : root.node("autonomy", "freeRoam").childrenList()) {
+                if (entry.raw() instanceof String name && !name.isBlank()) {
+                    freeRoamNames.add(name.strip().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+    }
+
+    boolean freeRoam(Citizen citizen) {
+        return freeRoamNames.contains(citizen.name().toLowerCase(Locale.ROOT));
     }
 
     /**
@@ -306,6 +320,7 @@ final class Wanderers {
      * @param id citizen identifier, may be null
      */
     synchronized void forget(UUID id) {
+        soloGoals.remove(id);
         forgetInternal(id);
     }
 
@@ -423,6 +438,10 @@ final class Wanderers {
         return survivalOptions.enabled();
     }
 
+    void sampleSounds(long now) {
+        survival.noises().sample(now);
+    }
+
     /**
      * Selects the next survival goal for one tracked wanderer.
      *
@@ -440,10 +459,41 @@ final class Wanderers {
         }
         Group group = groupsById.get(npc.id());
         if (group == null) {
-            return null;
+            if (!freeRoam(npc)) {
+                return null;
+            }
+            // Stored citizens never participate in population caps, expiry or hidden spawning.
+            SurvivalGoals.GroupState state = soloGoals.computeIfAbsent(npc.id(),
+                    ignored -> new SurvivalGoals.GroupState());
+            return survival.goal(state, List.of(npc.id()), npc, now, profile, index, perform);
         }
         return survival.goal(group.survivalState, group.memberIds, npc, now, profile, index,
                 perform);
+    }
+
+    synchronized void routeFailed(UUID id, Routines.Target target, long now) {
+        SurvivalGoals.GroupState state = goalState(id);
+        if (state != null && survivalEnabled()) {
+            survival.routeFailed(state, target, now);
+        }
+    }
+
+    synchronized SurvivalGoals.Facing warning(Citizen citizen, long now) {
+        Group group = groupsById.get(citizen.id());
+        if (group == null || group.memberIds.size() < 2) {
+            return null;
+        }
+        return group.survivalState.warning(citizen, now);
+    }
+
+    synchronized SurvivalGoals.Facing facing(UUID id) {
+        SurvivalGoals.GroupState state = goalState(id);
+        return state == null ? null : state.facing(id);
+    }
+
+    private SurvivalGoals.GroupState goalState(UUID id) {
+        Group group = groupsById.get(id);
+        return group == null ? soloGoals.get(id) : group.survivalState;
     }
 
     /**
@@ -458,11 +508,10 @@ final class Wanderers {
         if (id == null || !survivalEnabled()) {
             return;
         }
-        Group group = groupsById.get(id);
-        if (group == null) {
-            return;
+        SurvivalGoals.GroupState state = goalState(id);
+        if (state != null) {
+            survival.recordDanger(state, x, y, now);
         }
-        survival.recordDanger(group.survivalState, x, y, now);
     }
 
     /**

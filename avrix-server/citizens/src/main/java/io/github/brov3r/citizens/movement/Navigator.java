@@ -132,7 +132,8 @@ public final class Navigator {
     }
 
     /**
-     * Creates an autonomous approach navigator using an optional route gait override.
+     * Creates an autonomous approach navigator allowing ordinary unlocked doors en route
+     * to a destination or the accessible side of solid furniture.
      * <p>
      * The override is used for movement speed and reported gait while the route is active and
      * never changes the citizen gait. When the override is null, the citizen gait is used.
@@ -161,7 +162,10 @@ public final class Navigator {
      */
     static Navigator autonomous(Citizen citizen, int targetX, int targetY, Gait gait,
                                 WorldGrid.StepCheck check) {
-        Navigator navigator = come(citizen, targetX, targetY, check);
+        Objects.requireNonNull(check, "check");
+        WorldGrid.StepCheck routeCheck = new ApproachCheck(check, targetX, targetY,
+                check == WorldGrid.defaultCheck(), true);
+        Navigator navigator = come(citizen, targetX, targetY, routeCheck);
         navigator.gaitOverride = gait;
         return navigator;
     }
@@ -206,7 +210,7 @@ public final class Navigator {
         if (tile(npc.x()) == targetX && tile(npc.y()) == targetY) {
             return null;
         }
-        WorldGrid.StepCheck routeCheck = new ApproachCheck(check, targetX, targetY, loadedTarget);
+        WorldGrid.StepCheck routeCheck = new ApproachCheck(check, targetX, targetY, loadedTarget, false);
         Navigator navigator = come(npc, targetX, targetY, routeCheck);
         navigator.gaitOverride = gait;
         return navigator;
@@ -1122,13 +1126,31 @@ public final class Navigator {
         private final int targetX;
         private final int targetY;
         private final boolean loadedTarget;
+        private final boolean doors;
 
         private ApproachCheck(WorldGrid.StepCheck base, int targetX, int targetY,
-                              boolean loadedTarget) {
+                              boolean loadedTarget, boolean doors) {
             this.base = base;
             this.targetX = targetX;
             this.targetY = targetY;
             this.loadedTarget = loadedTarget;
+            this.doors = doors;
+        }
+
+        /**
+         * Permits only unlocked door crossings on door-enabled routes.
+         *
+         * @param x source tile x coordinate
+         * @param y source tile y coordinate
+         * @param nx destination tile x coordinate
+         * @param ny destination tile y coordinate
+         * @param z shared floor
+         * @return usable door or null when the crossing is unavailable
+         */
+        @Override
+        public Passage passage(int x, int y, int nx, int ny, int z) {
+            Passage passage = doors ? base.passage(x, y, nx, ny, z) : null;
+            return passage == null ? null : passage.autonomousDoor();
         }
 
         /**
@@ -1187,6 +1209,9 @@ public final class Navigator {
         @Override
         public boolean canApproach(int x, int y, int nx, int ny, int z) {
             if (nx == targetX && ny == targetY) {
+                if (doors && base.canWalk(x, y, nx, ny, z)) {
+                    return true;
+                }
                 return loadedTarget ? WorldGrid.approachable(x, y, nx, ny, z)
                         : base.canApproach(x, y, nx, ny, z);
             }

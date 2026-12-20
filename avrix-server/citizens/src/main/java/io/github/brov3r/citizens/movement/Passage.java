@@ -15,6 +15,15 @@ interface Passage {
     boolean window();
 
     /**
+     * Restricts this crossing to unlocked doors for autonomous movement.
+     *
+     * @return the usable door descriptor or null for a disallowed crossing
+     */
+    default Passage autonomousDoor() {
+        return window() ? null : this;
+    }
+
+    /**
      * Returns whether another passage descriptor represents the same opening.
      *
      * @param other passage descriptor to compare, may be null

@@ -38,6 +38,7 @@ final class Autonomy {
     private final Map<UUID, Long> backoffUntil = new HashMap<>();
     private final Map<UUID, Integer> failures = new HashMap<>();
     private final Map<UUID, Long> wanderAttempts = new HashMap<>();
+    private final Map<UUID, Routines.Target> groupRoutes = new HashMap<>();
     private final Map<UUID, Long> retreatAttempts = new HashMap<>();
     private final Map<UUID, DangerMark> dangerReports = new HashMap<>();
 
@@ -62,11 +63,18 @@ final class Autonomy {
 
     private Autonomy(ConfigurationNode root, RoutineRegistry registry, boolean routinesConfigured,
                      boolean wanderersConfigured) {
+        this(root, registry, routinesConfigured, wanderersConfigured
+                || (routinesConfigured && !root.node("autonomy", "freeRoam").childrenList().isEmpty())
+                ? new Wanderers(root) : null);
+    }
+
+    Autonomy(ConfigurationNode root, RoutineRegistry registry, boolean routinesConfigured,
+             Wanderers wanderers) {
         Objects.requireNonNull(root, "root");
         this.registry = Objects.requireNonNull(registry, "registry");
         this.settings = Routines.loadSettings(root);
         this.routines = routinesConfigured ? new Routines(root, registry, settings) : null;
-        this.wanderers = wanderersConfigured ? new Wanderers(root) : null;
+        this.wanderers = wanderers;
     }
 
     /**
@@ -238,9 +246,9 @@ final class Autonomy {
     }
 
     /**
-     * Checks whether temporary wanderers enable survival goal behavior.
+     * Checks whether the configured goal selector is enabled.
      *
-     * @return true when temporary survival behavior is enabled, false otherwise
+     * @return true when survival behavior is enabled, false otherwise
      */
     boolean survivalEnabled() {
         if (wanderers == null) {
@@ -274,10 +282,9 @@ final class Autonomy {
     }
 
     /**
-     * Requests the temporary survival goal through the wanderers component.
+     * Requests a survival goal for a wanderer or an opted-in stored citizen.
      * <p>
-     * The profile wander interval is honored before delegating and when a movement target is
-     * returned. The callback is invoked by the wanderers component to start a simulated
+     * The profile wander interval applies only to movement. The callback starts a simulated
      * household activity; a null callback never allows simulation.
      *
      * @param citizen citizen requesting a goal, may be null
@@ -289,34 +296,60 @@ final class Autonomy {
      */
     Routines.Target goal(Citizen citizen, long now, Personalities.Profile profile,
                          CitizenIndex index, Predicate<CitizenActivity> perform) {
-        if (citizen == null || index == null || wanderers == null || !wanderers.enabled()
-                || !survivalEnabled()) {
+        return goal(citizen, now, profile, index, perform, true);
+    }
+
+    Routines.Target goal(Citizen citizen, long now, Personalities.Profile profile,
+                         CitizenIndex index, Predicate<CitizenActivity> perform, boolean pathAvailable) {
+        if (index == null || !usesSurvival(citizen)) {
             return null;
         }
         UUID id = citizen.id();
         long interval = profile == null ? 0L : profile.wanderIntervalMillis();
-        if (interval > 0L && wanderPaused(id, now, interval)) {
-            return null;
-        }
         Predicate<CitizenActivity> callback = perform;
         if (callback == null) {
             callback = activity -> false;
         }
         try {
             Routines.Target target = wanderers.goal(citizen, now, profile, index, callback);
+            if (!pathAvailable || backedOff(id, now) || wanderPaused(id, now, interval)) {
+                return null;
+            }
             if (target != null && interval > 0L) {
                 wanderAttempts.put(id, now);
             }
             return target;
         } catch (RuntimeException e) {
-            LOGGER.error("Temporary survival goal failed for citizen {} ({})",
+            LOGGER.error("Survival goal failed for citizen {} ({})",
                     citizen.name(), citizen.id(), e);
             return null;
         }
     }
 
+    void sampleSounds(long now) {
+        if (survivalEnabled()) {
+            wanderers.sampleSounds(now);
+        }
+    }
+
+    SurvivalGoals.Facing warning(Citizen citizen, long now) {
+        return wanderers == null ? null : wanderers.warning(citizen, now);
+    }
+
+    SurvivalGoals.Facing facing(UUID id) {
+        return wanderers == null ? null : wanderers.facing(id);
+    }
+
+    boolean usesSurvival(Citizen citizen) {
+        if (citizen == null || !survivalEnabled()) {
+            return false;
+        }
+        return temporary(citizen.id()) ? populationEnabled()
+                : routinesEnabled() && wanderers.freeRoam(citizen);
+    }
+
     /**
-     * Reports a danger position for a temporary citizen when survival mode is enabled.
+     * Reports a danger position for a citizen when survival mode is enabled.
      * <p>
      * Repeated reports with unchanged coordinates are throttled to one per second per citizen.
      *
@@ -585,6 +618,26 @@ final class Autonomy {
         return true;
     }
 
+    void trackGroupRoute(UUID id, Routines.Target target) {
+        groupRoutes.put(id, target);
+    }
+
+    void clearGroupRoute(UUID id) {
+        groupRoutes.remove(id);
+    }
+
+    boolean groupRouteFailed(UUID id, long now) {
+        Routines.Target target = groupRoutes.remove(id);
+        if (target != null && wanderers != null) {
+            wanderers.routeFailed(id, target, now);
+            // Survival already throttles planning and excludes the failed destination.
+            // The manual stop timeout would also block unrelated alternative routes.
+            wanderAttempts.remove(id);
+            return true;
+        }
+        return false;
+    }
+
     void finished(UUID id, boolean arrived, long now) {
         if (id == null) {
             return;
@@ -654,6 +707,7 @@ final class Autonomy {
     }
 
     void forget(UUID id) {
+        groupRoutes.remove(id);
         if (id == null) {
             return;
         }

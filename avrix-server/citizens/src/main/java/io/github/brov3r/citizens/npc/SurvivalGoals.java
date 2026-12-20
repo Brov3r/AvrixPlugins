@@ -2,6 +2,7 @@ package io.github.brov3r.citizens.npc;
 
 import io.github.brov3r.citizens.api.CitizenActivity;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -12,7 +13,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 
 /**
- * Bounded group goal selection for temporary wanderers.
+ * Bounded goal selection for temporary groups and individual stored citizens.
  * <p>
  * Goals are selected only when called for an active tracked citizen and never schedule background
  * work. A shared per-group objective covers night or rain shelter, unvisited building exploration,
@@ -25,14 +26,20 @@ import java.util.function.Predicate;
 final class SurvivalGoals {
 
     private static final int[][] CARDINAL_DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    private static final int[] FLANK_OFFSETS = {2, -2, 3, -3};
     private static final int MAX_SOCIAL_CANDIDATES = 8;
     private static final int MAX_ROOM_FAILURES = 2;
     private static final long HOLD_TIMEOUT_MULTIPLIER = 2L;
     private static final long OBJECTIVE_LIFETIME_MULTIPLIER = 4L;
     private static final double SUPPLY_WEIGHT = 1.5;
+    // Number of grid points in a radius-three disk, including its center.
+    private static final int NEARBY_TILES = 29;
 
     private final SurvivalOptions options;
     private final GoalWorld world;
+    private final WorldNoises noises = new WorldNoises();
+    private final int[][] scanTiles;
+    private final int scanCount;
 
     /**
      * Creates a survival goal selector using the given options and loaded-world view.
@@ -44,6 +51,29 @@ final class SurvivalGoals {
     SurvivalGoals(SurvivalOptions options, GoalWorld world) {
         this.options = Objects.requireNonNull(options, "options");
         this.world = Objects.requireNonNull(world, "world");
+        int radius = options.scanRadius();
+        this.scanTiles = Arrays.stream(LocalPerception.offsets())
+                .filter(offset -> Math.max(Math.abs(offset[0]), Math.abs(offset[1])) <= radius)
+                .toArray(int[][]::new);
+        this.scanCount = Math.min(options.scanBudget(), scanTiles.length);
+    }
+
+    WorldNoises noises() {
+        return noises;
+    }
+
+    // Keep nearby points of interest while sampling the full radius, even if the nearest
+    // tiles are all inside remembered danger. Rotate each outer sample on subsequent plans.
+    private int[] scanTile(int index, long seed) {
+        int near = Math.max(scanCount / 2, Math.min(NEARBY_TILES, scanCount - 1));
+        if (index < near || scanCount == scanTiles.length) {
+            return scanTiles[index];
+        }
+        int outer = scanTiles.length - near;
+        int slots = scanCount - near;
+        int start = near + (index - near) * outer / slots;
+        int end = near + (index + 1 - near) * outer / slots;
+        return scanTiles[start + Math.floorMod(mix64(seed + index), end - start)];
     }
 
     /**
@@ -68,6 +98,7 @@ final class SurvivalGoals {
         pruneMembers(state, members);
         pruneMemory(state, now);
         MemberState member = memberFor(state, npc.id(), now);
+        member.facing = null;
         Predicate<CitizenActivity> activity = perform == null
                 ? ignored -> false
                 : perform;
@@ -104,23 +135,47 @@ final class SurvivalGoals {
             return idle(members, npc, member, now, profile, index, activity, urgentShelter);
         }
         if (objective.kind() == Kind.REST) {
-            if (tryNeed(npc, member, now, profile, activity)) {
+            if (npc.id().equals(state.lookout) && members.size() > 1) {
+                member.facing = lookOut(npc, objective, state.cue);
+                return null;
+            }
+            if (tryNeed(member, now, activity)) {
                 return null;
             }
             if (trySocial(members, npc, member, now, profile, index, activity)) {
                 return null;
             }
-            if (member.restTriedFor != objective.expiresAtMillis()) {
+            if (member.restTriedFor != objective.expiresAtMillis()
+                    && activity.test(CitizenActivity.SIT)) {
                 member.restTriedFor = objective.expiresAtMillis();
-                activity.test(CitizenActivity.SIT);
             }
             return null;
         }
+        if (objective.kind() == Kind.INSPECT && members.size() > 1) {
+            Citizen worker = state.searcher == null ? null : index.get(state.searcher);
+            if (worker == null || worker.z() != floor || !members.contains(worker.id())) {
+                state.searcher = npc.id();
+            }
+            if (!npc.id().equals(state.searcher)) {
+                return coverSearch(state, members, npc, member, objective, now);
+            }
+        }
         if (objective.kind() == Kind.INSPECT && inspectAdjacent(npcTileX, npcTileY, objective)) {
+            int present = world.containerMask(objective.x(), objective.y(), floor);
+            if (present == 0) {
+                state.objective = null;
+                return null;
+            }
+            member.facing = new Facing(objective.x() + 0.5f, objective.y() + 0.5f);
+            if (!activity.test(CitizenActivity.LOOT)) {
+                return null;
+            }
+            member.supplies |= present & (GoalWorld.SUPPLY_FOOD | GoalWorld.SUPPLY_WATER);
+            remember(state.inspected, pack(objective.x(), objective.y()),
+                    addDeadline(now, options.memoryTtlMillis()), options.memoryEntries());
             completeObjective(state, objective);
             rememberVisited(state, objective.roomKey(), now);
             state.objective = null;
-            activity.test(CitizenActivity.LOOT);
             return null;
         }
         if (objective.marker() && markerArrived(npcTileX, npcTileY, objective)) {
@@ -139,14 +194,37 @@ final class SurvivalGoals {
             if (trySocial(members, npc, member, now, profile, index, activity)) {
                 return null;
             }
-            if (tryNeed(npc, member, now, profile, activity)) {
+            if (tryNeed(member, now, activity)) {
                 return null;
             }
         }
         if (holdForStraggler(state, members, npc, objective, index, now)) {
             return null;
         }
+        if (objective.kind() == Kind.EXPLORE && !objective.marker() && members.size() > 1
+                && !npc.id().equals(state.scout)) {
+            Routines.Target flank = flank(state, members, npc, objective, now);
+            if (flank != null) {
+                if (Math.hypot(npc.x() - flank.x() - 0.5, npc.y() - flank.y() - 0.5) <= 1.1) {
+                    member.facing = lookOut(npc, objective, state.cue);
+                    return null;
+                }
+                return flank;
+            }
+        }
         return movementTarget(objective);
+    }
+
+    synchronized void routeFailed(GroupState state, Routines.Target target, long now) {
+        long ttl = Math.min(options.memoryTtlMillis(),
+                options.intervalMillis() * OBJECTIVE_LIFETIME_MULTIPLIER);
+        remember(state.failedTiles, pack(target.x(), target.y()), addDeadline(now, ttl),
+                options.memoryEntries());
+        Objective current = state.objective;
+        if (current != null && current.kind() != Kind.REST && movementTarget(current).equals(target)) {
+            abandonObjective(state, current, now);
+            state.objective = null;
+        }
     }
 
     /**
@@ -165,13 +243,15 @@ final class SurvivalGoals {
         remember(state.dangerPoints, pack(x, y), addDeadline(now, options.memoryTtlMillis()),
                 options.memoryEntries());
         Objective objective = state.objective;
-        if (objective == null || objective.kind() == Kind.REST) {
+        state.warning = new Facing(x + 0.5f, y + 0.5f);
+        state.warningUntil = addDeadline(now, 2_000L);
+        if (objective == null) {
             return;
         }
         int avoid = options.dangerAvoidDistance();
         if (nearPoint(x, y, objective.x(), objective.y(), avoid)
                 || nearPoint(x, y, objective.standX(), objective.standY(), avoid)) {
-            abandonObjective(state, objective, now);
+            // A threat does not imply the entrance is blocked.
             state.objective = null;
         }
     }
@@ -183,7 +263,7 @@ final class SurvivalGoals {
             if (trySocial(members, npc, member, now, profile, index, activity)) {
                 return null;
             }
-            if (tryNeed(npc, member, now, profile, activity)) {
+            if (tryNeed(member, now, activity)) {
                 return null;
             }
         }
@@ -221,6 +301,14 @@ final class SurvivalGoals {
             centerY = tile(sumY / count);
         }
         boolean urgentShelter = badWeather && !indoors;
+        state.cue = noises.heard(npc, now);
+        state.scout = npc.id();
+        state.searcher = null;
+        state.positions.clear();
+        if (!indoors) {
+            remember(state.trail, pack(centerX, centerY), addDeadline(now, options.memoryTtlMillis()),
+                    Math.min(6, options.memoryEntries()));
+        }
         if (urgentShelter) {
             return scanShelterOrExplore(state, members, npc, profile, centerX, centerY, floor,
                     now, expires);
@@ -229,6 +317,8 @@ final class SurvivalGoals {
             state.restReadyMillis = addDeadline(now, options.restIntervalMillis());
         } else if (now >= state.restReadyMillis) {
             state.restReadyMillis = addDeadline(now, options.restIntervalMillis());
+            state.lookout = members.size() > 1
+                    ? members.get(Math.floorMod(state.restCount++, members.size())) : null;
             return new Objective(Kind.REST, centerX, centerY, floor, centerX, centerY,
                     addDeadline(now, options.restDurationMillis()), 0, 0L, false);
         }
@@ -244,14 +334,12 @@ final class SurvivalGoals {
     private Objective scanShelterOrExplore(GroupState state, List<UUID> members, Citizen npc,
                                            Personalities.Profile profile, int centerX,
                                            int centerY, int floor, long now, long expires) {
-        int radius = Math.min(options.scanRadius(), LocalPerception.MAX_RADIUS);
-        int budget = options.scanBudget();
         long seed = planSeed(members, npc, profile, now);
         int npcTileX = tile(npc.x());
         int npcTileY = tile(npc.y());
+        LocalRoutes routes = world.routesFrom(npcTileX, npcTileY, floor, options.scanRadius());
         double refX = centerX + 0.5;
         double refY = centerY + 0.5;
-        int examined = 0;
         boolean hasShelter = false;
         int shelterX = 0;
         int shelterY = 0;
@@ -261,19 +349,12 @@ final class SurvivalGoals {
         int fallbackX = 0;
         int fallbackY = 0;
         double bestFallbackScore = Double.MAX_VALUE;
-        for (int[] offset : LocalPerception.offsets()) {
-            int ox = offset[0];
-            int oy = offset[1];
-            if (Math.abs(ox) > radius || Math.abs(oy) > radius) {
-                continue;
-            }
-            if (examined >= budget) {
-                break;
-            }
-            examined++;
-            int x = centerX + ox;
-            int y = centerY + oy;
-            if (!world.loaded(x, y, floor)) {
+        for (int i = 0; i < scanCount; i++) {
+            int[] offset = scanTile(i, seed);
+            int x = centerX + offset[0];
+            int y = centerY + offset[1];
+            if (!routes.contains(x, y) || state.failedTiles.containsKey(pack(x, y))
+                    || !world.loaded(x, y, floor)) {
                 continue;
             }
             if (Math.max(Math.abs(x - npcTileX), Math.abs(y - npcTileY)) <= 1
@@ -300,7 +381,8 @@ final class SurvivalGoals {
                 }
             } else if (world.walkable(x, y, floor)) {
                 double distance = Math.sqrt(distanceSquared(refX, refY, x + 0.5, y + 0.5));
-                double score = -distance + jitter(seed, x, y) * 1.5;
+                double score = travelCost(state, profile, centerX, centerY, x, y)
+                        - distance + jitter(seed, x, y) * 1.5;
                 if (!hasFallback || score < bestFallbackScore) {
                     hasFallback = true;
                     bestFallbackScore = score;
@@ -324,15 +406,12 @@ final class SurvivalGoals {
                                   Personalities.Profile profile, int centerX, int centerY,
                                   int floor, long now, long expires, boolean allowInterior,
                                   boolean allowExterior, long restrictRoom) {
-        int radius = Math.min(options.scanRadius(), LocalPerception.MAX_RADIUS);
-        int budget = options.scanBudget();
         long seed = planSeed(members, npc, profile, now);
         int npcTileX = tile(npc.x());
         int npcTileY = tile(npc.y());
+        LocalRoutes routes = world.routesFrom(npcTileX, npcTileY, floor, options.scanRadius());
         double refX = centerX + 0.5;
         double refY = centerY + 0.5;
-        int examined = 0;
-
         boolean hasInspect = false;
         double bestInspectScore = Double.MAX_VALUE;
         int inspectX = 0;
@@ -353,38 +432,37 @@ final class SurvivalGoals {
         int anyX = 0;
         int anyY = 0;
 
-        for (int[] offset : LocalPerception.offsets()) {
-            int ox = offset[0];
-            int oy = offset[1];
-            if (Math.abs(ox) > radius || Math.abs(oy) > radius) {
-                continue;
-            }
-            if (examined >= budget) {
-                break;
-            }
-            examined++;
-            int x = centerX + ox;
-            int y = centerY + oy;
-            if (!world.loaded(x, y, floor) || dangerNear(state, x, y, now)) {
+        for (int i = 0; i < scanCount; i++) {
+            int[] offset = scanTile(i, seed);
+            int x = centerX + offset[0];
+            int y = centerY + offset[1];
+            if (state.failedTiles.containsKey(pack(x, y)) || !world.loaded(x, y, floor)
+                    || dangerNear(state, x, y, now)) {
                 continue;
             }
             boolean interior = world.interior(x, y, floor);
-            boolean walkable = world.walkable(x, y, floor);
+            boolean walkable = routes.contains(x, y) && world.walkable(x, y, floor);
             double distance = Math.sqrt(distanceSquared(refX, refY, x + 0.5, y + 0.5));
             double jitter = jitter(seed, x, y);
             if (interior && allowInterior) {
                 long roomKey = world.roomKey(x, y, floor);
-                if (roomKey == 0L || isVisited(state, roomKey, now)
-                        || isUnreachable(state, roomKey, now)
+                if (roomKey == 0L || isUnreachable(state, roomKey, now)
                         || (restrictRoom != 0L && roomKey != restrictRoom)) {
                     continue;
                 }
-                int mask = world.containerMask(x, y, floor);
+                int mask = state.inspected.containsKey(pack(x, y)) ? 0 : world.containerMask(x, y, floor);
                 if (mask != 0 && (x != npcTileX || y != npcTileY)) {
-                    int[] stand = standForInspect(state, x, y, floor, now);
+                    int[] stand = standForInspect(state, routes, x, y, floor, now);
                     if (stand != null) {
                         double score = distance - Integer.bitCount(mask) * SUPPLY_WEIGHT
                                 + jitter * 0.5;
+                        MemberState seeker = state.members.get(npc.id());
+                        if (seeker != null) {
+                            score -= seeker.valueOf(mask, now, options.needIntervalMillis());
+                        }
+                        if (npc.health() < Citizen.MAX_HEALTH && (mask & GoalWorld.SUPPLY_MEDICAL) != 0) {
+                            score -= options.scanRadius() * (1.0 - npc.health() / (double) Citizen.MAX_HEALTH);
+                        }
                         if (!hasInspect || score < bestInspectScore) {
                             hasInspect = true;
                             bestInspectScore = score;
@@ -397,7 +475,7 @@ final class SurvivalGoals {
                         }
                     }
                 }
-                if (walkable
+                if (walkable && !isVisited(state, roomKey, now)
                         && Math.max(Math.abs(x - npcTileX), Math.abs(y - npcTileY)) > 1
                         && validRoomMarker(x, y, floor, roomKey)) {
                     double score = distance + jitter * 0.5;
@@ -411,7 +489,8 @@ final class SurvivalGoals {
                 }
             } else if (!interior && allowExterior && walkable
                     && Math.max(Math.abs(x - npcTileX), Math.abs(y - npcTileY)) > 1) {
-                double score = -distance + jitter * 1.5;
+                double score = travelCost(state, profile, centerX, centerY, x, y)
+                        - distance + jitter * 1.5;
                 if (!hasAny || score < bestAnyScore) {
                     hasAny = true;
                     bestAnyScore = score;
@@ -421,6 +500,7 @@ final class SurvivalGoals {
             }
         }
         if (hasInspect) {
+            state.searcher = npc.id();
             return new Objective(Kind.INSPECT, inspectX, inspectY, floor, inspectStandX,
                     inspectStandY, expires, inspectMask, inspectRoom, false);
         }
@@ -455,11 +535,13 @@ final class SurvivalGoals {
         return interiorEntry;
     }
 
-    private int[] standForInspect(GroupState state, int x, int y, int floor, long now) {
+    private int[] standForInspect(GroupState state, LocalRoutes routes, int x, int y,
+                                  int floor, long now) {
         for (int[] direction : CARDINAL_DIRECTIONS) {
             int nx = x + direction[0];
             int ny = y + direction[1];
-            if (!world.walkable(nx, ny, floor) || !world.approachable(nx, ny, x, y, floor)) {
+            if (!routes.contains(nx, ny) || !world.walkable(nx, ny, floor)
+                    || !world.approachable(nx, ny, x, y, floor)) {
                 continue;
             }
             if (dangerNear(state, nx, ny, now)) {
@@ -468,6 +550,21 @@ final class SurvivalGoals {
             return new int[]{nx, ny};
         }
         return null;
+    }
+
+    private static double travelCost(GroupState state, Personalities.Profile profile,
+                                     int fromX, int fromY, int x, int y) {
+        double cost = state.cue == null ? 0 : state.cue.cost(fromX, fromY, x, y, profile);
+        for (long key : state.trail.keySet()) {
+            int priorX = (int) (key >> 32);
+            int priorY = (int) key;
+            if (priorX == fromX && priorY == fromY) {
+                continue;
+            }
+            double distance = Math.hypot(x - priorX, y - priorY);
+            cost += Math.max(0, 6 - distance) * 2;
+        }
+        return cost;
     }
 
     private boolean validObjective(GroupState state, Citizen npc, long now,
@@ -513,6 +610,56 @@ final class SurvivalGoals {
     private Routines.Target movementTarget(Objective objective) {
         return new Routines.Target(objective.x(), objective.y(),
                 objective.kind() == Kind.INSPECT);
+    }
+
+    private Routines.Target coverSearch(GroupState state, List<UUID> members, Citizen npc,
+                                        MemberState member, Objective objective, long now) {
+        double distance = Math.hypot(npc.x() - objective.standX() - 0.5,
+                npc.y() - objective.standY() - 0.5);
+        if (distance > 3.0) {
+            Routines.Target cover = flank(state, members, npc, objective, now);
+            if (cover != null && Math.hypot(npc.x() - cover.x() - 0.5, npc.y() - cover.y() - 0.5) > 1.1) {
+                return cover;
+            }
+        }
+        member.facing = lookOut(npc, objective, state.cue);
+        return null;
+    }
+
+    private Routines.Target flank(GroupState state, List<UUID> members, Citizen npc,
+                                  Objective objective, long now) {
+        Routines.Target reserved = state.positions.get(npc.id());
+        if (reserved != null && !state.failedTiles.containsKey(pack(reserved.x(), reserved.y()))
+                && !dangerNear(state, reserved.x(), reserved.y(), now)
+                && world.walkable(reserved.x(), reserved.y(), npc.z())) {
+            return reserved;
+        }
+        state.positions.remove(npc.id());
+        double dx = objective.standX() + 0.5 - npc.x();
+        double dy = objective.standY() + 0.5 - npc.y();
+        int side = members.indexOf(npc.id()) % 2 == 0 ? 1 : -1;
+        int lateralX = Math.abs(dx) >= Math.abs(dy) ? 0 : side;
+        int lateralY = lateralX == 0 ? side : 0;
+        for (int offset : FLANK_OFFSETS) {
+            int x = objective.standX() + offset * lateralX;
+            int y = objective.standY() + offset * lateralY;
+            Routines.Target candidate = new Routines.Target(x, y, false);
+            if (state.positions.containsValue(candidate) || state.failedTiles.containsKey(pack(x, y))
+                    || dangerNear(state, x, y, now) || !world.walkable(x, y, npc.z())
+                    || world.roomKey(x, y, npc.z()) != objective.roomKey()) {
+                continue;
+            }
+            state.positions.put(npc.id(), candidate);
+            return candidate;
+        }
+        return null;
+    }
+
+    private static Facing lookOut(Citizen npc, Objective objective, WorldNoises.Cue cue) {
+        if (cue != null) {
+            return new Facing(cue.x() + 0.5f, cue.y() + 0.5f);
+        }
+        return new Facing(2 * npc.x() - objective.x() - 0.5f, 2 * npc.y() - objective.y() - 0.5f);
     }
 
     private boolean holdForStraggler(GroupState state, List<UUID> members, Citizen npc,
@@ -619,29 +766,22 @@ final class SurvivalGoals {
         if (!perform.test(gesture)) {
             return false;
         }
+        member.facing = new Facing(target.x(), target.y());
         long wait = Math.max(1L, cooldown);
         member.socialReadyMillis = addDeadline(now, wait);
         member.nextSocialCheckMillis = addDeadline(now, wait);
         return true;
     }
 
-    private boolean tryNeed(Citizen npc, MemberState member, long now,
-                            Personalities.Profile profile, Predicate<CitizenActivity> perform) {
+    private boolean tryNeed(MemberState member, long now, Predicate<CitizenActivity> perform) {
         if (now < member.nextNeedMillis) {
             return false;
         }
-        long seed = mix64(npc.id().getMostSignificantBits() ^ npc.id().getLeastSignificantBits()
-                ^ profileSeed(profile) ^ mix64(member.needsServed + 1L));
-        int choice = (int) Long.remainderUnsigned(seed, 3L);
-        CitizenActivity activity = switch (choice) {
-            case 0 -> CitizenActivity.EAT;
-            case 1 -> CitizenActivity.DRINK;
-            default -> CitizenActivity.WASH;
-        };
+        CitizenActivity activity = member.mostUrgent(now, options.needIntervalMillis());
         boolean started = perform.test(activity);
         long interval = Math.max(1L, options.needIntervalMillis());
         if (started) {
-            member.needsServed++;
+            member.fulfilled(activity, now);
             member.nextNeedMillis = addDeadline(now, interval);
         } else {
             member.nextNeedMillis = addDeadline(now,
@@ -656,6 +796,9 @@ final class SurvivalGoals {
             return member;
         }
         member = new MemberState();
+        member.lastMeal = now;
+        member.lastDrink = now;
+        member.lastWash = now;
         member.nextNeedMillis = addDeadline(now, Math.max(1L, options.needIntervalMillis()));
         state.members.put(id, member);
         return member;
@@ -671,9 +814,12 @@ final class SurvivalGoals {
     }
 
     private void pruneMemory(GroupState state, long now) {
+        pruneExpired(state.inspected, now);
+        pruneExpired(state.trail, now);
         pruneExpired(state.visitedRooms, now);
         pruneExpired(state.dangerPoints, now);
         pruneExpired(state.unreachableRooms, now);
+        pruneExpired(state.failedTiles, now);
     }
 
     private static void pruneExpired(Map<Long, Long> memory, long now) {
@@ -891,11 +1037,22 @@ final class SurvivalGoals {
      */
     static final class GroupState {
         private Objective objective;
+        private Facing warning;
+        private long warningUntil;
+        private UUID scout;
+        private UUID searcher;
+        private UUID lookout;
+        private int restCount;
+        private final Map<UUID, Routines.Target> positions = new HashMap<>();
+        private final Map<Long, Long> inspected = new LinkedHashMap<>();
+        private WorldNoises.Cue cue;
+        private final Map<Long, Long> trail = new LinkedHashMap<>();
         private long planDueMillis;
         private long restReadyMillis = -1L;
         private long holdSinceMillis = -1L;
         private final Map<Long, Long> visitedRooms = new LinkedHashMap<>();
         private final Map<Long, Long> unreachableRooms = new LinkedHashMap<>();
+        private final Map<Long, Long> failedTiles = new LinkedHashMap<>();
         private final Map<Long, Integer> roomFailures = new LinkedHashMap<>();
         private final Map<Long, Long> dangerPoints = new LinkedHashMap<>();
         private final Map<UUID, MemberState> members = new HashMap<>();
@@ -905,14 +1062,69 @@ final class SurvivalGoals {
          */
         GroupState() {
         }
+
+        Facing facing(UUID id) {
+            MemberState member = members.get(id);
+            return member == null ? null : member.facing;
+        }
+
+        Facing warning(Citizen citizen, long now) {
+            if (warning == null || now >= warningUntil
+                    || Math.hypot(warning.x() - citizen.x(), warning.y() - citizen.y()) > 8.0) {
+                return null;
+            }
+            return warning;
+        }
+    }
+
+    record Facing(float x, float y) {
     }
 
     private static final class MemberState {
         private long socialReadyMillis;
         private long nextSocialCheckMillis;
         private long nextNeedMillis;
-        private long needsServed;
+        private long lastMeal;
+        private long lastDrink;
+        private long lastWash;
+        private int supplies;
+        private Facing facing;
         private long restTriedFor = Long.MIN_VALUE;
+
+        private double valueOf(int mask, long now, long interval) {
+            double food = (mask & ~supplies & GoalWorld.SUPPLY_FOOD) != 0
+                    ? urgency(now, lastMeal, interval) : 0;
+            double water = (mask & ~supplies & GoalWorld.SUPPLY_WATER) != 0
+                    ? urgency(now, lastDrink, interval) * 1.25 : 0;
+            return Math.max(food, water) * SUPPLY_WEIGHT;
+        }
+
+        private CitizenActivity mostUrgent(long now, long interval) {
+            double food = urgency(now, lastMeal, interval)
+                    + ((supplies & GoalWorld.SUPPLY_FOOD) != 0 ? 1 : 0);
+            double water = urgency(now, lastDrink, interval) * 1.25
+                    + ((supplies & GoalWorld.SUPPLY_WATER) != 0 ? 1 : 0);
+            if (urgency(now, lastWash, interval) * 0.65 > Math.max(food, water)) {
+                return CitizenActivity.WASH;
+            }
+            return water >= food ? CitizenActivity.DRINK : CitizenActivity.EAT;
+        }
+
+        private static double urgency(long now, long since, long interval) {
+            return Math.clamp((now - since) / (double) Math.max(1L, interval), 0.0, 6.0);
+        }
+
+        private void fulfilled(CitizenActivity activity, long now) {
+            if (activity == CitizenActivity.DRINK) {
+                lastDrink = now;
+                supplies &= ~GoalWorld.SUPPLY_WATER;
+            } else if (activity == CitizenActivity.EAT) {
+                lastMeal = now;
+                supplies &= ~GoalWorld.SUPPLY_FOOD;
+            } else {
+                lastWash = now;
+            }
+        }
     }
 
     private enum Kind {

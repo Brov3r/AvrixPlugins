@@ -44,6 +44,20 @@ interface GoalWorld {
     boolean walkable(int x, int y, int z);
 
     /**
+     * Filters destinations by local connectivity. Sparse views without a terrain map
+     * leave route validation to the navigator.
+     *
+     * @param x starting tile x coordinate
+     * @param y starting tile y coordinate
+     * @param z current floor
+     * @param radius maximum scan distance along either axis
+     * @return reachable destination filter for this selection
+     */
+    default LocalRoutes routesFrom(int x, int y, int z, int radius) {
+        return (targetX, targetY) -> true;
+    }
+
+    /**
      * Checks whether a loaded same-floor tile belongs to an interior room.
      *
      * @param x tile x coordinate

@@ -38,7 +38,7 @@ final class CombatEffects {
      */
     static final long ENTRY_TTL_MILLIS = 10_000L;
 
-    private static final float DAMAGE_SCALE = 100.0f;
+    static final float DAMAGE_SCALE = 100.0f;
     private static final float HEALTH_TOLERANCE = 0.00001f;
 
     private final Map<ZombieKey, LedgerEntry> ledger = new LinkedHashMap<>();
@@ -133,6 +133,7 @@ final class CombatEffects {
                 try {
                     target.setHealth(0f);
                     target.die();
+                    LOGGER.debug("Citizen strike killed zombie {} at {} HP", onlineId, base);
                 } catch (RuntimeException e) {
                     LOGGER.warn("Failed to kill zombie {} with RPG damage", onlineId, e);
                     return false;
@@ -147,6 +148,8 @@ final class CombatEffects {
             }
             ledger.remove(key);
             ledger.put(key, new LedgerEntry(remaining, now));
+            LOGGER.debug("Citizen strike on zombie {}: observed={}, previous={}, remaining={}",
+                    onlineId, realHealth, base, remaining);
             enforceCapacity();
             return true;
         } finally {
