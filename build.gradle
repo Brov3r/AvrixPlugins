@@ -3,7 +3,7 @@ plugins {
     id 'com.gradleup.shadow' version '9.6.1' apply false
 }
 
-def avrixLoader = 'com.github.Brov3r:Avrix:v2.7.0'
+def avrixLoader = 'com.github.Brov3r:Avrix:v2.7.2'
 def gameJars = fileTree(dir: 'libs', include: ['projectzomboid.jar', 'projectzomboid-*.jar'])
 
 configure(subprojects.findAll { it.buildFile.isFile() }) {

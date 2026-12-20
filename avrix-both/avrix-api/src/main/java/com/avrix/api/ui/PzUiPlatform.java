@@ -1,67 +1,70 @@
 package com.avrix.api.ui;
 
+import com.lixui.geometry.Rect;
+import com.lixui.glfw.GlfwPlatform;
 import com.lixui.platform.Cursor;
+import com.lixui.platform.CustomCursor;
 import com.lixui.platform.UiPlatform;
-import org.lwjgl.glfw.GLFW;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjglx.opengl.Display;
 import zombie.input.Mouse;
 
-import java.util.EnumMap;
-import java.util.Map;
 import java.util.Objects;
 
 /**
- * LixUI platform adapter backed by the Project Zomboid GLFW window.
- * <p>
- * The adapter resolves the current window handle on every call, so it survives display
- * recreation. Standard cursors are cached and released together with the overlay.
+ * Delegates native UI operations to LixUI while preserving the game cursor between interactions.
  */
 final class PzUiPlatform implements UiPlatform {
-    private final Map<Cursor, Long> cursors = new EnumMap<>(Cursor.class);
-    private long cursorWindow;
+    private GlfwPlatform platform;
+    private long window;
+    private boolean cursorChanged;
 
     /**
-     * Creates an adapter for the game window.
-     */
-    PzUiPlatform() {
-    }
-
-    /**
-     * Returns the text currently stored in the system clipboard.
+     * Reads the clipboard of the active game window.
      *
-     * @return the clipboard text, or an empty string when the window or clipboard is unavailable
+     * @return clipboard text, or an empty string when unavailable
      */
     @Override
     public String clipboardText() {
-        long window = Display.getWindow();
-        if (window == MemoryUtil.NULL) {
-            return "";
-        }
-        String text = GLFW.glfwGetClipboardString(window);
-        return text == null ? "" : text;
+        GlfwPlatform current = currentPlatform();
+        return current == null ? "" : current.clipboardText();
     }
 
     /**
-     * Replaces the system clipboard text.
+     * Copies text to the clipboard when a game window is available.
      *
      * @param text text to copy
-     * @throws NullPointerException if {@code text} is null
+     * @throws NullPointerException if the text is null
+     * @throws IllegalArgumentException if the text contains an embedded NUL
      */
     @Override
     public void setClipboardText(String text) {
         Objects.requireNonNull(text, "text");
-        long window = Display.getWindow();
-        if (window != MemoryUtil.NULL) {
-            GLFW.glfwSetClipboardString(window, text);
+        GlfwPlatform current = currentPlatform();
+        if (current != null) {
+            current.setClipboardText(text);
         }
     }
 
     /**
-     * Changes the window cursor to the requested shape.
+     * Positions the input method candidate window near the active editor.
      *
-     * @param cursor requested cursor
-     * @throws NullPointerException if {@code cursor} is null
+     * @param bounds logical caret rectangle
+     * @throws NullPointerException if the rectangle is null
+     */
+    @Override
+    public void setTextInputArea(Rect bounds) {
+        Objects.requireNonNull(bounds, "bounds");
+        GlfwPlatform current = currentPlatform();
+        if (current != null) {
+            current.setTextInputArea(bounds);
+        }
+    }
+
+    /**
+     * Selects a standard cursor or restores the game's cursor.
+     *
+     * @param cursor requested pointer shape
+     * @throws NullPointerException if the cursor is null
      */
     @Override
     public void setCursor(Cursor cursor) {
@@ -70,74 +73,61 @@ final class PzUiPlatform implements UiPlatform {
             restoreCursor();
             return;
         }
-        long window = Display.getWindow();
-        if (window == MemoryUtil.NULL) {
-            return;
-        }
-        long handle = cursorHandle(cursor);
-        if (handle != MemoryUtil.NULL) {
-            GLFW.glfwSetCursor(window, handle);
-            cursorWindow = window;
+        GlfwPlatform current = currentPlatform();
+        if (current != null) {
+            current.setCursor(cursor);
+            cursorChanged = true;
         }
     }
 
     /**
-     * Restores the game cursor if this adapter changed it on the live window.
-     */
-    void restoreCursor() {
-        long changedWindow = cursorWindow;
-        cursorWindow = MemoryUtil.NULL;
-        if (changedWindow != MemoryUtil.NULL && Display.isCreated() && changedWindow == Display.getWindow()) {
-            GLFW.glfwSetCursor(changedWindow, MemoryUtil.NULL);
-            Mouse.initCustomCursor();
-        }
-    }
-
-    /**
-     * Releases every standard cursor created by this adapter.
+     * Selects a custom pointer on the current game window.
      *
-     * @param liveWindow whether it is still safe to restore the previous window's cursor
+     * @param cursor image and hotspot in physical pixels
+     * @throws NullPointerException if the cursor is null
+     * @throws IllegalStateException if GLFW cannot create the cursor
      */
+    @Override
+    public void setCustomCursor(CustomCursor cursor) {
+        Objects.requireNonNull(cursor, "cursor");
+        GlfwPlatform current = currentPlatform();
+        if (current != null) {
+            current.setCustomCursor(cursor);
+            cursorChanged = true;
+        }
+    }
+
+    private GlfwPlatform currentPlatform() {
+        long current = Display.getWindow();
+        if (current == 0L) {
+            return null;
+        }
+        if (platform == null) {
+            platform = GlfwPlatform.install(current);
+            window = current;
+        }
+        return window == current ? platform : null;
+    }
+
+    void restoreCursor() {
+        if (cursorChanged && Display.isCreated() && window == Display.getWindow()) {
+            platform.setCursor(Cursor.DEFAULT);
+            Mouse.initCustomCursor();
+            cursorChanged = false;
+        }
+    }
+
     void close(boolean liveWindow) {
         try {
-            if (liveWindow) {
-                restoreCursor();
+            // GlfwPlatform.close resets the native cursor and must never touch a destroyed window.
+            if (liveWindow && platform != null && window == Display.getWindow()) {
+                platform.close();
+                Mouse.initCustomCursor();
             }
         } finally {
-            cursorWindow = MemoryUtil.NULL;
-            for (long cursor : cursors.values()) {
-                if (cursor != MemoryUtil.NULL) {
-                    GLFW.glfwDestroyCursor(cursor);
-                }
-            }
-            cursors.clear();
+            platform = null;
+            window = 0L;
+            cursorChanged = false;
         }
-    }
-
-    private long cursorHandle(Cursor cursor) {
-        Long existing = cursors.get(cursor);
-        if (existing != null) {
-            return existing;
-        }
-        long created = GLFW.glfwCreateStandardCursor(shape(cursor));
-        if (created != MemoryUtil.NULL) {
-            cursors.put(cursor, created);
-        }
-        return created;
-    }
-
-    private static int shape(Cursor cursor) {
-        return switch (cursor) {
-            case DEFAULT -> GLFW.GLFW_ARROW_CURSOR;
-            case POINTER -> GLFW.GLFW_POINTING_HAND_CURSOR;
-            case TEXT -> GLFW.GLFW_IBEAM_CURSOR;
-            case CROSSHAIR -> GLFW.GLFW_CROSSHAIR_CURSOR;
-            case MOVE -> GLFW.GLFW_RESIZE_ALL_CURSOR;
-            case RESIZE_HORIZONTAL -> GLFW.GLFW_RESIZE_EW_CURSOR;
-            case RESIZE_VERTICAL -> GLFW.GLFW_RESIZE_NS_CURSOR;
-            case RESIZE_DIAGONAL -> GLFW.GLFW_RESIZE_NWSE_CURSOR;
-            case RESIZE_DIAGONAL_INVERSE -> GLFW.GLFW_RESIZE_NESW_CURSOR;
-            case NOT_ALLOWED -> GLFW.GLFW_NOT_ALLOWED_CURSOR;
-        };
     }
 }

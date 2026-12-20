@@ -12,6 +12,7 @@ import com.lixui.input.event.PointerMoved;
 import com.lixui.input.event.PointerPressed;
 import com.lixui.input.event.PointerReleased;
 import com.lixui.input.event.PointerScrolled;
+import com.lixui.input.event.TextComposition;
 import com.lixui.widget.WidgetManager;
 
 /**
@@ -26,8 +27,6 @@ final class UiInputRouter {
     private boolean windowFocused;
     private boolean keyBeforeChar;
     private boolean followUpChar;
-    private float pointerX = -1;
-    private float pointerY = -1;
     private Throwable failure;
 
     boolean drain(InputState input, WidgetManager manager, int key) {
@@ -42,48 +41,42 @@ final class UiInputRouter {
     private boolean handle(WidgetManager manager, InputEvent event, int key) {
         return switch (event) {
             case PointerPressed press -> {
-                movePointer(press.x(), press.y());
                 boolean consumed = dispatch(manager, press);
                 buttons.press(press.button().ordinal(), consumed);
                 yield consumed;
             }
             case PointerReleased release -> {
-                movePointer(release.x(), release.y());
                 boolean consumed = buttons.release(release.button().ordinal());
-                if (consumed) {
-                    dispatch(manager, release);
-                }
+                // LixUI must clear its ownership record even when the game owns the gesture.
+                dispatch(manager, release);
                 yield consumed;
             }
-            case PointerScrolled scroll -> {
-                movePointer(scroll.x(), scroll.y());
-                yield dispatch(manager, scroll);
-            }
+            case PointerScrolled scroll -> dispatch(manager, scroll);
             case KeyPressed press -> {
-                boolean consumed = press.repeat() ? keys.overlayOwns(key) : hasFocus(manager);
-                if (!press.repeat()) {
+                boolean consumed;
+                if (press.repeat()) {
+                    consumed = keys.overlayOwns(key);
+                    if (consumed) {
+                        dispatch(manager, press);
+                    }
+                } else {
+                    consumed = dispatch(manager, press);
                     keys.press(key, consumed);
                 }
                 keyBeforeChar = true;
                 followUpChar = consumed;
-                if (consumed) {
-                    dispatch(manager, press);
-                }
                 yield consumed;
             }
             case KeyReleased release -> {
                 boolean consumed = keys.release(key);
-                if (consumed) {
-                    dispatch(manager, release);
-                }
+                dispatch(manager, release);
                 yield consumed;
             }
-            case CharTyped typed -> {
-                boolean focused = hasFocus(manager);
-                if (focused && (!keyBeforeChar || followUpChar)) {
-                    dispatch(manager, typed);
+            case CharTyped _, TextComposition _ -> {
+                if (keyBeforeChar && !followUpChar) {
+                    yield hasFocus(manager);
                 }
-                yield focused || followUpChar;
+                yield (windowFocused && dispatch(manager, event)) || followUpChar;
             }
             case FocusChanged focus -> {
                 windowFocused = focus.focused();
@@ -93,19 +86,8 @@ final class UiInputRouter {
                 dispatch(manager, focus);
                 yield false;
             }
-            case PointerEntered entered -> {
-                movePointer(entered.x(), entered.y());
-                dispatch(manager, entered);
-                yield false;
-            }
-            case PointerExited exited -> {
-                movePointer(exited.x(), exited.y());
-                dispatch(manager, exited);
-                yield false;
-            }
-            case PointerMoved moved -> {
-                movePointer(moved.x(), moved.y());
-                dispatch(manager, moved);
+            case PointerEntered _, PointerExited _, PointerMoved _ -> {
+                dispatch(manager, event);
                 yield false;
             }
         };
@@ -123,7 +105,7 @@ final class UiInputRouter {
         handled = false;
         boolean result;
         try {
-            manager.handle(event);
+            handled = manager.processInput(event);
         } catch (VirtualMachineError fatal) {
             throw fatal;
         } catch (RuntimeException | Error exception) {
@@ -138,11 +120,7 @@ final class UiInputRouter {
         return result;
     }
 
-    private void movePointer(float x, float y) {
-        pointerX = x;
-        pointerY = y;
-    }
-
+    // Keep the partial hit result if a widget throws before processInput can return.
     void recordConsumption(WidgetManager manager, InputEvent event, boolean consumed) {
         if (dispatchManager == manager && dispatchEvent == event) {
             handled |= consumed;
@@ -150,7 +128,7 @@ final class UiInputRouter {
     }
 
     boolean hasFocus(WidgetManager manager) {
-        return windowFocused && failure == null && manager != null && manager.focused() != null;
+        return windowFocused && failure == null && manager != null && manager.wantsKeyboard();
     }
 
     boolean ownsButton(int button) {
@@ -175,7 +153,7 @@ final class UiInputRouter {
 
     boolean blocksPointer(WidgetManager manager) {
         return buttons.hasOverlayGesture()
-                || (windowFocused && manager != null && manager.blocksPointer(pointerX, pointerY));
+                || (windowFocused && manager != null && manager.wantsMouse());
     }
 
     void finishPoll() {
@@ -194,7 +172,6 @@ final class UiInputRouter {
         keys.clear();
         windowFocused = false;
         finishPoll();
-        movePointer(-1, -1);
         failure = null;
     }
 }

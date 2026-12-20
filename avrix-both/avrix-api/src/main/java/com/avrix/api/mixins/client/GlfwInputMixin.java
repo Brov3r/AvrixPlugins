@@ -5,21 +5,31 @@ import com.lixui.glfw.GlfwInput;
 import com.lixui.input.InputState;
 import org.lwjgl.glfw.GLFW;
 import org.objectweb.asm.Opcodes;
-import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Routes events from {@link GlfwInput} before it forwards them to the host GLFW callbacks.
  */
 @Mixin(value = GlfwInput.class, remap = false)
 abstract class GlfwInputMixin {
-    @Shadow
-    @Final
-    private InputState input;
+    // LixUI 1.1 wraps the original queue in a predicate shared with the filtered adapter API.
+    @Unique
+    private InputState avrixInput;
+
+    @Inject(
+            method = "install(JLcom/lixui/input/InputState;)Lcom/lixui/glfw/GlfwInput;",
+            at = @At("RETURN"),
+            require = 1,
+            allow = 1
+    )
+    private static void avrixRememberInput(long window, InputState input, CallbackInfoReturnable<GlfwInput> callback) {
+        ((GlfwInputMixin) (Object) callback.getReturnValue()).avrixInput = input;
+    }
 
     @Inject(
             method = "onMouseButton(JIII)V",
@@ -32,7 +42,7 @@ abstract class GlfwInputMixin {
     private void avrixRouteButton(long window, int button, int action, int modifiers, CallbackInfo callback) {
         if (button >= GLFW.GLFW_MOUSE_BUTTON_1 && button <= GLFW.GLFW_MOUSE_BUTTON_LAST
                 && (action == GLFW.GLFW_PRESS || action == GLFW.GLFW_RELEASE)
-                && UiRuntime.routeInput(input, -1)) {
+                && UiRuntime.routeInput(avrixInput, -1)) {
             callback.cancel();
         }
     }
@@ -46,7 +56,7 @@ abstract class GlfwInputMixin {
             allow = 1
     )
     private void avrixRouteScroll(long window, double x, double y, CallbackInfo callback) {
-        if (UiRuntime.routeInput(input, -1)) {
+        if (UiRuntime.routeInput(avrixInput, -1)) {
             callback.cancel();
         }
     }
@@ -61,7 +71,7 @@ abstract class GlfwInputMixin {
     )
     private void avrixRouteKey(long window, int key, int scanCode, int action, int modifiers, CallbackInfo callback) {
         if ((action == GLFW.GLFW_PRESS || action == GLFW.GLFW_RELEASE || action == GLFW.GLFW_REPEAT)
-                && UiRuntime.routeInput(input, key)) {
+                && UiRuntime.routeInput(avrixInput, key)) {
             callback.cancel();
         }
     }
@@ -75,7 +85,21 @@ abstract class GlfwInputMixin {
             allow = 1
     )
     private void avrixRouteChar(long window, int codepoint, CallbackInfo callback) {
-        if (UiRuntime.routeInput(input, -1)) {
+        if (UiRuntime.routeInput(avrixInput, -1)) {
+            callback.cancel();
+        }
+    }
+
+    @Inject(
+            method = "onPreedit(JIJIJII)V",
+            at = @At(value = "FIELD", opcode = Opcodes.GETFIELD, ordinal = 0,
+                    target = "Lcom/lixui/glfw/GlfwInput;previousPreedit:Lorg/lwjgl/glfw/GLFWPreeditCallback;"),
+            cancellable = true,
+            require = 1,
+            allow = 1
+    )
+    private void avrixRoutePreedit(CallbackInfo callback) {
+        if (UiRuntime.routeInput(avrixInput, -1)) {
             callback.cancel();
         }
     }

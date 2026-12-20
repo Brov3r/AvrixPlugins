@@ -263,18 +263,18 @@ public final class AvrixUi {
     }
 
     /**
-     * Reports whether the overlay currently owns the pointer.
+     * Reports whether the overlay currently owns the pointer or blocks it with a modal.
      * <p>
      * The value describes the latest published pointer state and is safe to read from the game thread.
      *
-     * @return true when a visible widget or an active pointer capture would handle a click
+     * @return true when the overlay requests pointer input
      */
     public static boolean blocksPointer() {
         return pointerBlocked;
     }
 
     /**
-     * Reports whether an overlay widget holds keyboard focus.
+     * Reports whether a modal or an active editor reserves general keyboard input.
      * <p>
      * The value describes the latest published focus state and is safe to read from the game thread.
      *
