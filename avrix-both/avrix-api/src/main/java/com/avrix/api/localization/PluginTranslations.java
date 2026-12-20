@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IllegalFormatException;
@@ -226,7 +227,7 @@ public final class PluginTranslations {
             return hasDebugPrefix() ? "!" + fullKey : fullKey;
         }
         String value = message.nativeText;
-        if (value.contains("<br>") || value.contains("<BR>")) {
+        if (message.hasBreak) {
             return formatMessage(fullKey, value.replace("<br>", "\n").replace("<BR>", "\n"), args);
         }
         String text = hasDebugPrefix() ? Marker.ANY_MARKER + value : value;
@@ -359,7 +360,11 @@ public final class PluginTranslations {
     }
 
     private static String formatMessage(String key, String text, Object[] args) {
-        Object[] values = args == null ? new Object[0] : args.clone();
+        if (text.indexOf('%') < 0) {
+            return text;
+        }
+        // A caller can pass a typed array such as Double[], but formatting also writes strings.
+        Object[] values = args == null ? new Object[0] : Arrays.copyOf(args, args.length, Object[].class);
         for (int i = 0; i < values.length; i++) {
             if (values[i] == null) {
                 values[i] = "";

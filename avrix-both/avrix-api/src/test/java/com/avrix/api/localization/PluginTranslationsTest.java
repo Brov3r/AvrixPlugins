@@ -460,6 +460,18 @@ class PluginTranslationsTest {
     }
 
     @Test
+    void formatsTypedArgumentArraysWithoutChangingTheirContents(@TempDir Path temp) throws IOException {
+        PluginTranslations messages = PluginTranslations.load(pluginJar(temp, "numbers", Map.of("lang/EN.json", """
+                {"summary":"%1 / %2 / %3"}
+                """)));
+        PluginTranslations.apply(Translator.getUI(), List.of("EN"));
+        Object[] values = new Double[]{3.0, null, 2.5};
+
+        assertThat(messages.get("summary", values)).isEqualTo("3 /  / 2.5");
+        assertThat(values).containsExactly(3.0, null, 2.5);
+    }
+
+    @Test
     void formatsBoundaryPlaceholdersAndPreservesLiteralArguments(@TempDir Path temp) throws IOException {
         PluginTranslations messages = PluginTranslations.load(pluginJar(temp, "format", Map.of("lang/EN.json", """
                 {"ui:label":"%9 / %1 / %9 / %%1<br>%2<BR>%3"}
