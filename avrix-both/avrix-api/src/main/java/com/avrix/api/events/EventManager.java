@@ -7,12 +7,14 @@ import java.lang.annotation.AnnotationTypeMismatchException;
 import java.lang.annotation.IncompleteAnnotationException;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -147,6 +149,12 @@ public final class EventManager {
                         if (!Modifier.isStatic(method.getModifiers())) {
                             handle = handle.bindTo(listener);
                         }
+                        // Adapt once at registration instead of rebuilding a generic call on every publication.
+                        int count = method.getParameterCount();
+                        if (count > 0) {
+                            handle = handle.asType(MethodType.genericMethodType(count).changeReturnType(void.class))
+                                    .asSpreader(Object[].class, count);
+                        }
 
                         HandlerInvoker invoker = new HandlerInvoker(
                                 listener, owner, method, handle, method.getParameterTypes(),
@@ -166,9 +174,10 @@ public final class EventManager {
                         HANDLERS.put(eventName, list.toArray(HandlerInvoker[]::new));
 
                         if (owner != null) {
-                            OWNED_HANDLERS
-                                    .computeIfAbsent(owner, ignored -> ConcurrentHashMap.newKeySet())
-                                    .add(invoker);
+                            // Listener equality and hash codes are plugin-defined and may change while registered.
+                            Set<HandlerInvoker> owned = OWNED_HANDLERS.computeIfAbsent(owner,
+                                    ignored -> Collections.newSetFromMap(new IdentityHashMap<>()));
+                            owned.add(invoker);
                         }
 
                         LOGGER.debug("Registered listener '{}.{}' for event '{}' (priority: {}, owner: {})",
@@ -483,7 +492,7 @@ public final class EventManager {
                 int available = incomingArgs != null ? incomingArgs.length : 0;
 
                 if (paramCount == available && isDirectCompatible(incomingArgs)) {
-                    handle.invokeWithArguments(incomingArgs);
+                    handle.invokeExact(incomingArgs);
                     return;
                 }
 
@@ -501,7 +510,7 @@ public final class EventManager {
                     }
                 }
 
-                handle.invokeWithArguments(boundArgs);
+                handle.invokeExact(boundArgs);
             } catch (ClassCastException ex) {
                 LOGGER.error("Type mismatch when invoking listener method '{}' for event '{}'",
                         method, eventName, ex);

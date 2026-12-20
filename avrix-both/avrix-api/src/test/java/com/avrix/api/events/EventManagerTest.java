@@ -629,6 +629,40 @@ class EventManagerTest {
         }
 
         @Test
+        void ownerCanUnregisterListenersThatDoNotSupportHashing() {
+            Object owner = new Object();
+            List<Integer> calls = new ArrayList<>();
+            Object listener = new Object() {
+                @SubscribeEvent("Test_OwnedIdentity")
+                int onValue(int value) {
+                    calls.add(value);
+                    return value;
+                }
+
+                /**
+                 * Rejects value-based registration of this listener.
+                 *
+                 * @return no hash code
+                 * @throws UnsupportedOperationException always
+                 */
+                @Override
+                public int hashCode() {
+                    throw new UnsupportedOperationException("Listener identity only");
+                }
+            };
+            EventManager.register(owner, listener);
+            try {
+                EventManager.publish("Test_OwnedIdentity", 1);
+                EventManager.publish("Test_OwnedIdentity", 2L);
+                EventManager.unregisterAll(owner);
+                EventManager.publish("Test_OwnedIdentity", 3);
+                assertThat(calls).containsExactly(1, 2);
+            } finally {
+                EventManager.unregister(listener);
+            }
+        }
+
+        @Test
         @DisplayName("Should unregister all listeners associated with an owner")
         void shouldUnregisterAllByOwner() {
             Object owner = new Object();

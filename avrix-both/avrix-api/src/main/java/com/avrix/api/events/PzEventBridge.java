@@ -6,6 +6,7 @@ import zombie.Lua.LuaEventManager;
 import zombie.Lua.LuaManager;
 
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Bridges Project Zomboid Lua events into the Avrix {@link EventManager}.
@@ -21,6 +22,7 @@ public final class PzEventBridge {
     private static final int MAX_LUA_ARGUMENTS = 8;
 
     private static final ConcurrentLinkedQueue<PendingEvent> PENDING = new ConcurrentLinkedQueue<>();
+    private static final AtomicBoolean DRAINING = new AtomicBoolean();
     private static final ThreadLocal<String> FORWARDING_EVENT = new ThreadLocal<>();
 
     private PzEventBridge() {
@@ -63,13 +65,18 @@ public final class PzEventBridge {
      * Replays pending events on the main game thread.
      */
     public static void drain() {
-        if (!isMainThread()) {
+        // A replayed listener can trigger another Lua event before it returns.
+        if (PENDING.isEmpty() || !isMainThread() || !DRAINING.compareAndSet(false, true)) {
             return;
         }
 
-        PendingEvent pending;
-        while ((pending = PENDING.poll()) != null) {
-            EventManager.publish(pending.eventName(), pending.args());
+        try {
+            PendingEvent pending;
+            while ((pending = PENDING.poll()) != null) {
+                EventManager.publish(pending.eventName(), pending.args());
+            }
+        } finally {
+            DRAINING.set(false);
         }
     }
 

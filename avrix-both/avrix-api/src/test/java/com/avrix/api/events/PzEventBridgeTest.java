@@ -10,6 +10,8 @@ import se.krka.kahlua.vm.KahluaThread;
 import zombie.Lua.LuaEventManager;
 import zombie.Lua.LuaManager;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,6 +53,41 @@ class PzEventBridgeTest {
 
         assertThat(PzEventBridge.forwardToLua("Test_Dynamic")).isFalse();
         assertThat(PzEventBridge.forwardToLua("Test_Dynamic", 1, 2, 3)).isFalse();
+    }
+
+    @Test
+    void nestedDispatchFinishesBeforeTheNextQueuedEventStarts() throws InterruptedException {
+        LuaManager.env = mock(KahluaTable.class);
+        LuaManager.thread = mock(KahluaThread.class);
+        LuaManager.thread.debugOwnerThread = Thread.currentThread();
+        List<String> order = new ArrayList<>();
+        Object listener = new Object() {
+            @SubscribeEvent("Test_Queued")
+            void onQueued(String name) {
+                order.add(name);
+                PzEventBridge.dispatch("Test_Nested", name);
+                order.add("done " + name);
+            }
+
+            @SubscribeEvent("Test_Nested")
+            void onNested(String name) {
+                order.add("nested " + name);
+            }
+        };
+        EventManager.register(listener);
+        try {
+            Thread producer = Thread.startVirtualThread(() -> {
+                PzEventBridge.dispatch("Test_Queued", "first");
+                PzEventBridge.dispatch("Test_Queued", "second");
+            });
+            producer.join();
+            assertThat(order).isEmpty();
+            PzEventBridge.drain();
+            assertThat(order).containsExactly("first", "nested first", "done first",
+                    "second", "nested second", "done second");
+        } finally {
+            EventManager.unregister(listener);
+        }
     }
 
     @Test
