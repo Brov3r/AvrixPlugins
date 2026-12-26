@@ -29,7 +29,6 @@ final class MapSession {
     private static final double MINI_SCALE = 0.62;
     private static final double BLOCK_SIZE = 32.0;
     private static final double AXIS_TIE_EPSILON = 1e-12;
-    private static final double MAX_CONNECTOR_DISTANCE = 128.0;
     private static final double ROUTE_RECALC_DISTANCE = 10.0;
     private static final double STOP_REACHED_DISTANCE = 4.0;
     private static final double GUIDANCE_LOOKAHEAD = 8.0;
@@ -58,6 +57,9 @@ final class MapSession {
     private final MapCamera mainCamera;
     private final MapCamera miniCamera;
     private RoadRouter router;
+    private RoadRouter fullRouter;
+    private StreetGraph.Barriers barriers;
+    private final List<Boolean> fogLegs = new ArrayList<>();
     private final Set<Layer> visibleLayers = Layer.defaults();
     private final List<Pin> pins = new ArrayList<>();
     private final List<Point> activeRoute = new ArrayList<>();
@@ -387,8 +389,9 @@ final class MapSession {
      * @param fog latest live world fog snapshot
      * @param position current local player position
      * @param follow true to keep the mini-map camera centered on the player
+     * @return the destination reached on this update, or null if no route was completed
      */
-    void updateWorld(MapScene latest, WorldFog fog, Point position, boolean follow) {
+    Point updateWorld(MapScene latest, WorldFog fog, Point position, boolean follow) {
         WorldFog previousFog = worldFog;
         boolean sceneChanged = latest != scene;
         boolean firstLive = previousFog == null;
@@ -406,6 +409,8 @@ final class MapSession {
         }
         if (sceneChanged || firstLive) {
             network = null;
+            barriers = null;
+            fullRouter = null;
         }
         if (sceneChanged || knowledgeChanged) {
             visibleRoads = null;
@@ -414,13 +419,17 @@ final class MapSession {
         if (follow) {
             miniCamera.center(position.x(), position.y());
         }
-        dropReachedStops();
+        Point arrived = dropReachedStops();
+        if (arrived != null) {
+            return arrived;
+        }
         boolean preservePanRoute = boundsChanged && !playerMoved
                 && !routeNeedsRecalculation && !activeRoute.isEmpty()
                 && routeEndpointsInsideSnapshot() && routeWithinKnownSnapshot();
         if (!preservePanRoute) {
             updateRouteAfterWorldChange(sceneChanged || knowledgeChanged);
         }
+        return null;
     }
 
     private static boolean boundsChanged(WorldFog previous, WorldFog current) {
@@ -649,20 +658,22 @@ final class MapSession {
     }
 
     /**
-     * Builds a route from the local player to a known target.
+     * Builds a route to a selected destination, including unexplored locations in the live map window.
      *
      * @param target destination map point
-     * @return true when a route was found, false when the target is unknown or unreachable
+     * @return true when the target is available and a route was found
      */
     boolean navigate(Point target) {
         clearRoute();
-        if (target == null || !known(target)) {
+        if (!canNavigate(target)) {
             return false;
         }
-        List<Point> found = computeRoute(player, target);
+        boolean throughFog = !known(target);
+        List<Point> found = computeRoute(player, target, throughFog);
         if (found.isEmpty()) {
             return false;
         }
+        fogLegs.add(throughFog);
         activeRoute.addAll(found);
         showLayer(Layer.ROUTE);
         resetRouteCaches();
@@ -682,17 +693,19 @@ final class MapSession {
         if (stops.isEmpty()) {
             return navigate(point);
         }
-        if (stops.size() >= MAX_STOPS || point == null || activeRoute.isEmpty() || !known(point)) {
+        if (stops.size() >= MAX_STOPS || activeRoute.isEmpty() || !canNavigate(point)) {
             return false;
         }
         Point last = stops.get(stops.size() - 1);
-        if (last.equals(point) || !known(last)) {
+        if (last.equals(point) || !canNavigate(last)) {
             return false;
         }
-        List<Point> leg = computeRoute(last, point);
+        boolean throughFog = !known(point) || !known(last);
+        List<Point> leg = computeRoute(last, point, throughFog);
         if (leg.isEmpty()) {
             return false;
         }
+        fogLegs.add(throughFog);
         appendDistinct(activeRoute, leg);
         showLayer(Layer.ROUTE);
         resetRouteCaches();
@@ -729,6 +742,7 @@ final class MapSession {
         activeRoute.clear();
         resetRouteCaches();
         stops.clear();
+        fogLegs.clear();
         routeOrigin = null;
         routeNeedsRecalculation = false;
     }
@@ -939,17 +953,47 @@ final class MapSession {
         return value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE;
     }
 
-    private List<Point> computeRoute(Point start, Point end) {
+    boolean canNavigate(Point point) {
+        return point != null && (worldFog != null ? worldFog.contains(point) : known(point));
+    }
+
+    boolean routeThroughFog() {
+        return fogLegs.contains(true);
+    }
+
+    private List<Point> computeRoute(Point start, Point end, boolean throughFog) {
         List<Point> found;
         if (worldFog != null) {
-            found = liveRouter().connectedRoute(start, end, this::connectorAllowed);
+            if (!worldFog.contains(start) || !worldFog.contains(end)) {
+                return List.of();
+            }
+            if (throughFog) {
+                if (fullRouter == null) {
+                    fullRouter = new RoadRouter(streetNetwork());
+                }
+                found = fullRouter.connectedRoute(start, end, (a, b) ->
+                        worldFog.contains(a) && worldFog.contains(b) && clearApproach(a, b));
+            } else {
+                found = liveRouter().connectedRoute(start, end, (a, b) ->
+                        segmentKnown(a, b, worldFog) && clearApproach(a, b));
+            }
             if (found.isEmpty()) {
-                found = LocalRoute.find(scene, worldFog, start, end);
+                found = LocalRoute.find(scene, worldFog, start, end, throughFog);
             }
         } else {
             found = demoRouter().route(start, end);
         }
         return found == null ? List.of() : found;
+    }
+
+    private boolean clearApproach(Point from, Point to) {
+        if (from.equals(to)) {
+            return true;
+        }
+        if (barriers == null) {
+            barriers = new StreetGraph.Barriers(scene.areas());
+        }
+        return barriers.allows(from, to);
     }
 
     private RoadRouter demoRouter() {
@@ -971,32 +1015,32 @@ final class MapSession {
         return worldFog == null ? scene.roads() : liveVisibleRoads();
     }
 
-    private List<Road> liveVisibleRoads() {
+    private List<Road> streetNetwork() {
         if (network == null) {
             network = StreetGraph.connect(scene);
         }
+        return network;
+    }
+
+    private List<Road> liveVisibleRoads() {
         if (visibleRoads == null) {
-            visibleRoads = sliceVisibleRoads(network, worldFog);
+            visibleRoads = sliceVisibleRoads(streetNetwork(), worldFog);
         }
         return visibleRoads;
     }
 
-    private boolean connectorAllowed(Point from, Point to) {
-        double dx = from.x() - to.x();
-        double dy = from.y() - to.y();
-        return dx * dx + dy * dy <= MAX_CONNECTOR_DISTANCE * MAX_CONNECTOR_DISTANCE
-                && segmentKnown(from, to, worldFog);
-    }
-
-    private void dropReachedStops() {
-        boolean removed = false;
-        while (stops.size() > 1 && distance(player, stops.get(0)) <= STOP_REACHED_DISTANCE) {
-            stops.remove(0);
-            removed = true;
-        }
-        if (removed) {
+    private Point dropReachedStops() {
+        while (!stops.isEmpty() && distance(player, stops.getFirst()) <= STOP_REACHED_DISTANCE) {
+            if (stops.size() == 1) {
+                Point destination = stops.getFirst();
+                clearRoute();
+                return destination;
+            }
+            stops.removeFirst();
+            fogLegs.removeFirst();
             routeNeedsRecalculation = true;
         }
+        return null;
     }
 
     private void updateRouteAfterWorldChange(boolean worldChanged) {
@@ -1006,7 +1050,7 @@ final class MapSession {
         if (routeEndpointsInsideSnapshot()) {
             boolean moved = distance(player, routeOrigin) >= ROUTE_RECALC_DISTANCE;
             if (worldChanged || moved || routeNeedsRecalculation) {
-                recomputeActiveRoute();
+                recomputeActiveRoute(!worldChanged && !routeNeedsRecalculation);
             }
             return;
         }
@@ -1029,8 +1073,8 @@ final class MapSession {
         return true;
     }
 
-    private void recomputeActiveRoute() {
-        List<Point> found = computeOrderedRoute(player, stops);
+    private void recomputeActiveRoute(boolean onlyPlayerMoved) {
+        List<Point> found = computeOrderedRoute(onlyPlayerMoved);
         if (found.isEmpty()) {
             // A smaller map window can contain both endpoints but omit the road between them.
             if (activeRoute.stream().anyMatch(point -> !worldFog.contains(point))
@@ -1049,15 +1093,24 @@ final class MapSession {
         routeNeedsRecalculation = false;
     }
 
-    private List<Point> computeOrderedRoute(Point start, List<Point> targets) {
+    private List<Point> computeOrderedRoute(boolean onlyPlayerMoved) {
         List<Point> combined = new ArrayList<>();
-        Point current = start;
-        for (Point target : targets) {
-            List<Point> leg = computeRoute(current, target);
+        Point current = player;
+        for (int i = 0; i < stops.size(); i++) {
+            Point target = stops.get(i);
+            List<Point> leg = computeRoute(current, target, fogLegs.get(i));
             if (leg.isEmpty()) {
                 return List.of();
             }
             appendDistinct(combined, leg);
+            if (onlyPlayerMoved && i == 0 && stops.size() > 1) {
+                // All remaining legs have the same endpoints, roads and exploration data.
+                int firstStop = activeRoute.indexOf(target);
+                if (firstStop >= 0) {
+                    appendDistinct(combined, activeRoute.subList(firstStop + 1, activeRoute.size()));
+                    break;
+                }
+            }
             current = target;
         }
         return combined;
@@ -1133,6 +1186,9 @@ final class MapSession {
     }
 
     private boolean routeWithinKnownSnapshot() {
+        if (routeThroughFog()) {
+            return true;
+        }
         for (Point point : activeRoute) {
             if (worldFog.contains(point) && !worldFog.known(point)) {
                 return false;

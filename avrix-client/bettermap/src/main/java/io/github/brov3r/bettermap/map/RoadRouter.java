@@ -19,8 +19,15 @@ import java.util.function.BiPredicate;
  * Computes shortest routes over a road network represented as a bidirectional geometric graph.
  */
 final class RoadRouter {
+    private static final double APPROACH_LIMIT = 128.0;
     private final List<Point> nodes;
     private final List<List<Edge>> adjacency;
+    private final Map<Cell, List<Segment>> buckets = new HashMap<>();
+    private final List<Segment> longSegments = new ArrayList<>();
+    private final double[] bestCost;
+    private final int[] cameFrom;
+    private final int[] seen;
+    private int searchId;
     private int[] components;
 
     /**
@@ -60,6 +67,9 @@ final class RoadRouter {
         }
 
         this.nodes = List.copyOf(builtNodes);
+        this.bestCost = new double[nodes.size()];
+        this.cameFrom = new int[nodes.size()];
+        this.seen = new int[nodes.size()];
         this.adjacency = builtAdjacency.stream().map(List::copyOf).toList();
     }
 
@@ -99,11 +109,13 @@ final class RoadRouter {
                 || !connectorAllowed.test(nodes.get(endIndex), end)) {
             return List.of();
         }
-        return routeBetween(start, end, startIndex, endIndex);
+        Snap from = new Snap(new Segment(startIndex, startIndex), nodes.get(startIndex), 0);
+        Snap to = new Snap(new Segment(endIndex, endIndex), nodes.get(endIndex), 0);
+        return routeBetween(start, end, from, to);
     }
 
     /**
-     * Tries the closest reachable pair on one network if the nearest streets are disconnected.
+     * Projects both endpoints onto the nearest accessible segments of a common road network.
      *
      * @param start starting position
      * @param end destination
@@ -111,49 +123,117 @@ final class RoadRouter {
      * @return road route with the least combined approach distance, or an empty list
      */
     List<Point> connectedRoute(Point start, Point end, BiPredicate<Point, Point> connectorAllowed) {
-        List<Point> nearest = route(start, end, connectorAllowed);
-        if (!nearest.isEmpty() || nodes.isEmpty()) {
-            return nearest;
+        if (nodes.isEmpty()) {
+            return List.of();
         }
         if (components == null) {
             components = labelComponents();
+            indexSegments();
         }
-        Map<Integer, Integer> starts = new HashMap<>();
-        Map<Integer, Integer> ends = new HashMap<>();
-        for (int i = 0; i < nodes.size(); i++) {
-            int component = components[i];
-            Point node = nodes.get(i);
-            if (connectorAllowed.test(start, node)) {
-                keepClosest(starts, component, i, start);
-            }
-            if (connectorAllowed.test(node, end)) {
-                keepClosest(ends, component, i, end);
-            }
+        Map<Integer, Snap> starts = approaches(start, true, connectorAllowed);
+        if (starts.isEmpty()) {
+            return List.of();
         }
+        Map<Integer, Snap> ends = approaches(end, false, connectorAllowed);
         double shortest = Double.POSITIVE_INFINITY;
-        int from = -1;
-        int to = -1;
-        for (Map.Entry<Integer, Integer> entry : starts.entrySet()) {
-            Integer target = ends.get(entry.getKey());
+        Snap from = null;
+        Snap to = null;
+        for (Map.Entry<Integer, Snap> entry : starts.entrySet()) {
+            Snap target = ends.get(entry.getKey());
             if (target == null) {
                 continue;
             }
-            double length = euclideanDistance(start, nodes.get(entry.getValue()))
-                    + euclideanDistance(nodes.get(target), end);
+            double length = entry.getValue().distance() + target.distance();
             if (length < shortest) {
                 shortest = length;
                 from = entry.getValue();
                 to = target;
             }
         }
-        return from < 0 ? List.of() : routeBetween(start, end, from, to);
+        return from == null ? List.of() : routeBetween(start, end, from, to);
     }
 
-    private void keepClosest(Map<Integer, Integer> candidates, int component, int index, Point point) {
-        Integer previous = candidates.get(component);
-        if (previous == null || euclideanDistance(point, nodes.get(index))
-                < euclideanDistance(point, nodes.get(previous))) {
-            candidates.put(component, index);
+    private void indexSegments() {
+        for (int i = 0; i < nodes.size(); i++) {
+            Point a = nodes.get(i);
+            for (Edge edge : adjacency.get(i)) {
+                if (i >= edge.to()) {
+                    continue;
+                }
+                Point b = nodes.get(edge.to());
+                Segment segment = new Segment(i, edge.to());
+                // Live streets are subdivided. Keep exceptional long spans out of the grid.
+                if (edge.weight() > APPROACH_LIMIT * 2) {
+                    longSegments.add(segment);
+                } else {
+                    Cell cell = new Cell(bucket((a.x() + b.x()) * 0.5), bucket((a.y() + b.y()) * 0.5));
+                    buckets.computeIfAbsent(cell, ignored -> new ArrayList<>()).add(segment);
+                }
+            }
+        }
+    }
+
+    private static int bucket(double coordinate) {
+        return (int) Math.floor(coordinate / (APPROACH_LIMIT * 2));
+    }
+
+    private Map<Integer, Snap> approaches(Point point, boolean start, BiPredicate<Point, Point> allowed) {
+        Map<Integer, Snap> closest = new HashMap<>();
+        int x = bucket(point.x());
+        int y = bucket(point.y());
+        // A segment midpoint is at most one bucket width away from a reachable endpoint.
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (Segment segment : buckets.getOrDefault(new Cell(x + dx, y + dy), List.of())) {
+                    approach(closest, segment, point, start, allowed);
+                }
+            }
+        }
+        for (Segment segment : longSegments) {
+            approach(closest, segment, point, start, allowed);
+        }
+        return closest;
+    }
+
+    private void approach(Map<Integer, Snap> closest, Segment segment, Point point, boolean start,
+            BiPredicate<Point, Point> allowed) {
+        int component = components[segment.a()];
+        Snap previous = closest.get(component);
+        double limit = previous == null ? APPROACH_LIMIT : previous.distance();
+        Point a = nodes.get(segment.a());
+        Point b = nodes.get(segment.b());
+        if (limit == 0 || point.x() < Math.min(a.x(), b.x()) - limit
+                || point.x() > Math.max(a.x(), b.x()) + limit
+                || point.y() < Math.min(a.y(), b.y()) - limit
+                || point.y() > Math.max(a.y(), b.y()) + limit) {
+            return;
+        }
+        Point projected = StreetGraph.closestPoint(point, a, b);
+        double distance = euclideanDistance(point, projected);
+        if (distance > limit || previous != null && distance >= limit) {
+            return;
+        }
+        if (start ? allowed.test(point, projected) : allowed.test(projected, point)) {
+            closest.put(component, new Snap(segment, projected, distance));
+            return;
+        }
+        // The perpendicular approach may be hidden even though one end is accessible.
+        if (projected != a) {
+            considerVertex(closest, component, segment.a(), point, start, allowed);
+        }
+        if (projected != b) {
+            considerVertex(closest, component, segment.b(), point, start, allowed);
+        }
+    }
+
+    private void considerVertex(Map<Integer, Snap> closest, int component, int index, Point point,
+            boolean start, BiPredicate<Point, Point> allowed) {
+        Point node = nodes.get(index);
+        double distance = euclideanDistance(node, point);
+        Snap previous = closest.get(component);
+        if (distance <= APPROACH_LIMIT && (previous == null || distance < previous.distance())
+                && (start ? allowed.test(point, node) : allowed.test(node, point))) {
+            closest.put(component, new Snap(new Segment(index, index), node, distance));
         }
     }
 
@@ -180,16 +260,19 @@ final class RoadRouter {
         return labels;
     }
 
-    private List<Point> routeBetween(Point start, Point end, int startIndex, int endIndex) {
-        List<Integer> nodePath = findPath(startIndex, endIndex);
-        if (nodePath.isEmpty()) {
+    private List<Point> routeBetween(Point start, Point end, Snap from, Snap to) {
+        boolean direct = from.segment().equals(to.segment());
+        List<Integer> nodePath = direct ? List.of() : findPath(from, to);
+        if (!direct && nodePath.isEmpty()) {
             return List.of();
         }
-        List<Point> path = new ArrayList<>(nodePath.size() + 2);
+        List<Point> path = new ArrayList<>(nodePath.size() + 4);
         appendIfDistinct(path, start);
+        appendIfDistinct(path, from.point());
         for (int node : nodePath) {
             appendIfDistinct(path, nodes.get(node));
         }
+        appendIfDistinct(path, to.point());
         appendIfDistinct(path, end);
         return List.copyOf(path);
     }
@@ -260,53 +343,55 @@ final class RoadRouter {
         return nearest;
     }
 
-    private List<Integer> findPath(int startIndex, int endIndex) {
-        if (startIndex == endIndex) {
-            return List.of(startIndex);
+    private List<Integer> findPath(Snap from, Snap to) {
+        if (++searchId == 0) {
+            Arrays.fill(seen, 0);
+            searchId = 1;
         }
-        int nodeCount = nodes.size();
-        double[] bestCost = new double[nodeCount];
-        Arrays.fill(bestCost, Double.POSITIVE_INFINITY);
-        int[] cameFrom = new int[nodeCount];
-        Arrays.fill(cameFrom, -1);
         PriorityQueue<QueueEntry> open = new PriorityQueue<>(
                 Comparator.comparingDouble(QueueEntry::estimate).thenComparingInt(QueueEntry::node));
-        bestCost[startIndex] = 0.0;
-        open.add(new QueueEntry(startIndex, heuristic(startIndex, endIndex), 0.0));
-
+        // Treat each projection as a temporary vertex connected to both ends of its street segment.
+        seed(open, from, from.segment().a(), to.point());
+        if (from.segment().a() != from.segment().b()) {
+            seed(open, from, from.segment().b(), to.point());
+        }
         while (!open.isEmpty()) {
             QueueEntry current = open.poll();
             if (current.cost() > bestCost[current.node()]) {
                 continue;
             }
-            if (current.node() == endIndex) {
-                return reconstructPath(cameFrom, startIndex, endIndex);
+            // At either endpoint the straight-line estimate is the exact final distance on the road.
+            if (current.node() == to.segment().a() || current.node() == to.segment().b()) {
+                return reconstructPath(current.node());
             }
             for (Edge edge : adjacency.get(current.node())) {
                 double nextCost = current.cost() + edge.weight();
-                if (nextCost < bestCost[edge.to()]) {
+                if (seen[edge.to()] != searchId || nextCost < bestCost[edge.to()]) {
+                    seen[edge.to()] = searchId;
                     bestCost[edge.to()] = nextCost;
                     cameFrom[edge.to()] = current.node();
-                    open.add(new QueueEntry(edge.to(),
-                            nextCost + heuristic(edge.to(), endIndex), nextCost));
+                    double estimate = nextCost + euclideanDistance(nodes.get(edge.to()), to.point());
+                    open.add(new QueueEntry(edge.to(), estimate, nextCost));
                 }
             }
         }
         return List.of();
     }
 
-    private double heuristic(int fromIndex, int toIndex) {
-        return euclideanDistance(nodes.get(fromIndex), nodes.get(toIndex));
+    private void seed(PriorityQueue<QueueEntry> open, Snap from, int index, Point target) {
+        double cost = euclideanDistance(from.point(), nodes.get(index));
+        seen[index] = searchId;
+        bestCost[index] = cost;
+        cameFrom[index] = -1;
+        open.add(new QueueEntry(index, cost + euclideanDistance(nodes.get(index), target), cost));
     }
 
-    private static List<Integer> reconstructPath(int[] cameFrom, int startIndex, int endIndex) {
+    private List<Integer> reconstructPath(int current) {
         List<Integer> path = new ArrayList<>();
-        int current = endIndex;
-        while (current != startIndex) {
+        while (current >= 0) {
             path.add(current);
             current = cameFrom[current];
         }
-        path.add(startIndex);
         Collections.reverse(path);
         return path;
     }
@@ -315,6 +400,15 @@ final class RoadRouter {
         if (path.isEmpty() || !path.get(path.size() - 1).equals(point)) {
             path.add(point);
         }
+    }
+
+    private record Cell(int x, int y) {
+    }
+
+    private record Segment(int a, int b) {
+    }
+
+    private record Snap(Segment segment, Point point, double distance) {
     }
 
     private record Edge(int to, double weight) {

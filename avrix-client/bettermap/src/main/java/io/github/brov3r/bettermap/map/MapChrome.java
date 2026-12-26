@@ -899,15 +899,15 @@ final class MapChrome {
         drawText(renderer, font, fit(font, coords, width - 144f), bar.x() + 14f, middle(bar, font), TEXT);
         float x = bar.right() - 120f;
         Rect go = new Rect(x, y + 4f, 36f, 36f);
-        if (session.known(target)) {
-            iconButton(renderer, go, "sign", "Navigate  [R]", true, view::navigate);
+        if (session.canNavigate(target)) {
+            iconButton(renderer, go, "sign", tr("route.shortcut"), true, view::navigate);
         } else {
             icon(renderer, "sign", go, DIM);
-            hint(go, "Explore this area to navigate");
+            hint(go, view.preview() ? tr("route.explore") : tr("route.window"));
         }
-        iconButton(renderer, new Rect(x + 40f, y + 4f, 36f, 36f), "pushpin", "Add pin",
+        iconButton(renderer, new Rect(x + 40f, y + 4f, 36f, 36f), "pushpin", tr("pin.add"),
                 false, () -> view.beginPin(target));
-        iconButton(renderer, new Rect(x + 80f, y + 4f, 36f, 36f), "multiplication", "Clear selection",
+        iconButton(renderer, new Rect(x + 80f, y + 4f, 36f, 36f), "multiplication", tr("map.deselect"),
                 false, () -> view.select(null));
     }
 
@@ -1163,14 +1163,14 @@ final class MapChrome {
                 }
                 view.beginPin(point);
             }));
-            boolean canNavigate = known;
-            items.add(new PopupItem("sign", "Navigate", STYLE_ACCENT, canNavigate, () -> {
+            boolean canNavigate = session.canNavigate(point);
+            items.add(new PopupItem("sign", tr("menu.navigate"), STYLE_ACCENT, canNavigate, () -> {
                 closePopup();
                 view.select(point);
                 view.navigate();
             }));
             if (hasRoute) {
-                items.add(new PopupItem("flag", "Add stop", STYLE_NORMAL, known, () -> {
+                items.add(new PopupItem("flag", tr("menu.stop"), STYLE_NORMAL, canNavigate, () -> {
                     closePopup();
                     view.appendStop(point);
                 }));

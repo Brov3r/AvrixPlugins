@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.PriorityQueue;
 
 /**
- * Weighted terrain search for explored areas without a connected street route.
+ * Weighted terrain search for areas without a connected street route.
  */
 final class LocalRoute {
     private static final int MARGIN = 32;
@@ -50,10 +50,15 @@ final class LocalRoute {
     }
 
     static List<Point> find(MapScene scene, WorldFog fog, Point start, Point end) {
+        return find(scene, fog, start, end, false);
+    }
+
+    static List<Point> find(MapScene scene, WorldFog fog, Point start, Point end, boolean throughFog) {
         double dx = Math.abs(end.x() - start.x());
         double dy = Math.abs(end.y() - start.y());
         double span = Math.max(dx, dy);
-        if (!fog.known(start) || !fog.known(end) || span > MAX_CELLS * MAX_STEP) {
+        if (!fog.contains(start) || !fog.contains(end) || span > MAX_CELLS * MAX_STEP
+                || !throughFog && (!fog.known(start) || !fog.known(end))) {
             return List.of();
         }
         // Powers of two keep every search cell inside a single exploration block.
@@ -69,7 +74,7 @@ final class LocalRoute {
         // A coarse cell can cover both a narrow passage and a wall. Retry at finer resolution.
         for (; stride >= finest; stride /= 2) {
             LocalRoute search = new LocalRoute(start, end, fog, stride);
-            if (!search.load(scene.areas(), start, end)) {
+            if (!search.load(scene.areas(), start, end, throughFog)) {
                 return List.of();
             }
             List<Point> path = search.route(start, end);
@@ -80,7 +85,7 @@ final class LocalRoute {
         return List.of();
     }
 
-    private boolean load(List<Area> areas, Point start, Point end) {
+    private boolean load(List<Area> areas, Point start, Point end, boolean throughFog) {
         BufferedImage mask = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_GRAY);
         Graphics2D graphics = mask.createGraphics();
         try {
@@ -113,7 +118,7 @@ final class LocalRoute {
                     }
                 }
             }
-            if (!terrain) {
+            if (!terrain && !throughFog) {
                 return false;
             }
             byte[] pixels = ((DataBufferByte) mask.getRaster().getDataBuffer()).getData();
@@ -140,7 +145,9 @@ final class LocalRoute {
                 double worldY = top + (y + 0.5) * stride;
                 for (int x = 0; x < width; x++) {
                     int i = y * width + x;
-                    if (pixels[i] != 0 || !fog.known(left + (x + 0.5) * stride, worldY)) {
+                    double worldX = left + (x + 0.5) * stride;
+                    boolean available = throughFog ? fog.contains(worldX, worldY) : fog.known(worldX, worldY);
+                    if (pixels[i] != 0 || !available) {
                         cells[i] = BLOCKED;
                     } else {
                         minimumWeight = Math.min(minimumWeight, cells[i]);

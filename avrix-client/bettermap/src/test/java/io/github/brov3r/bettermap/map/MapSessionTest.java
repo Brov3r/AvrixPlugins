@@ -1028,11 +1028,7 @@ class MapSessionTest {
         assertEquals(List.of(c), advancing.stops());
         assertFalse(advancing.route().isEmpty());
 
-        advancing.updateWorld(scene, fog, new Point(299.0, 50.5), false);
-        assertEquals(List.of(c), advancing.stops());
-        assertFalse(advancing.route().isEmpty());
-
-        advancing.clearRoute();
+        assertEquals(c, advancing.updateWorld(scene, fog, new Point(299.0, 50.5), false));
         assertTrue(advancing.stops().isEmpty());
         assertTrue(advancing.route().isEmpty());
         assertNull(advancing.guidance());

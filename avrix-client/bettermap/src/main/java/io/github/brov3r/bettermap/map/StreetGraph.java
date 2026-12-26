@@ -5,6 +5,7 @@ import io.github.brov3r.bettermap.map.MapScene.Kind;
 import io.github.brov3r.bettermap.map.MapScene.Point;
 import io.github.brov3r.bettermap.map.MapScene.Road;
 
+import java.awt.geom.Line2D;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -615,6 +616,94 @@ final class StreetGraph {
         }
     }
 
+    /**
+     * Indexes water and building footprints for the short off-road approaches to streets.
+     */
+    static final class Barriers {
+        private final Map<Cell, List<Barrier>> cells = new HashMap<>();
+        private final List<Barrier> large = new ArrayList<>();
+
+        Barriers(List<Area> areas) {
+            for (Area area : areas) {
+                switch (area.kind()) {
+                    case HOUSE, SHOP, CIVIC, INDUSTRY, WATER -> {
+                        Polygon polygon = Polygon.create(area.points());
+                        if (polygon != null) {
+                            index(new Barrier(polygon, area.kind() == Kind.WATER));
+                        }
+                    }
+                    default -> { }
+                }
+            }
+        }
+
+        private void index(Barrier barrier) {
+            Polygon polygon = barrier.polygon();
+            long left = cellCoordinate(polygon.minX);
+            long right = cellCoordinate(polygon.maxX);
+            long top = cellCoordinate(polygon.minY);
+            long bottom = cellCoordinate(polygon.maxY);
+            if (Math.abs(polygon.minX) > MAX_COORDINATE || Math.abs(polygon.maxX) > MAX_COORDINATE
+                    || Math.abs(polygon.minY) > MAX_COORDINATE || Math.abs(polygon.maxY) > MAX_COORDINATE
+                    || right - left > 16 || bottom - top > 16) {
+                large.add(barrier);
+                return;
+            }
+            for (long x = left; x <= right; x++) {
+                for (long y = top; y <= bottom; y++) {
+                    cells.computeIfAbsent(new Cell(x, y), ignored -> new ArrayList<>()).add(barrier);
+                }
+            }
+        }
+
+        boolean allows(Point from, Point to) {
+            if (from.equals(to) || cells.isEmpty() && large.isEmpty()) {
+                return true;
+            }
+            for (Barrier barrier : large) {
+                if (barrier.blocks(from, to)) {
+                    return false;
+                }
+            }
+            long left = cellCoordinate(Math.min(from.x(), to.x()));
+            long right = cellCoordinate(Math.max(from.x(), to.x()));
+            long top = cellCoordinate(Math.min(from.y(), to.y()));
+            long bottom = cellCoordinate(Math.max(from.y(), to.y()));
+            for (long x = left; x <= right; x++) {
+                for (long y = top; y <= bottom; y++) {
+                    for (Barrier barrier : cells.getOrDefault(new Cell(x, y), List.of())) {
+                        if (barrier.blocks(from, to)) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        private record Barrier(Polygon polygon, boolean water) {
+            private boolean blocks(Point from, Point to) {
+                if (polygon.maxX < Math.min(from.x(), to.x()) || polygon.minX > Math.max(from.x(), to.x())
+                        || polygon.maxY < Math.min(from.y(), to.y()) || polygon.minY > Math.max(from.y(), to.y())) {
+                    return false;
+                }
+                // A route may start or end inside a building, but never inside water.
+                if (polygon.contains(from) || polygon.contains(to)) {
+                    return water;
+                }
+                Point previous = polygon.points.getLast();
+                for (Point point : polygon.points) {
+                    if (Line2D.linesIntersect(from.x(), from.y(), to.x(), to.y(),
+                            previous.x(), previous.y(), point.x(), point.y())) {
+                        return true;
+                    }
+                    previous = point;
+                }
+                return false;
+            }
+        }
+    }
+
     private static final class Polygon {
         private final List<Point> points;
         private final double minX;
@@ -729,28 +818,39 @@ final class StreetGraph {
         return Integer.compare(candidate.endpointId(), current.endpointId()) < 0;
     }
 
+    static Point closestPoint(Point point, Point a, Point b) {
+        double dx = b.x() - a.x();
+        double dy = b.y() - a.y();
+        Projection projection = project(point, a, b, dx, dy, dx * dx + dy * dy);
+        return projection == null ? a : projection.point();
+    }
+
     private static Projection project(Point point, Segment segment) {
-        double parameter = ((point.x() - segment.a().x()) * segment.dx()
-                + (point.y() - segment.a().y()) * segment.dy()) / segment.lengthSquared();
+        return project(point, segment.a(), segment.b(), segment.dx(), segment.dy(), segment.lengthSquared());
+    }
+
+    private static Projection project(Point point, Point a, Point b, double dx, double dy, double lengthSquared) {
+        double parameter = ((point.x() - a.x()) * dx
+                + (point.y() - a.y()) * dy) / lengthSquared;
         if (!Double.isFinite(parameter)) {
             return null;
         }
         if (parameter <= 0.0) {
-            return projectionAt(point, segment.a(), 0.0);
+            return projectionAt(point, a, 0.0);
         }
         if (parameter >= 1.0) {
-            return projectionAt(point, segment.b(), 1.0);
+            return projectionAt(point, b, 1.0);
         }
-        Point projected = new Point(segment.a().x() + segment.dx() * parameter,
-                segment.a().y() + segment.dy() * parameter);
+        Point projected = new Point(a.x() + dx * parameter,
+                a.y() + dy * parameter);
         if (!isFinitePoint(projected)) {
             return null;
         }
-        if (squaredDistance(projected, segment.a()) <= GEOMETRY_EPSILON * GEOMETRY_EPSILON) {
-            return projectionAt(point, segment.a(), 0.0);
+        if (squaredDistance(projected, a) <= GEOMETRY_EPSILON * GEOMETRY_EPSILON) {
+            return projectionAt(point, a, 0.0);
         }
-        if (squaredDistance(projected, segment.b()) <= GEOMETRY_EPSILON * GEOMETRY_EPSILON) {
-            return projectionAt(point, segment.b(), 1.0);
+        if (squaredDistance(projected, b) <= GEOMETRY_EPSILON * GEOMETRY_EPSILON) {
+            return projectionAt(point, b, 1.0);
         }
         return projectionAt(point, projected, parameter);
     }

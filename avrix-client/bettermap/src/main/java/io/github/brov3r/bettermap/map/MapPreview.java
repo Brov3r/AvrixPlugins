@@ -211,7 +211,14 @@ public final class MapPreview extends Widget {
             motion = null;
         }
         boolean followPlayer = miniLayout.state().follow() && !miniDragging;
-        session.updateWorld(scene, fog, people.getFirst().point(), followPlayer);
+        boolean guidingToStop = guide != null && session.stops().contains(guide);
+        MapScene.Point arrived = session.updateWorld(scene, fog, people.getFirst().point(), followPlayer);
+        if (guidingToStop && !session.stops().contains(guide)) {
+            guide = null;
+        }
+        if (arrived != null && arrived.equals(target)) {
+            select(null);
+        }
         session.journal().sample(session.player());
         painter.updatePeople(people);
         applyMini();
@@ -623,7 +630,11 @@ public final class MapPreview extends Widget {
      */
     void navigate() {
         if (target == null) {
-            message = "No destination selected.";
+            message = tr("notice.select");
+            return;
+        }
+        if (!preview() && (!session.canNavigate(target) || !session.canNavigate(session.player()))) {
+            message = tr("route.window");
             return;
         }
         if (!session.navigate(target)) {

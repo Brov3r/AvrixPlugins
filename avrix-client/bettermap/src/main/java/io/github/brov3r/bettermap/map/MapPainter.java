@@ -311,7 +311,7 @@ final class MapPainter {
         }
         MapLayers.world(renderer, session, session.detailsContext().details(), session.floor(), mini);
 
-        if (session.visible(MapSession.Layer.ROUTE)) {
+        if (session.visible(MapSession.Layer.ROUTE) && !session.routeThroughFog()) {
             drawRoute();
         }
 
@@ -330,6 +330,9 @@ final class MapPainter {
         drawWorldFog(fogMesh);
         if (!fogMesh.isEmpty()) {
             renderer.mesh(fogMesh);
+        }
+        if (session.visible(MapSession.Layer.ROUTE) && session.routeThroughFog()) {
+            drawRoute();
         }
         // Personal annotations can cross unexplored land without exposing the underlying terrain.
         if (session.visible(MapSession.Layer.DRAWINGS)) {
@@ -1034,7 +1037,7 @@ final class MapPainter {
         Paint outlinePaint = palette.markerOutline();
         for (int index = 0; index < stops.size(); index++) {
             MapScene.Point stop = stops.get(index);
-            if (!isFinite(stop) || !session.known(stop)) {
+            if (!isFinite(stop) || !session.routeThroughFog() && !session.known(stop)) {
                 continue;
             }
             double screenX = centerX + camera.screenX(stop.x(), stop.y());

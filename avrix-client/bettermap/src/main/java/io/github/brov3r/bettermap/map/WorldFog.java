@@ -155,8 +155,10 @@ final class WorldFog {
      * @return true when the point lies in the half-open snapshot region
      */
     boolean contains(MapScene.Point point) {
-        double x = point.x();
-        double y = point.y();
+        return contains(point.x(), point.y());
+    }
+
+    boolean contains(double x, double y) {
         return x >= left() && x < right() && y >= top() && y < bottom();
     }
 
@@ -171,7 +173,7 @@ final class WorldFog {
     }
 
     boolean known(double x, double y) {
-        if (!(x >= left() && x < right() && y >= top() && y < bottom())) {
+        if (!contains(x, y)) {
             return false;
         }
         int column = (int) Math.floor(x / BLOCK_SIZE) - minCellX * BLOCKS_PER_CELL;
