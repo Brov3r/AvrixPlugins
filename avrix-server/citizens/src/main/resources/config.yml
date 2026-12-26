@@ -378,7 +378,7 @@ population:
   namePrefix: "Wanderer"
   # Whether population-spawned citizens are mortal. The bundled template enables this as true;
   # configurations without this flag (legacy) keep it false. A lethal hit dismisses a mortal
-  # temporary citizen without leaving a corpse or creating a persisted death record.
+  # temporary citizen without a persisted death record. Armed survivors leave a corpse.
   mortal: true
   # Whether population-spawned citizens are visible to and targeted by zombies. The bundled
   # template enables this as true; configurations without this flag (legacy) keep it false.
@@ -732,6 +732,19 @@ survival:
   # Missing legacy configurations default to 25.
   playerDamage: 13
 
+# Combat equipment for newly spawned wanderers and weapon drops for all citizen deaths.
+combatGear:
+  # Requires combat.enabled. Does not replace equipment on stored citizens.
+  equipWanderers: true
+  # Percentage given a pistol and a backup hammer. Others receive a bat or hammer.
+  # Set to 0 for melee only. Global combat.ranged must also be enabled.
+  firearmPercent: 30
+  # Extra magazines in addition to the initial load. Valid range: 0-10.
+  spareMagazines: 2
+  # Maximum remaining weapon condition on a corpse, in percent (1-100).
+  # At least one point remains on usable weapons. Set to 0 to disable the cap.
+  deathConditionPercent: 5
+
 # Abstract RPG combat settings for citizen survival behavior.
 # Autonomous combat decisions for stored citizens require autonomy.enabled; those for temporary
 # population citizens require population.enabled independently. Player and citizen characters are
@@ -762,7 +775,8 @@ combat:
   # conflicts including defensive responses, and false caps profile overrides at false.
   # Default: true.
   allowCitizens: true
-  # Enables the abstract game-effect ranged attack option; no held item is required. Default: true.
+  # Automatic shots require a usable firearm, ammunition, aim and a clear line of fire.
+  # Explicit single-strike API requests retain their abstract damage rules.
   ranged: true
   # Guard radius in tiles around the first active position protected against zombies.
   # Valid range: 0-8; default 0. Value 0 disables profile guarding entirely.

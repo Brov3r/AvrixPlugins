@@ -1,6 +1,7 @@
 package io.github.brov3r.citizens.npc;
 
 import com.avrix.api.events.EventManager;
+import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.utils.WorldEnvironmentUtils;
 import io.github.brov3r.citizens.api.ActivityResult;
 import io.github.brov3r.citizens.api.ActivityTarget;
@@ -19,6 +20,7 @@ import zombie.characters.IsoPlayer;
 import zombie.characters.IsoZombie;
 import zombie.core.raknet.UdpConnection;
 import zombie.inventory.types.HandWeapon;
+import zombie.network.GameServer;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -76,12 +78,14 @@ public final class CitizenService {
     private final Personalities personalities;
     private final PersonalityBehavior behavior;
     private final CitizenMemory memory;
+    private final SurvivorRelations relations;
     private final Followers followers;
     private final Activities activities;
     private final Environment environment;
     private final SurvivalRules globalRules;
     private final boolean combatEnabled;
     private final CombatActions combatActions;
+    private final SurvivorArms arms;
     private final Recovery recovery;
     private final LeaderDefense leaderDefense;
     private final int zombieDamage;
@@ -98,14 +102,14 @@ public final class CitizenService {
     private final Map<UUID, CombatMemory> combatMemories = new HashMap<>();
     private final Map<UUID, Long> pendingShoves = new HashMap<>();
     private final Map<UUID, Long> runningSounds = new HashMap<>();
-    private final Set<UUID> simulatedActivities = new HashSet<>();
+    private final Map<UUID, CitizenActivity> simulatedActivities = new HashMap<>();
     private final Map<UUID, Watch> watches = new HashMap<>();
     private final Map<UUID, Routines.Target> interceptions = new HashMap<>();
     private final Map<UUID, Map<AttackerKey, Long>> attackCooldowns = new HashMap<>();
     private final Map<UUID, Citizen> pendingCorpses = new LinkedHashMap<>();
     private final Deque<Citizen> readyCorpses = new ArrayDeque<>();
     private final Deque<CitizenEvent> eventQueue = new ArrayDeque<>();
-    private Consumer<Citizen> corpseSink = CitizenCorpse::spawn;
+    private Consumer<Citizen> corpseSink;
 
     private boolean closed;
     private boolean drainingEvents;
@@ -172,8 +176,11 @@ public final class CitizenService {
         this.personalities = new Personalities(root, autonomy != null);
         this.behavior = autonomy == null ? null : new PersonalityBehavior();
         this.memory = new CitizenMemory(store, root);
+        this.relations = new SurvivorRelations(memory);
         this.followers = new Followers(root);
         this.activities = new Activities(root);
+        CombatGear gear = CombatGear.load(root);
+        this.corpseSink = citizen -> CitizenCorpse.spawn(citizen, gear.deathConditionPercent());
         this.environment = new Environment(root);
         this.zombieDamage = readDamage(root, "zombieDamage", DEFAULT_ZOMBIE_DAMAGE);
         this.playerDamage = readDamage(root, "playerDamage", DEFAULT_PLAYER_DAMAGE);
@@ -183,6 +190,7 @@ public final class CitizenService {
                 ? autonomy::firstShowAllowed
                 : citizen -> true;
         this.replication = new Replication(index, showAllowed, root);
+        this.arms = new SurvivorArms(replication, index, gear.spareMagazines());
         this.globalRules = personalities.rules();
         SurvivalRules.Combat globalCombat = globalRules == null ? null : globalRules.combat();
         SurvivalRules.Healing globalHealing = globalRules == null ? null : globalRules.healing();
@@ -203,7 +211,7 @@ public final class CitizenService {
         this.recovery = autonomy != null && healingEnabled ? new Recovery(replication) : null;
         this.recoveryRoutes = this.recovery == null ? null : new HashSet<>();
         this.combatActions = this.combatEnabled || this.recovery != null
-                ? new CombatActions(replication, index, followers, leaderDefense, this::hitCitizen)
+                ? new CombatActions(replication, index, followers, leaderDefense, this::hitCitizen, arms)
                 : null;
     }
 
@@ -231,8 +239,9 @@ public final class CitizenService {
 
             if (refreshPending || now - lastRefreshMillis >= REFRESH_INTERVAL_MILLIS) {
                 replication.refresh(now);
+                arms.refresh(now);
                 watches.keySet().removeIf(id -> !replication.active(id));
-                simulatedActivities.removeIf(id -> !replication.performing(id));
+                simulatedActivities.keySet().removeIf(id -> !replication.performing(id));
                 if (autonomy != null) {
                     autonomy.deactivateInactive(replication::active, now);
                     if (combatActions != null) {
@@ -1196,6 +1205,7 @@ public final class CitizenService {
         if (!zombieEncounters.attacked(zombie, targetId, citizen, now)) {
             return;
         }
+        ZombieAttackSync.send(replication, zombie, target, now);
         damage(id, CombatMemory.Source.ZOMBIE, zombie.getOnlineID(),
                 zombie.getX(), zombie.getY(), (int) Math.floor(zombie.getZ()), now,
                 isRangedWeapon(target), zombie);
@@ -1252,6 +1262,27 @@ public final class CitizenService {
                 isRangedWeapon(target), attacker);
     }
 
+    @SubscribeEvent("OnZombieDead")
+    private synchronized void onZombieDead(IsoZombie zombie) {
+        if (closed || autonomy == null || zombie == null || !(zombie.getAttackedBy() instanceof IsoPlayer player)
+                || GameServer.IDToPlayerMap.get(player.getOnlineID()) != player) {
+            return;
+        }
+        long now = nowMillis();
+        for (Citizen npc : index.nearby(zombie.getX(), zombie.getY(), 8)) {
+            if (npc.z() != (int) Math.floor(zombie.getZ()) || !autonomy.usesSurvival(npc)) {
+                continue;
+            }
+            IsoPlayer actor = replication.player(npc.id());
+            CombatMemory threat = combatMemories.get(npc.id());
+            boolean attacked = threat != null && !threat.expired(now)
+                    && threat.source() == CombatMemory.Source.ZOMBIE && threat.targetId() == zombie.getOnlineID();
+            if (actor != null && (zombie.getTarget() == actor || attacked)) {
+                relations.remember(npc.id(), player.getUsername(), false, isTemporary(npc.id()));
+            }
+        }
+    }
+
     /**
      * Orders an active idle citizen to perform one manual attack against a zombie.
      *
@@ -1290,7 +1321,8 @@ public final class CitizenService {
      */
     public synchronized boolean attackCitizen(UUID id, UUID targetId) {
         if (closed || id == null || targetId == null || id.equals(targetId)
-                || !combatEnabled || combatActions == null) {
+                || !combatEnabled || combatActions == null
+                || (autonomy != null && autonomy.members(id).contains(targetId))) {
             return false;
         }
         Citizen citizen = index.get(id);
@@ -1424,9 +1456,16 @@ public final class CitizenService {
             return false;
         }
         UUID id = citizen.id();
+        long now = nowMillis();
         return replication.active(id) && !isClimbing(id)
                 && !navigations.containsKey(id) && !approaching.contains(id)
-                && !replication.performing(id) && !strikeInProgress(id, nowMillis());
+                && !arms.busy(id) && !replication.performing(id) && !strikeInProgress(id, now)
+                && readyToStrike(combatMemories.get(id), now);
+    }
+
+    static boolean readyToStrike(CombatMemory memory, long now) {
+        // Remote players reject pressedAttack during the bite animation, even if damage already landed.
+        return memory == null || memory.biteReactionRemaining(now) == 0L;
     }
 
     private SurvivalRules.Combat combatRules(Citizen citizen) {
@@ -2023,6 +2062,10 @@ public final class CitizenService {
         }
         cooldowns.put(key, nowMillis);
 
+        if (source == CombatMemory.Source.PLAYER && attacker instanceof IsoPlayer player
+                && autonomy != null && autonomy.usesSurvival(citizen)) {
+            relations.remember(id, player.getUsername(), true, isTemporary(id));
+        }
         hurtRecovery(id, nowMillis);
         stopActivityAnimation(id);
         if (combatActions != null && attacker != null) {
@@ -2046,7 +2089,17 @@ public final class CitizenService {
 
         int amount = source == CombatMemory.Source.ZOMBIE ? zombieDamage : playerDamage;
         if (applyDamage(citizen, amount, nowMillis)) {
+            if (source == CombatMemory.Source.ZOMBIE) {
+                showStationaryHit(id, nowMillis);
+            }
             drainEvents();
+        }
+    }
+
+    private void showStationaryHit(UUID id, long now) {
+        Citizen hurt = index.get(id);
+        if (hurt != null && !navigations.containsKey(id) && replication.active(id)) {
+            replication.motion(hurt, 0f, now);
         }
     }
 
@@ -2057,7 +2110,8 @@ public final class CitizenService {
         }
         Citizen currentSource = index.get(source.id());
         Citizen currentTarget = index.get(target.id());
-        if (currentSource != source || currentTarget != target) {
+        if (currentSource != source || currentTarget != target
+                || (autonomy != null && autonomy.members(source.id()).contains(target.id()))) {
             return false;
         }
         if (!currentTarget.mortal()) {
@@ -2114,7 +2168,8 @@ public final class CitizenService {
     }
 
     private void die(UUID id, Citizen citizen) {
-        if (isTemporary(id)) {
+        boolean temporary = isTemporary(id);
+        if (temporary && citizen.hand().isEmpty()) {
             removeCitizen(citizen);
             queueEvent(CitizensEvents.DIED, citizen);
             return;
@@ -2129,9 +2184,14 @@ public final class CitizenService {
         Navigator navigation = navigations.remove(id);
         cancelPassage(navigation, id, "death");
         dirty.remove(id);
-        pendingDeletes.add(id);
-        pendingDeleteNames.put(id, normalizeName(citizen.name()));
-        pendingCorpses.put(id, citizen);
+        if (temporary) {
+            // Temporary actors have no stored row. Only the fall must finish before publication.
+            readyCorpses.addLast(citizen);
+        } else {
+            pendingDeletes.add(id);
+            pendingDeleteNames.put(id, normalizeName(citizen.name()));
+            pendingCorpses.put(id, citizen);
+        }
         combatMemories.remove(id);
         attackCooldowns.remove(id);
         zombieEncounters.forget(id);
@@ -2145,7 +2205,9 @@ public final class CitizenService {
         } catch (RuntimeException e) {
             LOGGER.error("Failed to begin death for citizen {} ({})", citizen.name(), id, e);
         } finally {
-            requestFlush(nowMillis());
+            if (!temporary) {
+                requestFlush(nowMillis());
+            }
         }
         queueEvent(CitizensEvents.DIED, citizen);
     }
@@ -2206,6 +2268,7 @@ public final class CitizenService {
             }
             followers.clear();
             pendingShoves.clear();
+            arms.clear();
             runningSounds.clear();
             simulatedActivities.clear();
             watches.clear();
@@ -2304,24 +2367,34 @@ public final class CitizenService {
                 if (next == null) {
                     throw new IllegalStateException("Navigator returned a null pose");
                 }
-                if (navigator.done() || navigator.blocked()) {
+                boolean restricted = auto && GameGoalWorld.entersSafehouse(current, next);
+                if (restricted) {
+                    next = current;
+                }
+                boolean stalled = auto && !navigator.done() && !navigator.blocked()
+                        && autonomy.groupRouteStalled(next, now, navigator.climbing() != null);
+                boolean blocked = navigator.blocked() || stalled || restricted;
+                if (navigator.done() || blocked) {
                     gait = next.gait().resolve(0f);
                 }
                 if (!next.equals(current)) {
                     index.put(next);
                     markDirty(next);
                 }
-                replication.motion(next, navigator.predictionDistance(), now, navigator.climbing(),
+                replication.motion(next, blocked ? 0f : navigator.predictionDistance(), now, navigator.climbing(),
                         navigator.movementAngle(), gait);
-                if (auto && gait == Gait.RUN && next.zombieVisible()
+                if (auto && gait == Gait.RUN
                         && (next.x() != current.x() || next.y() != current.y())
                         && now >= runningSounds.getOrDefault(id, 0L)) {
                     runningSounds.put(id, now + 1_000L);
+                    autonomy.running(id, now, isFleeing(id));
                     WorldNoises.running(next);
                 }
-                if (navigator.blocked()) {
+                if (blocked) {
+                    String reason = restricted ? "safehouse boundary"
+                            : stalled ? "no progress" : navigator.blockedReason();
                     LOGGER.warn("Citizen {} navigation blocked at {}: {}",
-                            current.name(), formatLocation(next), navigator.blockedReason());
+                            current.name(), formatLocation(next), reason);
                     if (followers.contains(id)) {
                         followers.failed(id, now);
                     }
@@ -2488,6 +2561,7 @@ public final class CitizenService {
         }
         int minute = -1;
         List<UUID> candidates = plan.candidates();
+        arms.schedule(autonomy.intervalMillis(), plan.sourceSize(), candidates.size());
         for (int candidateIndex = 0; candidateIndex < candidates.size(); candidateIndex++) {
             UUID id = candidates.get(candidateIndex);
             if (closed) {
@@ -2497,6 +2571,7 @@ public final class CitizenService {
                 continue;
             }
             if (talkingIds.contains(id)) {
+                arms.cancel(id, now);
                 cancelRecovery(id);
                 continue;
             }
@@ -2507,7 +2582,7 @@ public final class CitizenService {
                     simulatedActivities.remove(id);
                 }
                 if (autonomy.paused(id, now)
-                        || (performing && !treating && !simulatedActivities.contains(id))) {
+                        || (performing && !treating && !simulatedActivities.containsKey(id))) {
                     continue;
                 }
                 if (!replication.active(id)) {
@@ -2553,10 +2628,14 @@ public final class CitizenService {
                 if (isFleeing(id) || strikeInProgress(id, now)) {
                     continue;
                 }
-                if (!follower && citizen.zombieVisible() && autonomy.usesSurvival(citizen)
-                        && !autonomy.scheduled(citizen, profile)
-                        && respondToPursuit(citizen, profile, combat, now, plan, candidateIndex)) {
-                    continue;
+                if (!follower && autonomy.usesSurvival(citizen) && !autonomy.scheduled(citizen, profile)) {
+                    if (citizen.zombieVisible()
+                            && respondToPursuit(citizen, profile, combat, now, plan, candidateIndex)) {
+                        continue;
+                    }
+                    if (respondToWarning(citizen, profile, now, plan, candidateIndex)) {
+                        continue;
+                    }
                 }
                 if (performing && !treating) {
                     continue;
@@ -2695,6 +2774,9 @@ public final class CitizenService {
                 } else if (survival || (temporary && pathAvailable)) {
                     try {
                         if (survival) {
+                            if (pathAvailable && respondToPlayer(citizen, now, false)) {
+                                continue;
+                            }
                             target = autonomy.goal(citizen, now, profile, index,
                                     activity -> simulateActivity(id, activity), pathAvailable);
                         } else {
@@ -2767,30 +2849,72 @@ public final class CitizenService {
         }
     }
 
+    private boolean respondToPlayer(Citizen citizen, long now, boolean warning) {
+        SurvivorRelations.Encounter contact = relations.observe(citizen, now, warning);
+        if (contact == null) {
+            return false;
+        }
+        if (contact.reaction() == SurvivorRelations.Reaction.AVOID) {
+            LocalPerception.Threat threat = new LocalPerception.Threat(contact.x(), contact.y());
+            Routines.Target exit = LocalPerception.escape(citizen, threat, 5);
+            return exit != null && autonomousCount() < autonomy.maxPaths()
+                    && startRoute(citizen, exit, Gait.WALK, true);
+        }
+        faceContact(citizen, contact.x(), contact.y(), now);
+        return simulateActivity(citizen.id(), warning ? CitizenActivity.STOP_GESTURE : CitizenActivity.THANK);
+    }
+
+    private boolean respondToWarning(Citizen citizen, Personalities.Profile profile, long now,
+                                     Autonomy.Plan plan, int candidateIndex) {
+        UUID id = citizen.id();
+        SurvivalGoals.Facing warning = autonomy.warning(citizen, now);
+        if (warning == null || freshCombatMemory(id, now) || isRecoveryRoute(id)
+                || (recovery != null && recovery.treating(id))) {
+            return false;
+        }
+        double gap = Math.hypot(warning.x() - citizen.x(), warning.y() - citizen.y());
+        boolean retreat = RoamingTactics.leaveWarning(gap, citizen.health(), profile);
+        if (!retreat && simulatedActivities.get(id) == CitizenActivity.STOP_GESTURE) {
+            return true;
+        }
+        if (simulatedActivities.containsKey(id)) {
+            stopActivityAnimation(id);
+        }
+        if (isAutonomous(id)) {
+            stopAutonomous(id, "group warning", now, false);
+        }
+        if (retreat && !autonomy.retreatPaused(id, now)
+                && autonomousCount() < autonomy.maxPaths()) {
+            LocalPerception.Threat threat = new LocalPerception.Threat(warning.x(), warning.y());
+            int distance = profile == null ? 6 : profile.fleeDistance();
+            Routines.Target escape = LocalPerception.escape(citizen, threat, distance);
+            autonomy.retreatAttempted(id, now);
+            if (escape != null && startRoute(citizen, escape, Gait.RUN, true)) {
+                if (autonomousCount() >= autonomy.maxPaths()) {
+                    autonomy.started(plan, candidateIndex);
+                }
+                return true;
+            }
+        }
+        if (!respondToPlayer(citizen, now, true)) {
+            faceContact(citizen, warning.x(), warning.y(), now);
+        }
+        return true;
+    }
+
     private boolean respondToPursuit(Citizen citizen, Personalities.Profile profile,
                                      SurvivalRules.Combat combat, long now,
                                      Autonomy.Plan plan, int candidateIndex) {
         UUID id = citizen.id();
         RoamingTactics scene = RoamingTactics.observe(citizen, autonomy.members(id), replication);
-        IsoPlayer actor = replication.player(id);
         RoamingTactics.Action action = scene.decide(citizen, combat, profile,
-                actor != null && isRangedWeapon(actor));
+                scene.needsFirearm(combat) && arms.canShoot(citizen));
         if (action == RoamingTactics.Action.NONE) {
-            watches.remove(id);
+            if (watches.remove(id) != null) {
+                arms.cancel(id, now);
+            }
             if (interceptions.containsKey(id)) {
                 stopAutonomous(id, "contact lost", now, false);
-            }
-            SurvivalGoals.Facing warning = autonomy.warning(citizen, now);
-            if (warning != null && !freshCombatMemory(id, now) && !isRecoveryRoute(id)
-                    && (recovery == null || !recovery.treating(id))) {
-                if (simulatedActivities.contains(id)) {
-                    stopActivityAnimation(id);
-                }
-                if (isAutonomous(id)) {
-                    stopAutonomous(id, "group warning", now, false);
-                }
-                faceContact(citizen, warning.x(), warning.y(), now);
-                return true;
             }
             return false;
         }
@@ -2814,7 +2938,7 @@ public final class CitizenService {
         if (action == RoamingTactics.Action.INTERCEPT && approach.equals(interceptions.get(id))) {
             return true;
         }
-        if (simulatedActivities.contains(id)) {
+        if (simulatedActivities.containsKey(id)) {
             stopActivityAnimation(id);
         }
         if (recovery != null && (recovery.treating(id) || isRecoveryRoute(id))) {
@@ -2825,13 +2949,26 @@ public final class CitizenService {
             stopAutonomous(id, "zombie contact", now, false);
         }
         if (action == RoamingTactics.Action.DEFEND && combatActions != null
-                && combatActions.attack(citizen, combat, target, now)) {
-            strikeSucceeded(id, now, combat);
-            return true;
+                && readyToStrike(combatMemories.get(id), now)) {
+            if (combatActions.engage(citizen, combat, target, now)) {
+                strikeSucceeded(id, now, combat);
+                return true;
+            }
+            if (holdWeapon(citizen, now)) {
+                return true;
+            }
+        } else {
+            arms.cancel(id, now);
         }
         Routines.Target destination = null;
         boolean withdraw = action == RoamingTactics.Action.WITHDRAW;
-        if (withdraw && !autonomy.retreatPaused(id, now)) {
+        if (action == RoamingTactics.Action.DEFEND && combatActions != null && combatActions.blocked(id, now)
+                && !autonomy.retreatPaused(id, now)) {
+            LocalPerception.Threat side = RoamingTactics.sideStep(citizen, target.getX(), target.getY());
+            destination = LocalPerception.escape(citizen, side, 3);
+            autonomy.retreatAttempted(id, now);
+            withdraw = true;
+        } else if (withdraw && !autonomy.retreatPaused(id, now)) {
             int distance = profile == null ? 6 : profile.fleeDistance();
             LocalPerception.Threat pressure = scene.pressure(citizen);
             destination = LocalPerception.escape(citizen, pressure, distance);
@@ -2996,7 +3133,7 @@ public final class CitizenService {
             boolean started = replication.play(id, visualActivity, activities.duration(activity), now,
                     () -> simulatedActivities.remove(id));
             if (started) {
-                simulatedActivities.add(id);
+                simulatedActivities.put(id, activity);
                 LOGGER.debug("Citizen {} started autonomous {}", current.name(), activity);
             }
             return started;
@@ -3056,6 +3193,7 @@ public final class CitizenService {
         if (!pause && escape == null) {
             if (decision.greet() != null && greets != null && greeter != null
                     && !moving && isIdle(id)
+                    && !relations.hostile(id, decision.greet().getUsername())
                     && !autoGreetingSuppressed(citizen, id, profile, now)) {
                 greets.add(new GreetRequest(decision.greet(), id, citizen, profile));
                 return true;
@@ -3109,6 +3247,7 @@ public final class CitizenService {
             return false;
         }
         UUID id = citizen.id();
+        arms.cancel(id, nowMillis());
         cancelPassage(navigations.get(id), id, flee ? "escape" : "replacement");
         navigations.put(id, navigator);
         approaching.remove(id);
@@ -3412,6 +3551,9 @@ public final class CitizenService {
 
     private boolean automaticStrike(Citizen citizen, UUID id, SurvivalRules.Combat combat,
                                     long now) {
+        if (!readyToStrike(combatMemories.get(id), now)) {
+            return true;
+        }
         List<UUID> group = autonomy == null || combat == null || !combat.selfDefense()
                 || !autonomy.survivalEnabled() ? List.of() : autonomy.members(id);
         boolean struck;
@@ -3424,8 +3566,37 @@ public final class CitizenService {
         }
         if (struck) {
             strikeSucceeded(id, now, combat);
+            return true;
         }
-        return struck;
+        return holdWeapon(citizen, now);
+    }
+
+    private boolean holdWeapon(Citizen citizen, long now) {
+        UUID id = citizen.id();
+        CombatVisual target = arms.pending(id, now);
+        if (target == null) {
+            if (arms.busy(id) && combatActions.waitingForScan(id, now)) {
+                return true;
+            }
+            arms.cancel(id, now);
+            return false;
+        }
+        if (isAutonomous(id)) {
+            stopAutonomous(id, "aiming", now, false);
+        }
+        if (followers.contains(id)) {
+            cancelFollowerNavigation(id, "aiming", now);
+        }
+        Citizen facing = target.face(citizen);
+        boolean turned = !facing.equals(citizen);
+        if (turned) {
+            index.put(facing);
+            markDirty(facing);
+        }
+        if (turned || arms.changed(id)) {
+            replication.motion(facing, 0f, now);
+        }
+        return true;
     }
 
     private void prepareRecoveryChange(UUID id, long now) {
@@ -3535,6 +3706,7 @@ public final class CitizenService {
         if (closed || id == null || rules == null) {
             return;
         }
+        arms.cancel(id, now);
         CombatVisual visual = combatActions.takeVisual(id);
         Citizen source = index.get(id);
         if (source == null || !replication.active(id) || isClimbing(id)) {
@@ -3628,6 +3800,7 @@ public final class CitizenService {
     }
 
     private void forgetAuxiliary(UUID id) {
+        arms.forget(id);
         watches.remove(id);
         simulatedActivities.remove(id);
         pendingShoves.remove(id);
@@ -3689,6 +3862,7 @@ public final class CitizenService {
     }
 
     private void stopActivityAnimation(UUID id) {
+        arms.cancel(id, nowMillis());
         simulatedActivities.remove(id);
         pendingShoves.remove(id);
         if (id == null) {
@@ -3731,7 +3905,7 @@ public final class CitizenService {
                     removeFollowerNavigation(id, "follow end", now);
                     continue;
                 }
-                if (isClimbing(id) || strikeInProgress(id, now)) {
+                if (isClimbing(id) || strikeInProgress(id, now) || arms.busy(id)) {
                     continue;
                 }
                 Followers.Decision decision = followers.decide(citizen, now,
@@ -3834,6 +4008,7 @@ public final class CitizenService {
     }
 
     private void behaviorForget(UUID id) {
+        relations.forget(id);
         if (behavior == null || id == null) {
             return;
         }

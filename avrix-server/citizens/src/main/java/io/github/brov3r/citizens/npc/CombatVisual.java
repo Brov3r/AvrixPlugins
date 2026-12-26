@@ -12,17 +12,21 @@ import zombie.inventory.types.HandWeapon;
 import zombie.iso.IsoGridSquare;
 import zombie.network.GameServer;
 import zombie.network.PacketTypes;
+import zombie.network.fields.MovingObject;
 import zombie.network.fields.hit.Hit;
 import zombie.network.packets.hit.PlayerHitPacket;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
  * One confirmed strike for the vanilla remote player attack handler.
  */
-record CombatVisual(float x, float y, CombatActions.Strike strike, IsoZombie zombie) {
+record CombatVisual(float x, float y, CombatActions.Strike strike, IsoZombie zombie, boolean floor) {
     private static final Logger LOGGER = LoggerFactory.getLogger(CombatVisual.class);
+
+    CombatVisual(float x, float y, CombatActions.Strike strike, IsoZombie zombie) {
+        this(x, y, strike, zombie, !strike.ranged() && zombie != null && zombie.isOnFloor());
+    }
 
     static int holdMillis(int health, int retreatHealth, int cooldown) {
         return health <= retreatHealth ? 0 : Math.clamp(cooldown, 250, 1_000);
@@ -60,11 +64,11 @@ record CombatVisual(float x, float y, CombatActions.Strike strike, IsoZombie zom
         }
         IsoZombie target = zombie != null && zombie.isAlive() && !zombie.isDead()
                 && zombie.getHitReactionNetworkAI() != null ? zombie : null;
-        PlayerHitPacket packet = packet(actor, weapon, citizen.angle(), target, strike.damage());
+        PlayerHitPacket packet = packet(actor, weapon, citizen.angle(), target, strike.damage(), floor);
         int sent = broadcast(replication, citizen, actor, packet);
         // A standing shove suppresses damage on the owning client. Relay the actual hit
         // first, then play a separate empty shove after the incoming bite animation.
-        if (sent > 0 && target != null && weapon == actor.bareHands) {
+        if (sent > 0 && target != null && weapon == actor.bareHands && !floor) {
             afterUnarmedImpact.run();
         }
         return sent;
@@ -77,13 +81,13 @@ record CombatVisual(float x, float y, CombatActions.Strike strike, IsoZombie zom
             return 0;
         }
         return broadcast(replication, citizen, actor,
-                packet(actor, actor.bareHands, citizen.angle(), null, 0));
+                packet(actor, actor.bareHands, citizen.angle(), null, 0, false));
     }
 
     private static int broadcast(Replication replication, Citizen citizen, IsoPlayer actor,
                                  PlayerHitPacket packet) {
         int sent = 0;
-        for (UdpConnection connection : new ArrayList<>(GameServer.udpEngine.connections)) {
+        for (UdpConnection connection : GameServer.udpEngine.connections.toArray(UdpConnection[]::new)) {
             if (replication.visiblePlayer(actor.getOnlineID(), connection) != actor) {
                 continue;
             }
@@ -98,7 +102,7 @@ record CombatVisual(float x, float y, CombatActions.Strike strike, IsoZombie zom
     }
 
     private static PlayerHitPacket packet(IsoPlayer actor, HandWeapon weapon, float angle,
-                                          IsoZombie target, int damage) {
+                                          IsoZombie target, int damage, boolean floor) {
         // Player and citizen damage is already synchronized separately. A square strike
         // plays the swing without asking any client to damage a second character.
         List<Hit> hits = List.of();
@@ -112,12 +116,25 @@ record CombatVisual(float x, float y, CombatActions.Strike strike, IsoZombie zom
         IsoGridSquare square = actor.getAttackTargetSquare();
         boolean previousShove = actor.isDoShove();
         boolean previousVars = actor.getAttackVars().doShove;
-        boolean shove = target == null && weapon == actor.bareHands;
+        boolean previousFloor = actor.isAimAtFloor();
+        float previousDistance = actor.aimAtFloorTargetDistance();
+        boolean previousFloorVars = actor.getAttackVars().aimAtFloor;
+        boolean previousStomp = actor.isShoveStompAnim();
+        MovingObject previousGround = actor.getAttackVars().targetOnGround;
+        AttackType type = attackType(weapon.isRanged(), weapon == actor.bareHands, floor, target != null);
+        boolean shove = type == AttackType.SHOVE || type == AttackType.STOMP;
         try {
             actor.setDoShove(shove);
             actor.getAttackVars().doShove = shove;
-            actor.setAttackType(shove ? AttackType.SHOVE
-                    : weapon.isRanged() ? AttackType.SHOT : AttackType.MELEE_SWING);
+            actor.setShoveStompAnim(type == AttackType.STOMP);
+            if (floor && target != null) {
+                MovingObject ground = new MovingObject();
+                ground.set(target);
+                actor.getAttackVars().targetOnGround = ground;
+            }
+            actor.setAimAtFloor(floor, floor && target != null ? actor.DistTo(target) : 0f);
+            actor.getAttackVars().aimAtFloor = floor;
+            actor.setAttackType(type);
             if (target == null) {
                 actor.setAttackTargetSquare(actor.getCurrentSquare());
             }
@@ -125,10 +142,24 @@ record CombatVisual(float x, float y, CombatActions.Strike strike, IsoZombie zom
         } finally {
             actor.setDoShove(previousShove);
             actor.getAttackVars().doShove = previousVars;
+            actor.setShoveStompAnim(previousStomp);
+            actor.getAttackVars().targetOnGround = previousGround;
+            actor.setAimAtFloor(previousFloor, previousDistance);
+            actor.getAttackVars().aimAtFloor = previousFloorVars;
             actor.setAttackType(previous);
             actor.setAttackTargetSquare(square);
         }
         return packet;
+    }
+
+    static AttackType attackType(boolean ranged, boolean unarmed, boolean floor, boolean hasTarget) {
+        if (floor) {
+            return unarmed || ranged ? AttackType.STOMP : AttackType.MELEE_TO_FLOOR;
+        }
+        if (unarmed && !hasTarget) {
+            return AttackType.SHOVE;
+        }
+        return ranged ? AttackType.SHOT : AttackType.MELEE_SWING;
     }
 
     static Hit impact(float angle, int damage, float multiplier) {

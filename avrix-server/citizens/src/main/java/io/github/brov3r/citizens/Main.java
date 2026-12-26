@@ -592,6 +592,7 @@ public final class Main implements Plugin {
                             });
                     candidateDialogue = new DialogueService(dialogues, candidate, currentRoot);
                     dialogueHolder[0] = candidateDialogue;
+                    EventManager.register(this, candidate);
                     Scheduler.get().runRepeatingOnTick(this, Duration.ZERO, Duration.ofMillis(50), this::tick);
                     service = candidate;
                     dialogueService = candidateDialogue;

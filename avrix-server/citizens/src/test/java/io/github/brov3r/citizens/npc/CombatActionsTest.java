@@ -231,6 +231,19 @@ class CombatActionsTest {
     }
 
     @Test
+    void counterattackWaitsForBiteRecoveryAndUsesTheLastConfirmedBite() {
+        CombatMemory memory = new CombatMemory();
+        assertTrue(CitizenService.readyToStrike(null, 0L));
+        memory.remember(CombatMemory.Source.ZOMBIE, (short) 42, 1f, 0f, 0, 1_000L, false);
+        assertFalse(CitizenService.readyToStrike(memory, 1_000L));
+        memory.remember(CombatMemory.Source.ZOMBIE, (short) 43, 0f, 1f, 0, 1_600L, false);
+        assertFalse(CitizenService.readyToStrike(memory, 2_799L));
+        assertTrue(CitizenService.readyToStrike(memory, 2_800L));
+        memory.remember(CombatMemory.Source.PLAYER, (short) 11, 0f, 1f, 0, 3_000L, false);
+        assertTrue(CitizenService.readyToStrike(memory, 3_000L));
+    }
+
+    @Test
     void firstCounterShoveWaitsForBiteWithoutOverrunningTheCurrentStrike() {
         CombatMemory memory = new CombatMemory();
         memory.remember(CombatMemory.Source.ZOMBIE, (short) 42, 1f, 0f, 0, 1_000L, false);

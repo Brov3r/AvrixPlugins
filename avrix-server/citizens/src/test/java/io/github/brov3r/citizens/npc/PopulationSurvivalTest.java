@@ -271,6 +271,48 @@ class PopulationSurvivalTest {
         }
     }
 
+    @Test
+    void gearUsesCombatGatesAndOnlyFirearmsGetABackup() throws Exception {
+        ConfigurationNode root = yaml("combat: {enabled: true}");
+        CombatGear gear = CombatGear.load(root);
+        assertEquals(5, gear.deathConditionPercent());
+        assertEquals("Base.Pistol", gear.weapon(29));
+        assertEquals(List.of("Base.Hammer"), CombatGear.backup(gear.weapon(29)));
+        assertEquals("Base.BaseballBat", gear.weapon(30));
+        assertTrue(CombatGear.backup(gear.weapon(30)).isEmpty());
+        root.node("combat", "ranged").raw(false);
+        root.node("combatGear", "firearmPercent").raw(100);
+        root.node("combatGear", "deathConditionPercent").raw(0);
+        assertEquals("Base.Hammer", CombatGear.load(root).weapon(1));
+        assertEquals(0, CombatGear.load(root).deathConditionPercent());
+        root.node("combat", "enabled").raw(false);
+        assertEquals("", CombatGear.load(root).weapon(0));
+    }
+
+    @Test
+    void armedTemporaryDeathDropsOneLoadoutWithoutWritingACitizenRow() throws Exception {
+        ConfigurationNode root = yaml("population: {enabled: true, mortal: true}");
+        UUID id = UUID.randomUUID();
+        Citizen npc = new Citizen(id, "Scout", false, List.of(), "Base.Pistol",
+                5.5f, 6.5f, 0, 0f, Gait.WALK, true, true, 10, List.of("Base.Hammer"));
+        try (SqliteDatabase database = SqliteDatabase.open(directory.resolve("armed.db"))) {
+            CitizenStore store = new CitizenStore(database, "Armed", 1);
+            CitizenService service = new CitizenService(store, await(store.load()), root,
+                    new RoutineRegistry(), citizenId -> false);
+            List<Citizen> dropped = new ArrayList<>();
+            service.setCorpseSink(dropped::add);
+            service.insertTemporaryGroup(List.of(npc), 1_000L);
+            long now = System.nanoTime() / 1_000_000L;
+            service.damage(id, CombatMemory.Source.PLAYER, (short) 7, 5.5f, 6.5f, 0, now, false);
+            assertNull(service.get(id));
+            assertEquals(1, service.pollCorpses(now + 2_000L));
+            assertEquals(0, service.pollCorpses(now + 3_000L));
+            assertEquals(List.of(npc), dropped);
+            service.close();
+            assertTrue(await(store.load()).isEmpty());
+        }
+    }
+
     private static ConfigurationNode yaml(String value) throws Exception {
         return YamlConfigurationLoader.builder().buildAndLoadString(value);
     }

@@ -32,7 +32,7 @@ import java.util.function.Predicate;
  * at most one target in priority order: the latest active confirmed aggressor, a protected leader's
  * attacker, or a zombie inside the active guard area. Every strike is validated for active
  * identity, mortality, floor, range, cooldown and line of sight before a single abstract effect is
- * applied. No animation, event publication, weapon inspection or inventory access happens here.
+ * applied. Autonomous hits require a suitable loadout and a clear line of fire.
  */
 final class CombatActions {
 
@@ -50,6 +50,7 @@ final class CombatActions {
     private final Followers followers;
     private final LeaderDefense leaders;
     private final CitizenHit hit;
+    private final SurvivorArms arms;
     private final CombatEffects effects = new CombatEffects();
     private final Map<UUID, State> states = new HashMap<>();
     private final Set<UUID> inFlight = new HashSet<>();
@@ -84,6 +85,12 @@ final class CombatActions {
      */
     CombatActions(Replication replication, CitizenIndex index, Followers followers,
                   LeaderDefense leaders, CitizenHit hit) {
+        this(replication, index, followers, leaders, hit, new SurvivorArms(replication, index, 2));
+    }
+
+    CombatActions(Replication replication, CitizenIndex index, Followers followers,
+                  LeaderDefense leaders, CitizenHit hit, SurvivorArms arms) {
+        this.arms = arms;
         this.replication = Objects.requireNonNull(replication, "replication");
         this.index = Objects.requireNonNull(index, "index");
         this.followers = Objects.requireNonNull(followers, "followers");
@@ -295,9 +302,9 @@ final class CombatActions {
         }
         Attempt attempt;
         if (target instanceof IsoZombie zombie) {
-            attempt = zombieStrike(npc, rules, zombie, now);
+            attempt = zombieStrike(npc, rules, zombie, now, false);
         } else if (target instanceof IsoPlayer player) {
-            attempt = playerStrike(npc, rules, player, now);
+            attempt = playerStrike(npc, rules, player, now, false);
         } else {
             return false;
         }
@@ -318,7 +325,7 @@ final class CombatActions {
         if (target == null || !baseAllowed(npc, rules, now)) {
             return false;
         }
-        return citizenStrike(npc, rules, target, now) == Attempt.SUCCESS;
+        return citizenStrike(npc, rules, target, now, false) == Attempt.SUCCESS;
     }
 
     /**
@@ -549,19 +556,19 @@ final class CombatActions {
                 if (player == null) {
                     return Attempt.REJECTED;
                 }
-                return playerStrike(npc, rules, player, now);
+                return playerStrike(npc, rules, player, now, true);
             case ZOMBIE:
                 ZombieIdentity zombieIdentity = aggressor.zombie();
                 IsoZombie zombie = zombieIdentity == null ? null : zombieIdentity.resolve();
                 if (zombie == null) {
                     return Attempt.REJECTED;
                 }
-                return zombieStrike(npc, rules, zombie, now);
+                return zombieStrike(npc, rules, zombie, now, true);
             case CITIZEN:
                 if (!rules.allowCitizens()) {
                     return Attempt.REJECTED;
                 }
-                return citizenStrike(npc, rules, aggressor.citizenId(), now);
+                return citizenStrike(npc, rules, aggressor.citizenId(), now, true);
             default:
                 return Attempt.REJECTED;
         }
@@ -601,7 +608,7 @@ final class CombatActions {
         }
         candidates.sort((first, second) -> Double.compare(first.distance(), second.distance()));
         for (ConfirmedZombie candidate : candidates) {
-            Attempt attempt = zombieStrike(npc, rules, candidate.zombie(), now);
+            Attempt attempt = zombieStrike(npc, rules, candidate.zombie(), now, true);
             if (attempt != Attempt.REJECTED) {
                 if (attempt == Attempt.SUCCESS) {
                     LOGGER.debug("Citizen {} ({}) auto-attacked a confirmed zombie defending "
@@ -632,7 +639,7 @@ final class CombatActions {
         if (leaders != null && rules.allowPlayers()) {
             IsoPlayer aggressor = leaders.aggressor(leader, now);
             if (aggressor != null) {
-                Attempt attempt = playerStrike(npc, rules, aggressor, now);
+                Attempt attempt = playerStrike(npc, rules, aggressor, now, true);
                 if (attempt != Attempt.REJECTED) {
                     return attempt;
                 }
@@ -641,13 +648,13 @@ final class CombatActions {
         int scanRadius = Math.min(LocalPerception.MAX_RADIUS, effectiveMaxRange(rules));
         DefenseCandidates candidates = scanDefense(npc, state, now, scanRadius, leader, zone);
         if (candidates.leader != null) {
-            Attempt attempt = zombieStrike(npc, rules, candidates.leader, now);
+            Attempt attempt = zombieStrike(npc, rules, candidates.leader, now, true);
             if (attempt != Attempt.REJECTED) {
                 return attempt;
             }
         }
         if (candidates.guard != null && candidates.guard != candidates.leader) {
-            Attempt attempt = zombieStrike(npc, rules, candidates.guard, now);
+            Attempt attempt = zombieStrike(npc, rules, candidates.guard, now, true);
             if (attempt != Attempt.REJECTED) {
                 return attempt;
             }
@@ -665,7 +672,7 @@ final class CombatActions {
         if (candidates.guard == null) {
             return Attempt.REJECTED;
         }
-        return zombieStrike(npc, rules, candidates.guard, now);
+        return zombieStrike(npc, rules, candidates.guard, now, true);
     }
 
     private GuardZone guardZone(Citizen npc, SurvivalRules.Combat rules, State state) {
@@ -701,8 +708,13 @@ final class CombatActions {
     private DefenseCandidates scanDefense(Citizen npc, State state, long now, int radius,
                                           IsoPlayer leader, GuardZone zone) {
         DefenseCandidates candidates = new DefenseCandidates();
-        if (radius <= 0 || (leader == null && zone == null)
-                || !scanDue(state.scanned, state.lastScanMillis, now)) {
+        if (radius <= 0 || (leader == null && zone == null)) {
+            return candidates;
+        }
+        if (!scanDue(state.scanned, state.lastScanMillis, now)) {
+            if (state.lastScanMillis != now) {
+                state.deferredAt = now;
+            }
             return candidates;
         }
         ServerMap map = ServerMap.instance;
@@ -744,8 +756,23 @@ final class CombatActions {
                 zombie.getX(), zombie.getY(), zone.radius());
     }
 
+    synchronized boolean engage(Citizen npc, SurvivalRules.Combat rules, IsoZombie zombie, long now) {
+        return baseAllowed(npc, rules, now) && !retreats(npc, rules)
+                && zombieStrike(npc, rules, zombie, now, true) == Attempt.SUCCESS;
+    }
+
+    synchronized boolean blocked(UUID id, long now) {
+        State state = states.get(id);
+        return state != null && state.obstructedAt == now;
+    }
+
+    synchronized boolean waitingForScan(UUID id, long now) {
+        State state = states.get(id);
+        return state != null && state.deferredAt == now;
+    }
+
     private Attempt zombieStrike(Citizen npc, SurvivalRules.Combat rules, IsoZombie zombie,
-                                 long now) {
+                                 long now, boolean automatic) {
         if (zombie == null) {
             return Attempt.REJECTED;
         }
@@ -767,12 +794,12 @@ final class CombatActions {
         if (!lineOfSight(npc.x(), npc.y(), npc.z(), x, y, z)) {
             return Attempt.REJECTED;
         }
-        return executeStrike(npc, new CombatVisual(x, y, strike, zombie), rules, now,
+        return executeStrike(npc, new CombatVisual(x, y, strike, zombie), rules, now, automatic, zombie,
                 () -> effects.zombie(zombie, strike.damage(), now));
     }
 
     private Attempt playerStrike(Citizen npc, SurvivalRules.Combat rules, IsoPlayer player,
-                                 long now) {
+                                 long now, boolean automatic) {
         if (player == null || !rules.allowPlayers() || !alivePlayer(player)
                 || Followers.activeConnection(player) == null) {
             return Attempt.REJECTED;
@@ -802,12 +829,12 @@ final class CombatActions {
         if (actor == null) {
             return Attempt.REJECTED;
         }
-        return executeStrike(npc, new CombatVisual(x, y, strike, null), rules, now,
+        return executeStrike(npc, new CombatVisual(x, y, strike, null), rules, now, automatic, player,
                 () -> effects.player(actor, player, strike.damage()));
     }
 
     private Attempt citizenStrike(Citizen npc, SurvivalRules.Combat rules, UUID targetId,
-                                  long now) {
+                                  long now, boolean automatic) {
         if (!rules.allowCitizens() || targetId == null || targetId.equals(npc.id())) {
             return Attempt.REJECTED;
         }
@@ -827,11 +854,12 @@ final class CombatActions {
             return Attempt.REJECTED;
         }
         return executeStrike(npc, new CombatVisual(target.x(), target.y(), strike, null), rules, now,
+                automatic, targetId,
                 () -> hit.apply(npc, target, strike.damage(), now));
     }
 
     private Attempt executeStrike(Citizen npc, CombatVisual visual, SurvivalRules.Combat rules,
-                                  long now, BooleanSupplier callback) {
+                                  long now, boolean automatic, Object target, BooleanSupplier callback) {
         UUID id = npc.id();
         if (inFlight.contains(id)) {
             return Attempt.REJECTED;
@@ -839,6 +867,14 @@ final class CombatActions {
         State existing = states.get(id);
         if (existing != null && onCooldown(existing, rules.cooldownMillis(), now)) {
             return Attempt.REJECTED;
+        }
+        if (visual.strike().ranged() && !FiringLane.clear(npc, visual.x(), visual.y(), target, index)) {
+            state(id).obstructedAt = now;
+            arms.cancel(id, now);
+            return Attempt.REJECTED;
+        }
+        if (automatic && !arms.prepare(npc, visual, target, now)) {
+            return arms.busy(id) ? Attempt.PREPARING : Attempt.REJECTED;
         }
         State state = existing != null ? existing : state(id);
         state.hasStruck = true;
@@ -853,6 +889,13 @@ final class CombatActions {
             succeeded = false;
         } finally {
             inFlight.remove(id);
+        }
+        if (automatic && visual.strike().ranged()) {
+            if (succeeded) {
+                arms.fired(id);
+            } else {
+                arms.cancel(id, now);
+            }
         }
         if (succeeded) {
             if (states.get(id) == state) {
@@ -1009,6 +1052,8 @@ final class CombatActions {
      * Result of one strike attempt.
      */
     private enum Attempt {
+        /** The survivor is aiming or reloading, with no damage or cooldown yet. */
+        PREPARING,
         /**
          * Validation rejected the strike before any effect callback.
          */
@@ -1159,6 +1204,8 @@ final class CombatActions {
     }
 
     private static final class State {
+        private long deferredAt = Long.MIN_VALUE;
+        private long obstructedAt = Long.MIN_VALUE;
         private Aggressor aggressor;
         private PlayerThreat playerThreat;
         private Guard guard;
@@ -1172,6 +1219,7 @@ final class CombatActions {
         private long lastScanMillis;
 
         private void clearTransient() {
+            deferredAt = Long.MIN_VALUE;
             aggressor = null;
             playerThreat = null;
             hasStruck = false;

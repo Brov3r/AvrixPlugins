@@ -7,6 +7,7 @@ import zombie.characters.WornItems.WornItem;
 import zombie.characters.WornItems.WornItems;
 import zombie.inventory.InventoryItem;
 import zombie.inventory.ItemContainer;
+import zombie.inventory.types.HandWeapon;
 import zombie.iso.IsoCell;
 import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoWorld;
@@ -18,8 +19,8 @@ import zombie.randomizedWorld.randomizedBuilding.RandomizedBuildingBase;
 /**
  * Creates persistent vanilla human corpses for citizens removed from the world.
  *
- * <p>Spawn must be called once on the game thread after the citizen store has committed the
- * removal and the live player view is gone. Errors are propagated without retrying.</p>
+ * <p>Spawn is called once on the game thread after the live player view is gone and any
+ * persisted removal has committed. Errors are propagated without retrying.</p>
  */
 public final class CitizenCorpse {
     private static final String BODY_LOCATION_GROUP = "Human";
@@ -39,7 +40,23 @@ public final class CitizenCorpse {
      * @throws IllegalArgumentException if a clothing, hand, or loot item is invalid
      */
     public static void spawn(Citizen citizen) {
+        spawn(citizen, 0);
+    }
+
+    /**
+     * Publishes a corpse with a durability cap applied to its newly created weapons.
+     *
+     * @param citizen deceased citizen with the items to drop
+     * @param weaponPercent maximum condition as a percentage, or zero to keep original condition
+     * @throws NullPointerException if citizen is null
+     * @throws IllegalStateException if the square or world cell is not loaded
+     * @throws IllegalArgumentException if the percentage is outside 0..100 or an item is invalid
+     */
+    public static void spawn(Citizen citizen, int weaponPercent) {
         Objects.requireNonNull(citizen, "citizen");
+        if (weaponPercent < 0 || weaponPercent > 100) {
+            throw new IllegalArgumentException("Invalid weapon condition percentage: " + weaponPercent);
+        }
         IsoGridSquare square = loadedSquare(citizen);
         IsoWorld world = IsoWorld.instance;
         if (world == null) {
@@ -50,6 +67,10 @@ public final class CitizenCorpse {
             throw new IllegalStateException("World cell is not available for citizen corpse: " + citizen.id());
         }
         PlayerView.PreparedItems items = PlayerView.prepareItems(citizen, true);
+        wearWeapon(items.hand(), weaponPercent);
+        for (InventoryItem item : items.loot()) {
+            wearWeapon(item, weaponPercent);
+        }
         SurvivorDesc descriptor = PlayerView.createDescriptor(citizen);
         RandomizedBuildingBase.HumanCorpse source =
                 new RandomizedBuildingBase.HumanCorpse(cell, square.x, square.y, square.z);
@@ -68,6 +89,23 @@ public final class CitizenCorpse {
         body.setCharacterOnlineID((short) -1);
         square.addCorpse(body, true);
         GameServer.sendCorpse(body);
+    }
+
+    private static void wearWeapon(InventoryItem item, int percent) {
+        if (item instanceof HandWeapon weapon && percent > 0) {
+            int current = weapon.getCondition();
+            int capped = cappedCondition(current, weapon.getConditionMax(), percent);
+            if (capped < current) {
+                weapon.setCondition(capped, false);
+            }
+        }
+    }
+
+    static int cappedCondition(int current, int maximum, int percent) {
+        if (current <= 0 || maximum <= 0 || percent == 0) {
+            return current;
+        }
+        return Math.min(current, Math.max(1, (int) ((long) maximum * percent / 100)));
     }
 
     private static IsoGridSquare loadedSquare(Citizen citizen) {
