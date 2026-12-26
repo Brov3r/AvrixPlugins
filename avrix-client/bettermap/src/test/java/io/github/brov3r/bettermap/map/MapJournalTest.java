@@ -84,6 +84,37 @@ class MapJournalTest {
     }
 
     @Test
+    void clearingInkEndsTheActiveStrokeAndKeepsMeasurementsAndTravelHistory() {
+        MapJournal journal = new MapJournal();
+        Point start = new Point(0.0, 0.0);
+        Point end = new Point(3.0, 4.0);
+        journal.sample(start);
+        journal.sample(end);
+        journal.measure(start);
+        journal.measure(end);
+        journal.tool(MapJournal.Tool.DRAW);
+        journal.begin(start);
+        journal.extend(end, 1.0);
+        journal.end();
+        journal.begin(end);
+        MapJournal.State before = journal.state();
+
+        journal.clearStrokes();
+        journal.extend(new Point(8.0, 4.0), 1.0);
+        assertTrue(journal.strokes().isEmpty());
+        assertEquals(2, before.strokes().size());
+        assertEquals(List.of(start, end), journal.ruler());
+        assertEquals(before.trail(), journal.trail());
+        assertEquals(5.0, journal.distance(), 1e-9);
+
+        MapJournal.State cleared = journal.state();
+        journal.clearStrokes();
+        assertSame(cleared, journal.state());
+        journal.begin(start);
+        assertEquals(List.of(List.of(start)), journal.strokes());
+    }
+
+    @Test
     void strokesAndStrokePointsAreBoundedOnOverflow() {
         MapJournal journal = new MapJournal();
         for (int i = 0; i < 130; i++) {

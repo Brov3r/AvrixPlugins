@@ -140,6 +140,24 @@ class MapPanTest {
         assertEquals(y, camera.y(), 0.0);
     }
 
+    @Test
+    void dragRemainsDistinctFromAClickUntilTheNextPress() {
+        MapPan pan = new MapPan();
+        MapCamera camera = new MapCamera(0, 0, 1);
+        pan.add(0, 0);
+        assertFalse(pan.dragged());
+
+        pan.add(12, -5);
+        pan.advance(camera, DT);
+        pan.add(-12, 5);
+        pan.finish(camera);
+
+        assertFalse(pan.hasPending());
+        assertTrue(pan.dragged());
+        pan.reset();
+        assertFalse(pan.dragged());
+    }
+
     private static MapCamera camera(double x, double y, double scale, double angle) {
         MapCamera camera = new MapCamera(x, y, scale);
         camera.setAngle(angle);

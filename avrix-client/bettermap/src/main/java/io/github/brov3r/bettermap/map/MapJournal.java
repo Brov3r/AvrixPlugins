@@ -185,6 +185,17 @@ final class MapJournal {
     }
 
     /**
+     * Erases all freehand strokes, including the active stroke, without changing measurements or history.
+     */
+    void clearStrokes() {
+        end();
+        if (!strokes.isEmpty()) {
+            strokes.clear();
+            cachedState = null;
+        }
+    }
+
+    /**
      * Adds a vertex to the ruler measurement, discarding duplicates and non-finite points.
      *
      * @param point ruler vertex to add

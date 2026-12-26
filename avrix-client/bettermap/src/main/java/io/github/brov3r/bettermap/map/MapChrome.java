@@ -49,7 +49,9 @@ final class MapChrome {
     private static final int TAB_DRAW = 3;
     private static final int TAB_HISTORY = 4;
     private static final int TAB_ROUTE = 5;
-    private static final String[] TABS = {"Legend", "Layers", "Saved pins", "Drawing", "History", "Route"};
+    private static final String[] TABS = {
+            "tab.legend", "tab.layers", "tab.pins", "tab.draw", "tab.history", "tab.route"
+    };
     private static final String[] TAB_ICONS = {"book", "grid", "location", "pencil", "time", "flag"};
     private static final int PINS_VISIBLE = 5;
     private static final int ROUTE_STOPS_VISIBLE = 3;
@@ -276,8 +278,11 @@ final class MapChrome {
         return this.popupOpen;
     }
 
-    boolean closePanel() {
+    boolean closePanel(MapPreview view) {
         boolean open = !collapsed || miniSetupOpen || miniOptions;
+        if (activeTab == TAB_DRAW) {
+            view.finishDrawing();
+        }
         collapsed = true;
         miniSetupOpen = false;
         miniOptions = false;
@@ -323,14 +328,15 @@ final class MapChrome {
         surface(renderer, commands);
         float x = commands.x() + 4f;
         iconButton(renderer, new Rect(x, top + 4f, 38f, 36f), "palette",
-                "Change theme  /  " + themeName(session.theme()), false, session::cycleTheme);
+                tr("map.theme", themeName(session.theme())), false, session::cycleTheme);
         if (miniAllowed) {
-            iconButton(renderer, new Rect(x + 38f, top + 4f, 38f, 36f), "settings", "Minimap settings",
+            iconButton(renderer, new Rect(x + 38f, top + 4f, 38f, 36f), "settings", tr("mini.settings"),
                     miniSetupOpen, () -> {
-                        miniSetupOpen = !miniSetupOpen;
-                        collapsed = true;
+                        boolean showSettings = !miniSetupOpen;
+                        closePanel(view);
+                        miniSetupOpen = showSettings;
                     });
-            iconButton(renderer, new Rect(x + 76f, top + 4f, 38f, 36f), "map", "Switch to minimap",
+            iconButton(renderer, new Rect(x + 76f, top + 4f, 38f, 36f), "map", tr("map.mini"),
                     false, () -> view.show(MapPreview.Mode.MINI));
         } else {
             miniSetupOpen = false;
@@ -360,16 +366,14 @@ final class MapChrome {
         for (int i = 0; i < TABS.length; i++) {
             int tab = i;
             Rect slot = new Rect(left + 4f, railY + 4f + step * i, step, step);
-            iconButton(renderer, slot, TAB_ICONS[i], TABS[i], !collapsed && activeTab == tab, () -> {
-                collapsed = !collapsed && activeTab == tab;
+            iconButton(renderer, slot, TAB_ICONS[i], tr(TABS[i]), !collapsed && activeTab == tab, () -> {
+                boolean hide = !collapsed && activeTab == tab;
+                closePanel(view);
                 activeTab = tab;
+                collapsed = hide;
                 if (!collapsed && tab == TAB_PINS) {
                     session.showLayer(MapSession.Layer.PINS);
-                } else if (!collapsed && tab == TAB_DRAW) {
-                    session.showLayer(MapSession.Layer.DRAWINGS);
                 }
-                miniSetupOpen = false;
-                clearHistoryArmed = false;
             });
         }
         drawRightStack(renderer, session, right, bottom, step);
@@ -396,12 +400,10 @@ final class MapChrome {
         Rect card = new Rect(x, y, width, totalH);
         surface(renderer, card);
         icon(renderer, TAB_ICONS[activeTab], new Rect(x + 8f, y + 6f, 32f, 32f), ACCENT);
-        drawText(renderer, font, TABS[activeTab], x + 44f, y + (44f - lineHeight(font)) / 2f, TEXT);
+        drawText(renderer, font, fit(font, tr(TABS[activeTab]), width - 86f), x + 44f,
+                y + (44f - lineHeight(font)) / 2f, TEXT);
         iconButton(renderer, new Rect(card.right() - 38f, y + 6f, 32f, 32f), "multiplication",
-                "Close panel", false, () -> {
-                    collapsed = true;
-                    clearHistoryArmed = false;
-                });
+                tr("map.closePanel"), false, () -> closePanel(view));
         divider(renderer, x + 12f, y + 43f, width - 24f, 1f);
         if (floors) {
             drawFloorRow(renderer, font, session, x + 12f, y + 52f, width - 24f, 28f);
@@ -467,7 +469,7 @@ final class MapChrome {
                 int rows = pins == 0 ? 2 : Math.min(pins, PINS_VISIBLE);
                 return pinFilterHeight() + rows * PIN_ROW + (pins > PINS_VISIBLE ? PAGER_ROW : 0f);
             case TAB_DRAW:
-                return 24f + 6f + lineH + 6f + 24f + 6f + lineH + 2f + lineH;
+                return 3f * (24f + 6f) + lineH + 2f + lineH;
             case TAB_HISTORY:
                 return lineH + 3f + lineH + 3f + lineH + 8f + 24f + 4f + 24f + 6f + lineH;
             case TAB_ROUTE:
@@ -655,13 +657,22 @@ final class MapChrome {
                     true, () -> session.selectTool(candidate));
         }
         float cursorY = y + rowH + 6f;
-        drawText(renderer, font, "Ruler: " + formatDistance(journal.measured()), x, cursorY, MUTED);
-        cursorY += lineH + 6f;
-        float half = (width - 4f) / 2f;
-        button(renderer, font, new Rect(x, cursorY, half, rowH), "undo", "Undo", STYLE_NORMAL, true,
-                journal::undo);
-        button(renderer, font, new Rect(x + half + 4f, cursorY, half, rowH), "eraser", "Clear ruler",
-                STYLE_NORMAL, true, journal::clearRuler);
+        boolean visible = session.visible(MapSession.Layer.DRAWINGS);
+        boolean hasInk = visible && !journal.strokes().isEmpty();
+        boolean hasRuler = visible && !journal.ruler().isEmpty();
+        String resetLabel = tr("draw.clear");
+        float resetWidth = Math.min(width * 0.45f, textWidth(font, resetLabel) + 42f);
+        String measurement = tr("draw.length", formatDistance(journal.measured()));
+        drawText(renderer, font, fit(font, measurement, width - resetWidth - 4f), x,
+                cursorY + (rowH - lineH) / 2f, MUTED);
+        button(renderer, font, new Rect(x + width - resetWidth, cursorY, resetWidth, rowH), "restore",
+                resetLabel, STYLE_NORMAL, hasRuler, journal::clearRuler);
+        cursorY += rowH + 6f;
+        float undoWidth = (width - 4f) * 0.42f;
+        button(renderer, font, new Rect(x, cursorY, undoWidth, rowH), "undo", tr("draw.undo"),
+                STYLE_NORMAL, tool == MapJournal.Tool.RULER ? hasRuler : hasInk, journal::undo);
+        button(renderer, font, new Rect(x + undoWidth + 4f, cursorY, width - undoWidth - 4f, rowH), "trash",
+                tr("draw.clearStrokes"), STYLE_NORMAL, hasInk, journal::clearStrokes);
         cursorY += rowH + 6f;
         String hint1;
         String hint2;

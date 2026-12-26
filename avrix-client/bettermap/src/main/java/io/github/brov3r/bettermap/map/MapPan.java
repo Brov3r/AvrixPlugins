@@ -8,6 +8,7 @@ final class MapPan {
     private static final double MAX_REMAINDER_PIXELS = 6.0;
     private static final double MIN_REMAINDER_PIXELS = 0.1;
 
+    private boolean dragged;
     private double pendingX;
     private double pendingY;
 
@@ -27,6 +28,7 @@ final class MapPan {
         if (!Double.isFinite(dx) || !Double.isFinite(dy)) {
             return;
         }
+        dragged |= dx != 0.0 || dy != 0.0;
         pendingX += dx;
         pendingY += dy;
     }
@@ -83,11 +85,17 @@ final class MapPan {
     }
 
     /**
-     * Discards the remaining pending pan offset without moving the camera.
+     * Discards the pending pan and clears the drag state for the next press.
      */
     void reset() {
+        dragged = false;
         pendingX = 0.0;
         pendingY = 0.0;
+    }
+
+    // A drag can finish smoothing or return to its origin before the UI dispatches the click.
+    boolean dragged() {
+        return dragged;
     }
 
     /**

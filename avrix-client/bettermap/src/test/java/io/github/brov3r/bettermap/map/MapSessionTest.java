@@ -938,6 +938,28 @@ class MapSessionTest {
     }
 
     @Test
+    void clearingDrawingsPersistsAcrossProfileReloadsAndKeepsPins() {
+        MapSession session = createSession();
+        MiniLayout.State layout = new MiniLayout(false).state();
+        Point origin = new Point(10.0, 10.0);
+        session.addPin("Home", origin);
+        session.selectTool(MapJournal.Tool.DRAW);
+        session.journal().begin(origin);
+        session.journal().extend(new Point(12.0, 10.0), 1.0);
+        session.selectTool(MapJournal.Tool.PAN);
+        MapSession reopened = createSession();
+        reopened.restore(MapProfile.decode(session.profile(layout).encode()));
+        assertEquals(1, reopened.profile(layout).journal().strokes().size());
+
+        reopened.journal().clearStrokes();
+        MapSession next = createSession();
+        next.restore(MapProfile.decode(reopened.profile(layout).encode()));
+        assertTrue(next.journal().strokes().isEmpty());
+        assertEquals(session.pins(), next.pins());
+        assertEquals(MapJournal.Tool.PAN, next.journal().tool());
+    }
+
+    @Test
     void drawingToolsRevealHiddenInkAndHidingTheLayerStopsDrawing() {
         MapSession session = new MapSession(PreviewScene.create());
         session.toggle(MapSession.Layer.DRAWINGS);

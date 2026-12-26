@@ -429,7 +429,7 @@ public final class MapPreview extends Widget {
             suppressedButtons.addAll(downButtons);
             downButtons.clear();
             chrome.dismiss();
-            chrome.closePanel();
+            chrome.closePanel(this);
             chrome.invalidateHits();
             activeMiniHandle = MiniHandle.NONE;
             miniDragging = false;
@@ -820,6 +820,10 @@ public final class MapPreview extends Widget {
     @Override
     protected boolean onPointerPress(float x, float y, MouseButton button, Modifiers modifiers) {
         finishPan();
+        if (button == MouseButton.LEFT) {
+            endStroke();
+            pan.reset();
+        }
         downButtons.add(button);
         suppressedButtons.remove(button);
         activeMiniHandle = MiniHandle.NONE;
@@ -853,7 +857,6 @@ public final class MapPreview extends Widget {
             if (journal.tool() == MapJournal.Tool.DRAW) {
                 MapScene.Point point = worldAt(x, y);
                 if (point != null) {
-                    endStroke();
                     pendingStrokeStart = point;
                     pendingStrokeX = x;
                     pendingStrokeY = y;
@@ -878,12 +881,14 @@ public final class MapPreview extends Widget {
     @Override
     protected boolean onPointerRelease(float x, float y, MouseButton button, Modifiers modifiers) {
         finishPan();
-        if (suppressedButtons.contains(button)) {
+        if (suppressAfterPan(button)) {
             downButtons.remove(button);
             return true;
         }
         downButtons.remove(button);
-        if (strokeActive || pendingStrokeStart != null) {
+        if (button == MouseButton.LEFT && (strokeActive || pendingStrokeStart != null)) {
+            // A stroke released over a toolbar button must not trigger its action.
+            suppressedButtons.add(button);
             endStroke();
             saveProfile();
             updateCursor(x, y);
@@ -966,6 +971,10 @@ public final class MapPreview extends Widget {
         lastDragY = y;
         if (mode == Mode.FULL && button == MouseButton.LEFT
                 && (strokeActive || pendingStrokeStart != null)) {
+            if (session.journal().tool() != MapJournal.Tool.DRAW || editing) {
+                endStroke();
+                return true;
+            }
             if (pendingStrokeStart != null) {
                 float screenDistance = (float) Math.hypot(x - pendingStrokeX, y - pendingStrokeY);
                 if (screenDistance < DRAW_MIN_DISTANCE_PIXELS) {
@@ -1045,7 +1054,7 @@ public final class MapPreview extends Widget {
      */
     @Override
     protected boolean onDragEnd(float x, float y, MouseButton button, Modifiers modifiers) {
-        if (suppressedButtons.contains(button)) {
+        if (suppressAfterPan(button)) {
             return true;
         }
         if (mode == Mode.MINI && activeMiniHandle != MiniHandle.NONE) {
@@ -1062,6 +1071,13 @@ public final class MapPreview extends Widget {
         }
         miniDragging = false;
         return false;
+    }
+
+    private boolean suppressAfterPan(MouseButton button) {
+        if (button == MouseButton.LEFT && pan.dragged()) {
+            suppressedButtons.add(button);
+        }
+        return suppressedButtons.contains(button);
     }
 
     /**
@@ -1263,8 +1279,7 @@ public final class MapPreview extends Widget {
         MapJournal journal = session.journal();
         if (mode == Mode.FULL && key == Key.ESCAPE
                 && journal.tool() != MapJournal.Tool.PAN) {
-            endStroke();
-            journal.tool(MapJournal.Tool.PAN);
+            finishDrawing();
             return true;
         }
         if (key == Key.Z && modifiers != null && modifiers.control()) {
@@ -1282,7 +1297,7 @@ public final class MapPreview extends Widget {
         }
         switch (key) {
             case ESCAPE:
-                if (!chrome.closePanel()) {
+                if (!chrome.closePanel(this)) {
                     show(Mode.CLOSED);
                 }
                 return true;
@@ -1468,6 +1483,11 @@ public final class MapPreview extends Widget {
             default:
                 return tr("preview.action");
         }
+    }
+
+    void finishDrawing() {
+        endStroke();
+        session.selectTool(MapJournal.Tool.PAN);
     }
 
     private void endStroke() {
