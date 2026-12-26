@@ -2,6 +2,7 @@ package io.github.brov3r.bettermap;
 
 import com.avrix.api.database.Databases;
 import com.avrix.api.events.EventManager;
+import com.avrix.api.localization.PluginTranslations;
 import com.avrix.api.lua.LuaExposer;
 import com.avrix.api.lua.LuaRegistration;
 import com.avrix.api.lua.script.LuaScriptLoader;
@@ -40,6 +41,7 @@ public final class Main implements Plugin {
     @Override
     public void onInitialize(PluginData data) {
         owner = data;
+        PluginTranslations.load(data);
         worldMaps = new WorldMaps(data);
         EventManager.register(data, worldMaps);
         installLuaReplacement(data);

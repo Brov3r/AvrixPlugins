@@ -82,7 +82,7 @@ final class MapHud {
             return;
         }
         double meters = Math.hypot(target.x() - active.anchorX(), target.y() - active.anchorY());
-        String text = HudProjection.Geometry.formatDistance(meters);
+        String text = HudProjection.Geometry.formatDistance(meters, MapLocale.tr("unit.m"), MapLocale.tr("unit.km"));
         float margin = Math.min(HudProjection.Geometry.EDGE_MARGIN, Math.min(width, height) * 0.25f);
         float maxTextWidth = width - 2.0f * margin - 2.0f * HudProjection.Geometry.LABEL_PADDING;
         if (!Float.isFinite(maxTextWidth) || maxTextWidth <= 0.0f) {

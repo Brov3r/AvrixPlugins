@@ -1,5 +1,7 @@
 package io.github.brov3r.bettermap.map;
 
+import static io.github.brov3r.bettermap.map.MapLocale.tr;
+
 import com.avrix.api.ui.AvrixUi;
 import com.lixui.geometry.Point;
 import com.lixui.geometry.Rect;
@@ -119,7 +121,7 @@ public final class MapPreview extends Widget {
     public MapPreview(boolean autoOpen) {
         this.owner = null;
         this.scene = PreviewScene.create();
-        this.session = new MapSession(scene, new PreviewDiscovery());
+        this.session = new MapSession(scene, new PreviewDiscovery(), MapLocale::tr);
         this.painter = new MapPainter(scene, art);
         this.chrome = new MapChrome(art);
         this.miniLayout = new MiniLayout(true);
@@ -148,7 +150,7 @@ public final class MapPreview extends Widget {
     MapPreview(WorldMaps owner, MapScene scene, WorldFog fog, List<MapScene.Person> people) {
         this.owner = owner;
         this.scene = scene;
-        this.session = new MapSession(sessionSeedScene(scene, people), null);
+        this.session = new MapSession(sessionSeedScene(scene, people), null, MapLocale::tr);
         this.painter = new MapPainter(scene, art);
         this.chrome = new MapChrome(art);
         this.miniLayout = new MiniLayout(false);
@@ -277,10 +279,10 @@ public final class MapPreview extends Widget {
         boolean appended = session.appendStop(point);
         if (appended) {
             select(point);
-            message = "Stop added to route.";
+            message = tr("notice.stop");
             guide = null;
         } else {
-            message = "Stop could not be added.";
+            message = tr("notice.stopFailed");
         }
     }
 
@@ -625,7 +627,7 @@ public final class MapPreview extends Widget {
             return;
         }
         if (!session.navigate(target)) {
-            message = "No route to destination.";
+            message = tr("notice.noRoute");
             return;
         }
         message = "";
@@ -1400,10 +1402,10 @@ public final class MapPreview extends Widget {
 
     private void savePin(String name, MapScene.Point location) {
         if (session.addPin(name, location) == null) {
-            message = "Pin limit reached.";
+            message = tr("notice.limit");
         } else {
             select(location);
-            message = "Pin added.";
+            message = tr("notice.pin");
             saveProfile();
         }
     }
@@ -1433,27 +1435,27 @@ public final class MapPreview extends Widget {
 
     private static String previewActionMessage(MapContext.Action action) {
         if (action == null) {
-            return "Preview: simulated action.";
+            return tr("preview.action");
         }
         switch (action) {
             case PING_FACTION:
-                return "Preview: faction ping shown.";
+                return tr("preview.factionPing");
             case PING_HOUSE:
-                return "Preview: house ping shown.";
+                return tr("preview.housePing");
             case SHARE_FACTION:
-                return "Preview: faction share simulated.";
+                return tr("preview.factionShare");
             case SHARE_HOUSE:
-                return "Preview: house share simulated.";
+                return tr("preview.houseShare");
             case TELEPORT:
-                return "Preview: teleport simulated.";
+                return tr("preview.teleport");
             case TO_PLAYER:
-                return "Preview: move to player simulated.";
+                return tr("preview.toPlayer");
             case BRING:
-                return "Preview: bring simulated.";
+                return tr("preview.bring");
             case ZONES:
-                return "Preview: zones are preview only.";
+                return tr("preview.zones");
             default:
-                return "Preview: simulated action.";
+                return tr("preview.action");
         }
     }
 

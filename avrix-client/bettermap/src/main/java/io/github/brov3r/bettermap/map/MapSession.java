@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -40,6 +41,7 @@ final class MapSession {
     private static final int MAX_FLOOR = 31;
     private static final Pattern MAP_COORDINATES = Pattern.compile("(?i)x\\s+([^,\\s]+),?\\s+y\\s+(\\S+)");
 
+    private final Function<String, String> labels;
     private MapScene scene;
     private final PreviewDiscovery discovery;
     private final MapJournal journal = new MapJournal();
@@ -186,6 +188,11 @@ final class MapSession {
      * @throws IllegalStateException if the scene has no local player
      */
     MapSession(MapScene scene, PreviewDiscovery discovery) {
+        this(scene, discovery, null);
+    }
+
+    MapSession(MapScene scene, PreviewDiscovery discovery, Function<String, String> labels) {
+        this.labels = labels;
         this.scene = scene;
         this.discovery = discovery;
         this.player = requireLocalPlayer(scene);
@@ -258,7 +265,8 @@ final class MapSession {
             for (int index = keepFrom; index < active.size(); index++) {
                 updated.add(active.get(index));
             }
-            updated.add(new MapPing("You", action.point(), now + MapPing.LIFETIME_NANOS));
+            String author = labels == null ? "You" : labels.apply("preview.you");
+            updated.add(new MapPing(author, action.point(), now + MapPing.LIFETIME_NANOS));
             context = new MapContext(context.details(), context.notes(), List.copyOf(updated),
                     context.permissions(), context.factionPing(), context.housePing(),
                     context.factionNotes(), context.houseNotes(), context.people());
@@ -1254,12 +1262,20 @@ final class MapSession {
         return Math.hypot(first.x() - second.x(), first.y() - second.y());
     }
 
+    String pinLabel(Pin pin) {
+        if (labels != null && isAutomatic(pin.category())) {
+            return labels.apply(pin.category() == Category.DEATH ? "pin.deathLabel" : "pin.parkingLabel");
+        }
+        return pin.name() == null ? "" : pin.name();
+    }
+
     private String nextPinName() {
         int index = 1;
-        while (pinNameExists("Pin " + index)) {
+        String prefix = (labels == null ? "Pin" : labels.apply("pin.defaultName")) + " ";
+        while (pinNameExists(prefix + index)) {
             index++;
         }
-        return "Pin " + index;
+        return prefix + index;
     }
 
     private boolean pinNameExists(String name) {
@@ -1320,7 +1336,7 @@ final class MapSession {
             }
         }
         for (Pin pin : pins) {
-            if (pin.name() != null && pin.name().equalsIgnoreCase(query)) {
+            if (pinLabel(pin).equalsIgnoreCase(query) || query.equalsIgnoreCase(pin.name())) {
                 return pin.point();
             }
         }
@@ -1346,7 +1362,7 @@ final class MapSession {
             }
         }
         for (Pin pin : pins) {
-            if (containsIgnoreCase(pin.name(), lower)) {
+            if (containsIgnoreCase(pinLabel(pin), lower) || containsIgnoreCase(pin.name(), lower)) {
                 return pin.point();
             }
         }

@@ -1,5 +1,7 @@
 package io.github.brov3r.bettermap.map;
 
+import static io.github.brov3r.bettermap.map.MapLocale.tr;
+
 import com.lixui.geometry.Point;
 import com.lixui.geometry.Rect;
 import com.lixui.geometry.Transform;
@@ -288,7 +290,7 @@ final class MapChrome {
             return;
         }
         Rect viewport = view.localBounds();
-        String label = "BetterMap  /  Preview";
+        String label = tr("preview.open");
         float width = Math.max(120f, textWidth(font, label) + 48f);
         float height = 28f;
         float x = viewport.right() - MARGIN - width;
@@ -334,7 +336,7 @@ final class MapChrome {
             miniSetupOpen = false;
         }
         divider(renderer, right - 44f, top + 11f, 1f, 22f);
-        iconButton(renderer, new Rect(right - 40f, top + 4f, 36f, 36f), "multiplication", "Close map  [Esc]",
+        iconButton(renderer, new Rect(right - 40f, top + 4f, 36f, 36f), "multiplication", tr("map.close"),
                 false, () -> view.show(MapPreview.Mode.CLOSED));
 
         float searchW = Math.min(drawerX - left + drawerW, commands.x() - left - 12f);
@@ -345,7 +347,7 @@ final class MapChrome {
         }
         icon(renderer, "search", new Rect(left + 4f, top + 4f, 36f, 36f), ACCENT);
         if (searchW > 115f) {
-            String prompt = fit(font, "Search places, pins or coordinates", searchW - 84f);
+            String prompt = fit(font, tr("map.search"), searchW - 84f);
             drawText(renderer, font, prompt, left + 42f, middle(search, font), TEXT);
             Rect key = new Rect(search.right() - 33f, top + 10f, 23f, 24f);
             renderer.roundedRect(key, 5f, BUTTON);
@@ -422,13 +424,13 @@ final class MapChrome {
 
     private void drawFloorRow(RenderManager renderer, Font font, MapSession session, float x, float y,
                               float width, float height) {
-        iconButton(renderer, new Rect(x, y, height, height), "arrow-down", "Floor down",
+        iconButton(renderer, new Rect(x, y, height, height), "arrow-down", tr("floor.down"),
                 false, () -> session.shiftFloor(-1));
         centered(renderer, font, new Rect(x + height, y, width - 2f * height - 90f, height),
-                "Floor " + session.floor(), TEXT);
+                tr("floor.level", session.floor()), TEXT);
         iconButton(renderer, new Rect(x + width - 90f - height, y, height, height), "arrow-up",
-                "Floor up", false, () -> session.shiftFloor(1));
-        button(renderer, font, new Rect(x + width - 84f, y, 84f, height), "target", "Auto",
+                tr("floor.up"), false, () -> session.shiftFloor(1));
+        button(renderer, font, new Rect(x + width - 84f, y, 84f, height), "target", tr("floor.auto"),
                 session.automaticFloor() ? STYLE_ACCENT : STYLE_NORMAL, true, session::followFloor);
     }
 
@@ -436,8 +438,8 @@ final class MapChrome {
                                  float width) {
         boolean townRead = session.mapRead(false);
         boolean stashRead = session.mapRead(true);
-        String townLabel = townRead ? "Town map: known" : "Read town map";
-        String stashLabel = stashRead ? "Stash map: known" : "Read stash map";
+        String townLabel = townRead ? tr("preview.townKnown") : tr("preview.town");
+        String stashLabel = stashRead ? tr("preview.stashKnown") : tr("preview.stash");
         float buttonH = 24f;
         float gap = 4f;
         button(renderer, font, new Rect(x, y, width, buttonH), "town", townLabel,
@@ -496,14 +498,14 @@ final class MapChrome {
                 renderer.fillRect(swatch, Paint.solid(fill));
             }
             renderer.strokeRect(swatch, 1f, Paint.solid(BORDER));
-            drawText(renderer, font, kindName(kind), rowX + 18f,
+            drawText(renderer, font, fit(font, kindName(kind), width / 2f - 22f), rowX + 18f,
                     rowY + (LEGEND_ROW - lineH) / 2f, TEXT);
         }
         float knownY = y + ((kinds.length + 1) / 2) * LEGEND_ROW;
         Rect knownSwatch = new Rect(x, knownY + (LEGEND_ROW - 11f) / 2f, 11f, 11f);
         renderer.fillRect(knownSwatch, Paint.solid(KNOWN_SWATCH));
         renderer.strokeRect(knownSwatch, 1f, Paint.solid(BORDER));
-        drawText(renderer, font, "Known, not visited", x + 18f,
+        drawText(renderer, font, tr("legend.known"), x + 18f,
                 knownY + (LEGEND_ROW - lineH) / 2f, MUTED);
     }
 
@@ -548,7 +550,7 @@ final class MapChrome {
             int row = i / filterCols;
             Rect rect = new Rect(x + col * (colW + PIN_FILTER_GAP),
                     y + row * (PIN_FILTER_ROW + PIN_FILTER_GAP), colW, PIN_FILTER_ROW);
-            String label = category == null ? "All" : categoryName(category);
+            String label = category == null ? tr("pin.all") : categoryName(category);
             boolean selected = category == session.pinFilter();
             int style = selected ? STYLE_ACCENT : STYLE_NORMAL;
             button(renderer, font, rect, categoryIcon(category), label, style, true, () -> {
@@ -560,9 +562,9 @@ final class MapChrome {
 
         float lineH = lineHeight(font);
         if (pins.isEmpty()) {
-            String empty = session.pins().isEmpty() ? "No pins yet" : "No pins in category";
-            drawText(renderer, font, empty, x, listY + (PIN_ROW - lineH) / 2f, MUTED);
-            drawText(renderer, font, fit(font, "Right-click the map to add one", width), x,
+            String empty = session.pins().isEmpty() ? tr("pin.empty") : tr("pin.noCategory");
+            drawText(renderer, font, fit(font, empty, width), x, listY + (PIN_ROW - lineH) / 2f, MUTED);
+            drawText(renderer, font, fit(font, tr("pin.hint"), width), x,
                     listY + PIN_ROW + (PIN_ROW - lineH) / 2f, DIM);
             return;
         }
@@ -597,14 +599,14 @@ final class MapChrome {
             Rect categoryRect = new Rect(x, rowY + (PIN_ROW - 2f - 18f) / 2f, categoryW, 18f);
             categoryButton(renderer, categoryRect, pin, session);
             boolean selected = point != null && point.equals(target);
-            String name = pin.name() == null ? "" : pin.name();
+            String name = session.pinLabel(pin);
             float nameX = x + categoryW + 4f;
             float nameW = width - categoryW - 4f - removeW - 4f;
             String fitted = fit(font, name, nameW);
             drawText(renderer, font, fitted, nameX, rowY + (PIN_ROW - 2f - lineH) / 2f,
                     selected ? ACCENT : TEXT);
             Rect remove = new Rect(x + width - removeW, rowY + 1f, removeW, PIN_ROW - 4f);
-            iconButton(renderer, remove, "trash", "Remove pin", false, () -> session.removePin(pin));
+            iconButton(renderer, remove, "trash", tr("pin.remove"), false, () -> session.removePin(pin));
         }
 
         if (pages == 1) {
@@ -614,10 +616,10 @@ final class MapChrome {
         float pagerH = PAGER_ROW - 4f;
         boolean canPrev = pinsPage > 0;
         boolean canNext = pinsPage < pages - 1;
-        button(renderer, font, new Rect(x, pagerY, 26f, pagerH), "arrow-left", "Previous", STYLE_NORMAL, canPrev,
-                () -> pinsPage = Math.max(0, pinsPage - 1));
-        button(renderer, font, new Rect(x + width - 26f, pagerY, 26f, pagerH), "arrow-right", "Next", STYLE_NORMAL,
-                canNext, () -> pinsPage = Math.min(pages - 1, pinsPage + 1));
+        button(renderer, font, new Rect(x, pagerY, 26f, pagerH), "arrow-left", tr("page.previous"),
+                STYLE_NORMAL, canPrev, () -> pinsPage = Math.max(0, pinsPage - 1));
+        button(renderer, font, new Rect(x + width - 26f, pagerY, 26f, pagerH), "arrow-right", tr("page.next"),
+                STYLE_NORMAL, canNext, () -> pinsPage = Math.min(pages - 1, pinsPage + 1));
         String pageText = (pinsPage + 1) + " / " + pages;
         float pageW = textWidth(font, pageText);
         drawText(renderer, font, pageText, x + (width - pageW) / 2f,
@@ -628,7 +630,7 @@ final class MapChrome {
                                 MapSession session) {
         MapSession.Category category = pin.category();
         icon(renderer, categoryIcon(category), rect, MapExtras.color(category));
-        hint(rect, manualCategory(category) ? "Change category" : categoryName(category));
+        hint(rect, manualCategory(category) ? tr("pin.category") : categoryName(category));
         if (manualCategory(category)) {
             addHot(rect, () -> session.cycleCategory(pin));
         }
@@ -643,7 +645,7 @@ final class MapChrome {
         float gap = 3f;
         float third = (width - 2f * gap) / 3f;
         MapJournal.Tool[] tools = {MapJournal.Tool.PAN, MapJournal.Tool.DRAW, MapJournal.Tool.RULER};
-        String[] labels = {"Pan", "Draw", "Ruler"};
+        String[] labels = {tr("draw.pan"), tr("draw.draw"), tr("draw.ruler")};
         String[] icons = {"cursor-move", "pencil", "ruler"};
         for (int i = 0; i < tools.length; i++) {
             MapJournal.Tool candidate = tools[i];
@@ -664,14 +666,14 @@ final class MapChrome {
         String hint1;
         String hint2;
         if (tool == MapJournal.Tool.DRAW) {
-            hint1 = "Hold LMB on map to draw";
-            hint2 = "Undo removes last stroke";
+            hint1 = tr("draw.hold");
+            hint2 = tr("draw.undoHint");
         } else if (tool == MapJournal.Tool.RULER) {
-            hint1 = "Click to add measure points";
-            hint2 = "Clear ruler resets length";
+            hint1 = tr("draw.click");
+            hint2 = tr("draw.clearHint");
         } else {
-            hint1 = "Drag on map to pan view";
-            hint2 = "Draw: sketch, Ruler: measure";
+            hint1 = tr("draw.drag");
+            hint2 = tr("draw.tools");
         }
         drawText(renderer, font, fit(font, hint1, width), x, cursorY, MUTED);
         cursorY += lineH + 2f;
@@ -690,22 +692,22 @@ final class MapChrome {
         float gap = 4f;
         float half = (width - gap) / 2f;
         float cursorY = y;
-        drawText(renderer, font, "Distance: " + formatDistance(journal.distance()), x, cursorY, TEXT);
+        drawText(renderer, font, tr("history.distance", formatDistance(journal.distance())), x, cursorY, TEXT);
         cursorY += lineH + 3f;
-        drawText(renderer, font, "Trail: " + trailCount + " points", x, cursorY, TEXT);
+        drawText(renderer, font, tr("history.points", trailCount), x, cursorY, TEXT);
         cursorY += lineH + 3f;
-        drawText(renderer, font, "Heat cells: " + heatCount, x, cursorY, TEXT);
+        drawText(renderer, font, tr("history.cells", heatCount), x, cursorY, TEXT);
         cursorY += lineH + 8f;
-        button(renderer, font, new Rect(x, cursorY, half, rowH), "fire", "Heat",
+        button(renderer, font, new Rect(x, cursorY, half, rowH), "fire", tr("history.heat"),
                 journal.heat() ? STYLE_ACCENT : STYLE_NORMAL, true, journal::toggleHeat);
-        button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH), "target", "Tracking",
+        button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH), "target", tr("history.tracking"),
                 journal.tracking() ? STYLE_ACCENT : STYLE_NORMAL, true, journal::toggleTracking);
         cursorY += rowH + gap;
-        button(renderer, font, new Rect(x, cursorY, half, rowH), "branch", "Trail",
+        button(renderer, font, new Rect(x, cursorY, half, rowH), "branch", tr("history.trail"),
                 session.visible(MapSession.Layer.TRAIL) ? STYLE_ACCENT : STYLE_NORMAL, true,
                 () -> session.toggle(MapSession.Layer.TRAIL));
         button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH),
-                "trash", clearHistoryArmed ? "Confirm?" : "Clear history",
+                "trash", clearHistoryArmed ? tr("history.confirm") : tr("history.clear"),
                 clearHistoryArmed ? STYLE_ACCENT : STYLE_NORMAL, true, () -> {
                     if (!clearHistoryArmed) {
                         clearHistoryArmed = true;
@@ -716,8 +718,8 @@ final class MapChrome {
                 });
         cursorY += rowH + 6f;
         String hint = clearHistoryArmed
-                ? "Click again to confirm clear"
-                : "Resets trail and distance";
+                ? tr("history.again")
+                : tr("history.reset");
         drawText(renderer, font, fit(font, hint, width), x, cursorY,
                 clearHistoryArmed ? ACCENT : MUTED);
     }
@@ -736,20 +738,20 @@ final class MapChrome {
         float half = (width - gap) / 2f;
         float cursorY = y;
         if (hasRoute) {
-            drawText(renderer, font, "Total: " + formatDistance(session.routeDistance()), x,
+            drawText(renderer, font, tr("route.total", formatDistance(session.routeDistance())), x,
                     cursorY, TEXT);
         } else {
-            drawText(renderer, font, "No active route", x, cursorY, MUTED);
+            drawText(renderer, font, tr("route.empty"), x, cursorY, MUTED);
         }
         cursorY += lineH + 3f;
         if (hasRoute) {
-            drawText(renderer, font, "Remaining: " + formatDistance(session.remaining()), x,
+            drawText(renderer, font, tr("route.remaining", formatDistance(session.remaining())), x,
                     cursorY, TEXT);
         } else {
-            drawText(renderer, font, fit(font, "Use Navigate to start", width), x, cursorY, DIM);
+            drawText(renderer, font, fit(font, tr("route.start"), width), x, cursorY, DIM);
         }
         cursorY += lineH + 6f;
-        String stopsLabel = "Stops: " + stops.size();
+        String stopsLabel = tr("route.stops", stops.size());
         int pages = Math.max(1, (stops.size() + ROUTE_STOPS_VISIBLE - 1) / ROUTE_STOPS_VISIBLE);
         if (routeStopsPage < 0) {
             routeStopsPage = 0;
@@ -767,12 +769,12 @@ final class MapChrome {
             float pageW = textWidth(font, pageText);
             float pageX = nextX - 4f - pageW;
             float prevX = pageX - 4f - arrowW;
-            button(renderer, font, new Rect(prevX, pagerY, arrowW, pagerH), "arrow-left", "Previous", STYLE_NORMAL,
-                    routeStopsPage > 0,
+            button(renderer, font, new Rect(prevX, pagerY, arrowW, pagerH), "arrow-left", tr("page.previous"),
+                    STYLE_NORMAL, routeStopsPage > 0,
                     () -> routeStopsPage = Math.max(0, routeStopsPage - 1));
             drawText(renderer, font, pageText, pageX, cursorY, MUTED);
-            button(renderer, font, new Rect(nextX, pagerY, arrowW, pagerH), "arrow-right", "Next", STYLE_NORMAL,
-                    routeStopsPage < pages - 1,
+            button(renderer, font, new Rect(nextX, pagerY, arrowW, pagerH), "arrow-right", tr("page.next"),
+                    STYLE_NORMAL, routeStopsPage < pages - 1,
                     () -> routeStopsPage = Math.min(pages - 1, routeStopsPage + 1));
         }
         cursorY += lineH + 4f;
@@ -789,11 +791,11 @@ final class MapChrome {
                             rowY + (ROUTE_STOP_ROW - 2f - lineH) / 2f, TEXT);
                     Rect guide = new Rect(x + width - guideButtonW, rowY, guideButtonW,
                             ROUTE_STOP_ROW - 2f);
-                    button(renderer, font, guide, "compass", "Guide", STYLE_NORMAL, true,
+                    button(renderer, font, guide, "compass", tr("route.guide"), STYLE_NORMAL, true,
                             () -> view.guide(stop));
                 }
             } else if (slot == 0 && stops.isEmpty()) {
-                drawText(renderer, font, "No stops", x, rowY + (ROUTE_STOP_ROW - 2f - lineH) / 2f,
+                drawText(renderer, font, tr("route.noStops"), x, rowY + (ROUTE_STOP_ROW - 2f - lineH) / 2f,
                         DIM);
             }
         }
@@ -804,12 +806,12 @@ final class MapChrome {
             guidePoint = stops.get(0);
         }
         MapScene.Point goal = guidePoint;
-        button(renderer, font, new Rect(x, cursorY, half, rowH), "compass", "Guide target", STYLE_NORMAL,
+        button(renderer, font, new Rect(x, cursorY, half, rowH), "compass", tr("route.guideTarget"), STYLE_NORMAL,
                 goal != null, () -> view.guide(goal));
-        button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH), "invisible", "Clear guide",
+        button(renderer, font, new Rect(x + half + gap, cursorY, half, rowH), "invisible", tr("route.clearGuide"),
                 STYLE_NORMAL, true, () -> view.guide(null));
         cursorY += rowH + gap;
-        button(renderer, font, new Rect(x, cursorY, width, rowH), "trash", "Clear route", STYLE_NORMAL,
+        button(renderer, font, new Rect(x, cursorY, width, rowH), "trash", tr("route.clear"), STYLE_NORMAL,
                 hasRoute || !stops.isEmpty(), () -> {
                     routeStopsPage = 0;
                     view.clearRoute();
@@ -828,21 +830,21 @@ final class MapChrome {
         }
         Transform rotation = Transform.rotation((float) (camera.angle() - Math.PI / 4.0)).around(north.center());
         renderer.withTransform(rotation, () -> icon(renderer, "compass", north, ACCENT));
-        hint(north, "North up  /  " + Math.round(Math.toDegrees(camera.angle())) + "°");
+        hint(north, tr("map.north", Math.round(Math.toDegrees(camera.angle()))));
         addHot(north, () -> camera.setAngle(0.0));
-        iconButton(renderer, new Rect(x, y + step, step, step), "rotate-left", "Rotate left  [Q]",
+        iconButton(renderer, new Rect(x, y + step, step, step), "rotate-left", tr("map.left"),
                 false, () -> camera.rotateAt(0.0, 0.0, -ROTATE_STEP));
-        iconButton(renderer, new Rect(x, y + step * 2f, step, step), "rotate-right", "Rotate right  [E]",
+        iconButton(renderer, new Rect(x, y + step * 2f, step, step), "rotate-right", tr("map.right"),
                 false, () -> camera.rotateAt(0.0, 0.0, ROTATE_STEP));
         y += step * 3f + 7f;
         divider(renderer, x + 5f, y - 4f, step - 10f, 1f);
-        iconButton(renderer, new Rect(x, y, step, step), "target", "Center on player  [C]",
+        iconButton(renderer, new Rect(x, y, step, step), "target", tr("map.player"),
                 false, () -> session.recenter(false));
         y += step + 7f;
         divider(renderer, x + 5f, y - 4f, step - 10f, 1f);
-        iconButton(renderer, new Rect(x, y, step, step), "plus", "Zoom in",
+        iconButton(renderer, new Rect(x, y, step, step), "plus", tr("map.zoomIn"),
                 false, () -> camera.zoomAt(0.0, 0.0, ZOOM_IN));
-        iconButton(renderer, new Rect(x, y + step, step, step), "minus", "Zoom out",
+        iconButton(renderer, new Rect(x, y + step, step, step), "minus", tr("map.zoomOut"),
                 false, () -> camera.zoomAt(0.0, 0.0, ZOOM_OUT));
     }
 
@@ -855,26 +857,26 @@ final class MapChrome {
         float y = anchor.bottom() + 10f;
         Rect box = new Rect(x, y, width, 204f);
         surface(renderer, box);
-        drawText(renderer, font, "Minimap settings", x + 14f, y + 22f - lineHeight(font) / 2f, TEXT);
+        drawText(renderer, font, tr("mini.settings"), x + 14f, y + 22f - lineHeight(font) / 2f, TEXT);
         iconButton(renderer, new Rect(box.right() - 38f, y + 6f, 32f, 32f), "multiplication",
-                "Close settings", false, () -> miniSetupOpen = false);
+                tr("mini.close"), false, () -> miniSetupOpen = false);
         float half = (width - 30f) / 2f;
         x += 12f;
         y += 46f;
         float right = x + half + 6f;
-        button(renderer, font, new Rect(x, y, half, 32f), "target", "Follow",
+        button(renderer, font, new Rect(x, y, half, 32f), "target", tr("mini.follow"),
                 state.follow() ? STYLE_ACCENT : STYLE_NORMAL, true, layout::toggleFollow);
-        button(renderer, font, new Rect(right, y, half, 32f), "compass", "Heading up",
+        button(renderer, font, new Rect(right, y, half, 32f), "compass", tr("mini.heading"),
                 state.rotate() ? STYLE_ACCENT : STYLE_NORMAL, true, layout::toggleRotate);
         y += 38f;
-        button(renderer, font, new Rect(x, y, half, 32f), "zoom-in", "Auto zoom",
+        button(renderer, font, new Rect(x, y, half, 32f), "zoom-in", tr("mini.zoom"),
                 state.autoZoom() ? STYLE_ACCENT : STYLE_NORMAL, true, layout::toggleAutoZoom);
         button(renderer, font, new Rect(right, y, half, 32f), state.round() ? "circle" : "square",
-                state.round() ? "Round" : "Square", STYLE_NORMAL, true, layout::toggleRound);
+                state.round() ? tr("mini.round") : tr("mini.square"), STYLE_NORMAL, true, layout::toggleRound);
         y += 38f;
-        button(renderer, font, new Rect(x, y, width - 24f, 32f), "restore", "Reset minimap",
+        button(renderer, font, new Rect(x, y, width - 24f, 32f), "restore", tr("mini.reset"),
                 STYLE_NORMAL, true, layout::reset);
-        drawText(renderer, font, "Drag the corners to move or resize.", x, y + 44f, MUTED);
+        drawText(renderer, font, fit(font, tr("mini.drag"), width - 24f), x, y + 44f, MUTED);
     }
 
     private void drawSelection(RenderManager renderer, Font font, MapPreview view, MapSession session,
@@ -924,21 +926,21 @@ final class MapChrome {
         float y = viewport.bottom() - MARGIN - 38f;
         float right = viewport.right() - MARGIN - 62f;
         if (!session.route().isEmpty()) {
-            String distance = formatDistance(session.remaining()) + " left";
+            String distance = tr("route.left", formatDistance(session.remaining()));
             float width = textWidth(font, distance) + 86f;
             Rect route = new Rect(right - width, y, width, 38f);
             surface(renderer, route);
             icon(renderer, "flag", new Rect(route.x() + 5f, y + 3f, 32f, 32f), ACCENT);
             drawText(renderer, font, distance, route.x() + 40f, middle(route, font), TEXT);
             iconButton(renderer, new Rect(right - 35f, y + 3f, 32f, 32f), "multiplication",
-                    "Clear route", false, view::clearRoute);
+                    tr("route.clear"), false, view::clearRoute);
             right = route.x() - 10f;
         }
         MapJournal.Tool tool = session.journal().tool();
         String message = view.message();
         if (message.isBlank() && tool != MapJournal.Tool.PAN) {
-            message = tool == MapJournal.Tool.DRAW ? "Drawing   /   Esc to finish"
-                    : "Ruler   /   " + formatDistance(session.journal().measured()) + "   /   Esc to finish";
+            message = tool == MapJournal.Tool.DRAW ? tr("draw.finish")
+                    : tr("draw.finishRuler", formatDistance(session.journal().measured()));
         }
         if (!message.isBlank()) {
             String fitted = fit(font, message, right - left - 28f);
@@ -957,14 +959,15 @@ final class MapChrome {
         surface(renderer, status);
         drawText(renderer, font, coords, left + 14f, middle(status, font), TEXT);
         if (hovered(status)) {
-            hint(status, String.format(Locale.ROOT, "Zoom %.2fx", camera.scale()));
+            hint(status, tr("map.zoom", String.format(Locale.ROOT, "%.2f", camera.scale())));
         }
         if (scaleVisible) {
             divider(renderer, left + coordW, y + 8f, 1f, 22f);
             double distance = camera.scaleBarDistance();
             float length = (float) (distance * camera.scale());
             float center = status.right() - 53f;
-            String label = distance >= 1000 ? (int) (distance / 1000) + " km" : (int) distance + " m";
+            String label = distance >= 1000 ? (int) (distance / 1000) + " " + tr("unit.km")
+                    : (int) distance + " " + tr("unit.m");
             centered(renderer, font, new Rect(center - 44f, y + 2f, 88f, 22f), label, MUTED);
             renderer.fillRect(new Rect(center - length / 2f, y + 28f, length, 2f), Paint.solid(ACCENT));
             renderer.fillRect(new Rect(center - length / 2f, y + 24f, 2f, 6f), Paint.solid(ACCENT));
@@ -1034,8 +1037,8 @@ final class MapChrome {
         renderer.roundedRect(resize, 7f, hovered(resize) ? HOVER : PANEL);
         icon(renderer, "cursor-move", move, TEXT);
         icon(renderer, "cursor-diagonal-resize", resize, TEXT);
-        hint(move, "Drag to move");
-        hint(resize, "Drag to resize");
+        hint(move, tr("mini.move"));
+        hint(resize, tr("mini.resize"));
     }
 
     private void drawMiniControls(RenderManager renderer, MapPreview view, Rect map) {
@@ -1050,20 +1053,20 @@ final class MapChrome {
         x += 4f;
         y += 4f;
         if (view.fullAllowed()) {
-            iconButton(renderer, new Rect(x, y, step, step), "expand", "Full map", false,
+            iconButton(renderer, new Rect(x, y, step, step), "expand", tr("mini.full"), false,
                     () -> view.show(MapPreview.Mode.FULL));
         } else {
             x -= step / 2f;
         }
-        iconButton(renderer, new Rect(x + step, y, step, step), "minus", "Zoom out", false,
+        iconButton(renderer, new Rect(x + step, y, step, step), "minus", tr("map.zoomOut"), false,
                 () -> view.zoomMini(ZOOM_OUT));
-        iconButton(renderer, new Rect(x + 2f * step, y, step, step), "plus", "Zoom in", false,
+        iconButton(renderer, new Rect(x + 2f * step, y, step, step), "plus", tr("map.zoomIn"), false,
                 () -> view.zoomMini(ZOOM_IN));
-        iconButton(renderer, new Rect(x + 3f * step, y, step, step), "target", "Follow player",
+        iconButton(renderer, new Rect(x + 3f * step, y, step, step), "target", tr("mini.player"),
                 state.follow(), layout::toggleFollow);
-        iconButton(renderer, new Rect(x + 4f * step, y, step, step), "settings", "Minimap settings",
+        iconButton(renderer, new Rect(x + 4f * step, y, step, step), "settings", tr("mini.settings"),
                 miniOptions, () -> miniOptions = !miniOptions);
-        iconButton(renderer, new Rect(x + 5f * step, y, step, step), "multiplication", "Hide minimap",
+        iconButton(renderer, new Rect(x + 5f * step, y, step, step), "multiplication", tr("mini.hide"),
                 false, () -> view.show(MapPreview.Mode.CLOSED));
         if (miniOptions) {
             float optionsX = map.x() > step + 24f ? map.x() - step - 12f : map.right() + 12f;
@@ -1081,12 +1084,12 @@ final class MapChrome {
             optionsArea = new Rect(left, optionsY - 4f, right - left, miniToolbar.bottom() - optionsY + 4f);
             surface(renderer, new Rect(optionsX - 4f, optionsY - 4f, step + 2f * dx + 8f, step + 2f * dy + 8f));
             iconButton(renderer, new Rect(optionsX, optionsY, step, step),
-                    state.round() ? "square" : "circle", state.round() ? "Square map" : "Round map",
+                    state.round() ? "square" : "circle", state.round() ? tr("mini.squareMap") : tr("mini.roundMap"),
                     false, layout::toggleRound);
             iconButton(renderer, new Rect(optionsX + dx, optionsY + dy, step, step), "compass",
-                    "Heading up", state.rotate(), layout::toggleRotate);
+                    tr("mini.heading"), state.rotate(), layout::toggleRotate);
             iconButton(renderer, new Rect(optionsX + 2f * dx, optionsY + 2f * dy, step, step), "zoom-in",
-                    "Auto zoom", state.autoZoom(), layout::toggleAutoZoom);
+                    tr("mini.zoom"), state.autoZoom(), layout::toggleAutoZoom);
         }
     }
 
@@ -1100,7 +1103,7 @@ final class MapChrome {
             return;
         }
         float lineH = lineHeight(font);
-        String title = "Location";
+        String title = tr("menu.location");
         String coords = formatPoint(point);
         List<MapScene.Point> route = session.route();
         boolean hasRoute = route != null && !route.isEmpty();
@@ -1140,7 +1143,7 @@ final class MapChrome {
         List<PopupItem> items = new ArrayList<>();
         List<String> hints = new ArrayList<>();
         if (popupPage == POPUP_MAIN) {
-            items.add(new PopupItem("target", "Center here", STYLE_NORMAL, true, () -> {
+            items.add(new PopupItem("target", tr("menu.center"), STYLE_NORMAL, true, () -> {
                 closePopup();
                 boolean mini = view.mode() == MapPreview.Mode.MINI;
                 if (mini) {
@@ -1153,7 +1156,7 @@ final class MapChrome {
                 }
                 session.camera(mini).center(point.x(), point.y());
             }));
-            items.add(new PopupItem("pushpin", "Add pin", STYLE_NORMAL, true, () -> {
+            items.add(new PopupItem("pushpin", tr("pin.add"), STYLE_NORMAL, true, () -> {
                 closePopup();
                 if (view.mode() == MapPreview.Mode.MINI && view.preview()) {
                     view.show(MapPreview.Mode.FULL);
@@ -1173,14 +1176,14 @@ final class MapChrome {
                 }));
             }
             if (hasGroupPerm) {
-                items.add(new PopupItem("user-group", "Group", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("user-group", tr("menu.group"), STYLE_NORMAL, true, () -> {
                     popupPage = POPUP_GROUP;
                     popupBringArmed = false;
                     popupBringTarget = null;
                 }));
             }
             if (hasAdminPerm) {
-                items.add(new PopupItem("shield", "Admin", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("shield", tr("menu.admin"), STYLE_NORMAL, true, () -> {
                     popupPage = POPUP_ADMIN;
                     popupBringArmed = false;
                     popupBringTarget = null;
@@ -1188,41 +1191,41 @@ final class MapChrome {
             }
         } else if (popupPage == POPUP_GROUP) {
             if (known && permPingFaction) {
-                items.add(new PopupItem("message", "Ping Faction chat", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("message", tr("menu.pingFaction"), STYLE_NORMAL, true, () -> {
                     closePopup();
                     view.action(new MapContext.Request(MapContext.Action.PING_FACTION, point, ""));
                 }));
             }
             if (known && permPingHouse) {
-                items.add(new PopupItem("message", "Ping House chat", STYLE_NORMAL, true, () -> {
+                items.add(new PopupItem("message", tr("menu.pingHouse"), STYLE_NORMAL, true, () -> {
                     closePopup();
                     view.action(new MapContext.Request(MapContext.Action.PING_HOUSE, point, ""));
                 }));
             }
             if (!known && (permPingFaction || permPingHouse)) {
-                hints.add("Pings need a known point");
+                hints.add(tr("menu.pingHint"));
             }
             if (sharePin != null) {
                 final String pinName = sharePin.name() == null ? "" : sharePin.name();
                 final MapScene.Point pinPoint = sharePin.point();
                 if (permShareFaction) {
-                    items.add(new PopupItem("share", "Share pin: Faction", STYLE_NORMAL, true, () -> {
+                    items.add(new PopupItem("share", tr("menu.shareFaction"), STYLE_NORMAL, true, () -> {
                         closePopup();
                         view.action(new MapContext.Request(MapContext.Action.SHARE_FACTION, pinPoint,
                                 pinName));
                     }));
                 }
                 if (permShareHouse) {
-                    items.add(new PopupItem("share", "Share pin: House", STYLE_NORMAL, true, () -> {
+                    items.add(new PopupItem("share", tr("menu.shareHouse"), STYLE_NORMAL, true, () -> {
                         closePopup();
                         view.action(new MapContext.Request(MapContext.Action.SHARE_HOUSE, pinPoint,
                                 pinName));
                     }));
                 }
             } else if (permShareFaction || permShareHouse) {
-                hints.add("Share needs a personal pin within 16 px");
+                hints.add(tr("menu.shareHint"));
             }
-            items.add(new PopupItem("arrow-left", "Back", STYLE_NORMAL, true, () -> {
+            items.add(new PopupItem("arrow-left", tr("menu.back"), STYLE_NORMAL, true, () -> {
                 popupPage = POPUP_MAIN;
                 popupBringArmed = false;
                 popupBringTarget = null;
@@ -1246,7 +1249,7 @@ final class MapChrome {
                     final MapScene.Point targetPoint = target.point();
                     final String targetName = personName(target);
                     if (permToPlayer) {
-                        items.add(new PopupItem("friends", "To player: " + targetName, STYLE_NORMAL, true, () -> {
+                        items.add(new PopupItem("friends", tr("admin.toPlayer", targetName), STYLE_NORMAL, true, () -> {
                             closePopup();
                             view.action(new MapContext.Request(MapContext.Action.TO_PLAYER, targetPoint,
                                     targetName));
@@ -1256,8 +1259,8 @@ final class MapChrome {
                         boolean bringArmedForTarget = popupBringArmed
                                 && targetName.equals(popupBringTarget);
                         final String bringLabel = bringArmedForTarget
-                                ? "Confirm bring: " + targetName
-                                : "Bring: " + targetName;
+                                ? tr("admin.confirm", targetName)
+                                : tr("admin.bring", targetName);
                         items.add(new PopupItem("user-add", bringLabel, STYLE_NORMAL, true, () -> {
                             if (!(popupBringArmed && targetName.equals(popupBringTarget))) {
                                 popupBringArmed = true;
@@ -1270,13 +1273,13 @@ final class MapChrome {
                             view.action(new MapContext.Request(MapContext.Action.BRING, targetPoint,
                                     targetName));
                         }));
-                        hints.add("Bring asks for confirmation");
+                        hints.add(tr("admin.hint"));
                     }
                 } else {
-                    hints.add("No visible player nearby");
+                    hints.add(tr("admin.noPlayer"));
                 }
             }
-            items.add(new PopupItem("arrow-left", "Back", STYLE_NORMAL, true, () -> {
+            items.add(new PopupItem("arrow-left", tr("menu.back"), STYLE_NORMAL, true, () -> {
                 popupPage = POPUP_MAIN;
                 popupBringArmed = false;
                 popupBringTarget = null;
@@ -1345,10 +1348,10 @@ final class MapChrome {
             value = "";
         }
         boolean naming = view.naming();
-        String title = naming ? "Name pin" : "Search map";
-        String prompt = naming ? "Leave blank for an automatic name" : "Place, street, pin or X,Y";
+        String title = naming ? tr("input.name") : tr("input.search");
+        String prompt = naming ? tr("input.auto") : tr("input.place");
         if (view.searchMiss()) {
-            prompt = "No match. Try a different name or coordinates.";
+            prompt = tr("input.none");
         }
         float actionH = 28f;
         float lineH = lineHeight(font);
@@ -1384,10 +1387,10 @@ final class MapChrome {
         drawText(renderer, font, shown, field.x() + 8f, field.y() + (field.height() - lineH) / 2f, TEXT);
         textY += fieldH + 12f;
         float half = (field.width() - 8f) / 2f;
-        button(renderer, font, new Rect(textX, textY, half, actionH), "multiplication", "Cancel  [Esc]",
+        button(renderer, font, new Rect(textX, textY, half, actionH), "multiplication", tr("input.cancel"),
                 STYLE_NORMAL, true, view::cancelEditing);
         button(renderer, font, new Rect(textX + half + 8f, textY, half, actionH),
-                naming ? "tick" : "search", naming ? "Save pin  [Enter]" : "Search  [Enter]", STYLE_ACCENT,
+                naming ? "tick" : "search", naming ? tr("input.save") : tr("input.go"), STYLE_ACCENT,
                 naming || !value.isBlank(), view::commitInput);
     }
 
@@ -1431,7 +1434,7 @@ final class MapChrome {
             if (distance < r && distance < nearest && session.known(car.point())) {
                 nearest = distance;
                 hint(new Rect(x - r, y - r, 2 * r, 2 * r),
-                        car.name() + (car.remembered() ? " · Last seen" : ""));
+                        car.remembered() ? tr("vehicle.last", car.name()) : car.name());
             }
         }
     }
@@ -1638,21 +1641,21 @@ final class MapChrome {
 
     private static String categoryName(MapSession.Category category) {
         if (category == null) {
-            return "All";
+            return tr("pin.all");
         }
         switch (category) {
             case GENERAL:
-                return "General";
+                return tr("pin.general");
             case HOME:
-                return "Home";
+                return tr("pin.home");
             case SUPPLIES:
-                return "Supplies";
+                return tr("pin.supplies");
             case DANGER:
-                return "Danger";
+                return tr("pin.danger");
             case DEATH:
-                return "Death";
+                return tr("pin.death");
             case PARKING:
-                return "Parking";
+                return tr("pin.parking");
             default:
                 return category.name();
         }
@@ -1673,24 +1676,24 @@ final class MapChrome {
     private static String formatDistance(double meters) {
         double value = Double.isFinite(meters) && meters > 0.0 ? meters : 0.0;
         if (value >= 1000.0) {
-            return String.format(Locale.ROOT, "%.2f km", value / 1000.0);
+            return String.format(Locale.ROOT, "%.2f %s", value / 1000.0, tr("unit.km"));
         }
-        return String.format(Locale.ROOT, "%.1f m", value);
+        return String.format(Locale.ROOT, "%.1f %s", value, tr("unit.m"));
     }
 
     private static String themeName(MapSession.Theme theme) {
         if (theme == null) {
-            return "Unknown";
+            return tr("map.unknown");
         }
         switch (theme) {
             case CLASSIC:
-                return "Classic";
+                return tr("theme.classic");
             case MODERN:
-                return "Modern";
+                return tr("theme.modern");
             case DARK:
-                return "Dark";
+                return tr("theme.dark");
             case MILITARY:
-                return "Military";
+                return tr("theme.military");
             default:
                 return theme.name();
         }
@@ -1698,29 +1701,29 @@ final class MapChrome {
 
     private static String kindName(MapScene.Kind kind) {
         if (kind == null) {
-            return "Unknown";
+            return tr("map.unknown");
         }
         switch (kind) {
             case WATER:
-                return "Water";
+                return tr("legend.water");
             case FOREST:
-                return "Forest";
+                return tr("legend.forest");
             case PARK:
-                return "Park";
+                return tr("legend.park");
             case HOUSE:
-                return "House";
+                return tr("legend.house");
             case SHOP:
-                return "Shop";
+                return tr("legend.shop");
             case CIVIC:
-                return "Civic";
+                return tr("legend.civic");
             case INDUSTRY:
-                return "Industry";
+                return tr("legend.industry");
             case ROAD:
-                return "Road";
+                return tr("legend.road");
             case HIGHWAY:
-                return "Highway";
+                return tr("legend.highway");
             case FOG:
-                return "Fog";
+                return tr("legend.fog");
             default:
                 return kind.name();
         }
@@ -1728,43 +1731,43 @@ final class MapChrome {
 
     private static String layerName(MapSession.Layer layer) {
         if (layer == null) {
-            return "Unknown";
+            return tr("map.unknown");
         }
         switch (layer) {
             case BUILDINGS:
-                return "Buildings";
+                return tr("layer.buildings");
             case ROADS:
-                return "Roads";
+                return tr("layer.roads");
             case STREETS:
-                return "Streets";
+                return tr("layer.streets");
             case PLACES:
-                return "Places";
+                return tr("layer.places");
             case PLAYERS:
-                return "Players";
+                return tr("layer.players");
             case PINS:
-                return "Pins";
+                return tr("layer.pins");
             case ROUTE:
-                return "Route";
+                return tr("tab.route");
             case DRAWINGS:
-                return "Drawings";
+                return tr("layer.drawings");
             case TRAIL:
-                return "Trail";
+                return tr("history.trail");
             case HUD:
-                return "HUD";
+                return tr("layer.hud");
             case ROOMS:
-                return "Rooms";
+                return tr("layer.rooms");
             case VEHICLES:
-                return "Vehicles";
+                return tr("layer.vehicles");
             case ZONES:
-                return "Zones";
+                return tr("layer.zones");
             case SYMBOLS:
-                return "Symbols";
+                return tr("layer.symbols");
             case PINGS:
-                return "Pings";
+                return tr("layer.pings");
             case ZOMBIES:
-                return "Zombies";
+                return tr("layer.zombies");
             case ANIMALS:
-                return "Animals";
+                return tr("layer.animals");
             default:
                 return layer.name();
         }

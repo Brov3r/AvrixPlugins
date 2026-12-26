@@ -316,18 +316,22 @@ record HudProjection(
          * @return compact distance text such as {@code "320 m"} or {@code "1.5 km"}
          */
         static String formatDistance(double meters) {
+            return formatDistance(meters, "m", "km");
+        }
+
+        static String formatDistance(double meters, String meterUnit, String kilometerUnit) {
             if (!Double.isFinite(meters) || meters < 0.0) {
-                return "0 m";
+                return "0 " + meterUnit;
             }
             long roundedMeters = Math.round(meters);
             if (roundedMeters < 1000L) {
-                return roundedMeters + " m";
+                return roundedMeters + " " + meterUnit;
             }
             double kilometers = meters / 1000.0;
             if (kilometers < 10.0) {
-                return String.format(Locale.ROOT, "%.1f km", kilometers);
+                return String.format(Locale.ROOT, "%.1f %s", kilometers, kilometerUnit);
             }
-            return String.format(Locale.ROOT, "%.0f km", kilometers);
+            return String.format(Locale.ROOT, "%.0f %s", kilometers, kilometerUnit);
         }
 
         private static float clampBox(float value, float min, float max, float size) {

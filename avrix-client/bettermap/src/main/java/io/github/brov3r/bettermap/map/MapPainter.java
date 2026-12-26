@@ -1235,7 +1235,7 @@ final class MapPainter {
             if (pin == null || !isFinite(pin.point())) {
                 continue;
             }
-            String name = normalizeName(pin.name());
+            String name = normalizeName(session.pinLabel(pin));
             if (name == null) {
                 continue;
             }

@@ -1,5 +1,7 @@
 package io.github.brov3r.bettermap.map;
 
+import static io.github.brov3r.bettermap.map.MapLocale.tr;
+
 import com.avrix.api.permissions.PermissionsManager;
 import com.avrix.api.utils.SafehouseUtils;
 import org.joml.Vector3f;
@@ -268,7 +270,7 @@ final class WorldDetails {
                 return name;
             }
         }
-        return "Vehicle";
+        return tr("vehicle.name");
     }
 
     private static double vehicleHeading(BaseVehicle vehicle) {
