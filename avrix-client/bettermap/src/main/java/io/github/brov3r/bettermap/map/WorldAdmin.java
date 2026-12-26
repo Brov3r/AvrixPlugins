@@ -47,14 +47,15 @@ final class WorldAdmin {
         }
         if (!GameClient.client) {
             return Role.isUsingDebugMode()
-                    ? new MapCommand(true, false, false, false)
+                    ? new MapCommand(true, false, false, false, true)
                     : MapCommand.none();
         }
         return new MapCommand(
                 mpCapability(Capability.TeleportToCoordinates),
                 mpCapability(Capability.TeleportToPlayer),
                 mpCapability(Capability.TeleportPlayerToAnotherPlayer),
-                zoneCapability());
+                zoneCapability(),
+                mpCapability(Capability.SeeWorldMap));
     }
 
     /**

@@ -58,7 +58,7 @@ record MapContext(MapDetails details, List<MapNote> notes, List<MapPing> pings, 
                                 new MapScene.Point(PREVIEW_TOWN_X, PREVIEW_TOWN_Y), true, false),
                         new MapNote(PREVIEW_SHARED_NAME,
                                 new MapScene.Point(PREVIEW_SHARED_X, PREVIEW_SHARED_Y), false, true)),
-                List.of(), new MapCommand(true, true, true, true),
+                List.of(), new MapCommand(true, true, true, true, true),
                 true, true, true, true,
                 people == null ? List.of() : people);
     }
@@ -104,6 +104,7 @@ record MapContext(MapDetails details, List<MapNote> notes, List<MapPing> pings, 
             case TO_PLAYER -> permissions.toPlayer();
             case BRING -> permissions.bringPlayer();
             case ZONES -> permissions.zones();
+            case REVEAL_MAP, REVEAL_AREA, RESTORE_FOG -> permissions.reveal();
             case PING_FACTION -> factionPing;
             case PING_HOUSE -> housePing;
             case SHARE_FACTION -> factionNotes;
@@ -136,6 +137,12 @@ record MapContext(MapDetails details, List<MapNote> notes, List<MapPing> pings, 
          * Open the administrator zone editor.
          */
         ZONES,
+        /** Temporarily reveal the entire map. */
+        REVEAL_MAP,
+        /** Temporarily reveal the region around the selected point. */
+        REVEAL_AREA,
+        /** Restore the character's normal exploration fog. */
+        RESTORE_FOG,
         /**
          * Send a map ping visible to the local player's faction.
          */

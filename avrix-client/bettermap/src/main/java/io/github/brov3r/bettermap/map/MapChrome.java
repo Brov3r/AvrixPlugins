@@ -1127,12 +1127,13 @@ final class MapChrome {
         boolean permToPlayer = allowed(context, MapContext.Action.TO_PLAYER);
         boolean permBring = allowed(context, MapContext.Action.BRING);
         boolean permZones = allowed(context, MapContext.Action.ZONES);
+        boolean permReveal = allowed(context, MapContext.Action.REVEAL_MAP);
         boolean permPingFaction = allowed(context, MapContext.Action.PING_FACTION);
         boolean permPingHouse = allowed(context, MapContext.Action.PING_HOUSE);
         boolean permShareFaction = allowed(context, MapContext.Action.SHARE_FACTION);
         boolean permShareHouse = allowed(context, MapContext.Action.SHARE_HOUSE);
         boolean hasGroupPerm = permPingFaction || permPingHouse || permShareFaction || permShareHouse;
-        boolean hasAdminPerm = permTeleport || permToPlayer || permBring || permZones;
+        boolean hasAdminPerm = permTeleport || permToPlayer || permBring || permZones || permReveal;
         if (popupPage == POPUP_GROUP && !hasGroupPerm) {
             popupPage = POPUP_MAIN;
         }
@@ -1232,16 +1233,17 @@ final class MapChrome {
             }));
         } else {
             if (permTeleport) {
-                items.add(new PopupItem("location", "Teleport here", STYLE_NORMAL, true, () -> {
-                    closePopup();
-                    view.action(new MapContext.Request(MapContext.Action.TELEPORT, point, ""));
-                }));
+                items.add(adminItem(view, point, "location", tr("admin.teleport"), MapContext.Action.TELEPORT));
             }
             if (permZones) {
-                items.add(new PopupItem("grid", "Zone editor", STYLE_NORMAL, true, () -> {
-                    closePopup();
-                    view.action(new MapContext.Request(MapContext.Action.ZONES, point, ""));
-                }));
+                items.add(adminItem(view, point, "grid", tr("admin.zones"), MapContext.Action.ZONES));
+            }
+            if (permReveal) {
+                items.add(adminItem(view, point, "map", tr("admin.revealMap"), MapContext.Action.REVEAL_MAP));
+                items.add(adminItem(view, point, "target", tr("admin.revealArea", MapReveal.RADIUS),
+                        MapContext.Action.REVEAL_AREA));
+                items.add(adminItem(view, point, "invisible", tr("admin.restoreFog"),
+                        MapContext.Action.RESTORE_FOG));
             }
             if (permToPlayer || permBring) {
                 final MapScene.Person target = playerTarget;
@@ -1333,6 +1335,14 @@ final class MapChrome {
                 textY += lineH + (i < hints.size() - 1 ? 2f : 0f);
             }
         }
+    }
+
+    private PopupItem adminItem(MapPreview view, MapScene.Point point, String icon, String label,
+            MapContext.Action action) {
+        return new PopupItem(icon, label, STYLE_NORMAL, true, () -> {
+            closePopup();
+            view.action(new MapContext.Request(action, point, ""));
+        });
     }
 
     private void drawInput(RenderManager renderer, Font font, MapPreview view) {

@@ -1,5 +1,7 @@
 package io.github.brov3r.bettermap.map;
 
+import static io.github.brov3r.bettermap.map.MapLocale.tr;
+
 import com.avrix.api.events.AvrixEvents;
 import com.avrix.api.events.SubscribeEvent;
 import com.avrix.api.scheduler.Scheduler;
@@ -57,6 +59,7 @@ public final class WorldMaps {
     private volatile RenderState renderState;
 
     private WorldFog fog;
+    private MapReveal sampledReveal = MapReveal.NONE;
     private List<MapScene.Person> people = List.of();
     private volatile HudProjection projection;
     private volatile MapScene.Person tracked;
@@ -954,7 +957,7 @@ public final class WorldMaps {
             }
             WorldContext currentContext = currentWorldContext();
             if (currentContext == null) {
-                sendFeedback("Action unavailable", pending.generation());
+                sendFeedback(tr("notice.unavailable"), pending.generation());
                 forceSample = true;
                 return;
             }
@@ -963,11 +966,20 @@ public final class WorldMaps {
             if (ok && closesFull(action)) {
                 closeFull();
             } else {
-                sendFeedback(ok ? "Request sent" : "Action unavailable", pending.generation());
+                sendFeedback(ok ? feedback(action) : tr("notice.unavailable"), pending.generation());
             }
             forceSample = true;
             return;
         }
+    }
+
+    private static String feedback(MapContext.Action action) {
+        return switch (action) {
+            case REVEAL_MAP -> tr("notice.mapRevealed");
+            case REVEAL_AREA -> tr("notice.areaRevealed", MapReveal.RADIUS);
+            case RESTORE_FOG -> tr("notice.fogRestored");
+            default -> tr("notice.sent");
+        };
     }
 
     private static boolean closesFull(MapContext.Action action) {
@@ -1162,10 +1174,17 @@ public final class WorldMaps {
 
     private WorldFog sampleFog(boolean overview, int minCellX, int minCellY, int maxCellX, int maxCellY,
             WorldMapVisited visited) {
+        WorldContext current = currentWorldContext();
+        MapReveal reveal = current == null ? MapReveal.NONE : current.reveal();
+        if (!reveal.equals(sampledReveal)) {
+            sampledReveal = reveal;
+            overviewFogValid = false;
+        }
+        WorldFog.Probe visible = reveal.overlay(visited::isVisited);
         if (!overview) {
             overviewFogValid = false;
             return WorldFog.capture(minCellX, minCellY, maxCellX, maxCellY,
-                    visited::isVisited, visited::isKnown, fog);
+                    visible, visited::isKnown, fog);
         }
         boolean sameBounds = overviewFogValid
                 && overviewFogMinX == minCellX && overviewFogMinY == minCellY
@@ -1175,7 +1194,7 @@ public final class WorldMaps {
             return fog;
         }
         WorldFog captured = WorldFog.captureOverview(minCellX, minCellY, maxCellX, maxCellY,
-                visited::isVisited, visited::isKnown, fog);
+                visible, visited::isKnown, fog);
         if (captured == null) {
             return null;
         }
@@ -1189,6 +1208,10 @@ public final class WorldMaps {
     }
 
     private void teardownData() {
+        if (worldContext != null) {
+            worldContext.resetReveal();
+        }
+        sampledReveal = MapReveal.NONE;
         flushProfile();
         controls.restore();
         actionRequests.clear();

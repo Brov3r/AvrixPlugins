@@ -8,8 +8,13 @@ package io.github.brov3r.bettermap.map;
  * @param toPlayer whether teleporting the local player to another player is allowed
  * @param bringPlayer whether moving another player to the local player is allowed
  * @param zones whether the multiplayer zone editor is allowed
+ * @param reveal whether the local map fog may be temporarily overridden
  */
-record MapCommand(boolean coordinates, boolean toPlayer, boolean bringPlayer, boolean zones) {
+record MapCommand(boolean coordinates, boolean toPlayer, boolean bringPlayer, boolean zones, boolean reveal) {
+    MapCommand(boolean coordinates, boolean toPlayer, boolean bringPlayer, boolean zones) {
+        this(coordinates, toPlayer, bringPlayer, zones, false);
+    }
+
     /**
      * Returns a command set with every context action disabled.
      *

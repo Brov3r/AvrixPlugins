@@ -22,6 +22,7 @@ final class WorldContext {
     private boolean symbolsDisabled;
     private boolean pingsDisabled;
     private boolean adminDisabled;
+    private MapReveal reveal = MapReveal.NONE;
 
     private boolean symbolsCaptured;
     private long symbolsCapturedNanos;
@@ -138,6 +139,9 @@ final class WorldContext {
                 case TO_PLAYER -> teleportTo(text, false);
                 case BRING -> teleportTo(text, true);
                 case ZONES -> zones();
+                case REVEAL_MAP -> setReveal(MapReveal.ALL);
+                case REVEAL_AREA -> setReveal(new MapReveal(false, point));
+                case RESTORE_FOG -> setReveal(MapReveal.NONE);
                 case PING_FACTION -> sendPing(point, true);
                 case PING_HOUSE -> sendPing(point, false);
                 case SHARE_FACTION -> shareNote(text, point, true);
@@ -214,7 +218,8 @@ final class WorldContext {
     private static boolean validRequest(MapContext.Action action, MapScene.Point point, String text,
             WorldFog fog) {
         return switch (action) {
-            case ZONES -> true;
+            case ZONES, REVEAL_MAP, RESTORE_FOG -> true;
+            case REVEAL_AREA -> validPoint(point) && fog != null && fog.contains(point);
             case TELEPORT -> validPoint(point);
             case TO_PLAYER, BRING, SHARE_FACTION, SHARE_HOUSE ->
                     validPoint(point) && known(fog, point) && !text.isBlank();
@@ -229,6 +234,26 @@ final class WorldContext {
 
     private static boolean known(WorldFog fog, MapScene.Point point) {
         return fog != null && fog.known(point);
+    }
+
+    private boolean setReveal(MapReveal requested) {
+        if (!permissions().reveal()) {
+            reveal = MapReveal.NONE;
+            return false;
+        }
+        reveal = requested;
+        return true;
+    }
+
+    MapReveal reveal() {
+        if (reveal != MapReveal.NONE) {
+            reveal = reveal.authorized(permissions());
+        }
+        return reveal;
+    }
+
+    void resetReveal() {
+        reveal = MapReveal.NONE;
     }
 
     private boolean teleport(MapScene.Point point) {
@@ -294,7 +319,7 @@ final class WorldContext {
     private void failAction(MapContext.Action action, RuntimeException exception) {
         LOGGER.error("BetterMap action {} failed; disabling its source until the next world", action, exception);
         switch (action) {
-            case TELEPORT, TO_PLAYER, BRING, ZONES -> adminDisabled = true;
+            case TELEPORT, TO_PLAYER, BRING, ZONES, REVEAL_MAP, REVEAL_AREA, RESTORE_FOG -> adminDisabled = true;
             case PING_FACTION, PING_HOUSE -> pingsDisabled = true;
             case SHARE_FACTION, SHARE_HOUSE -> {
                 symbolsDisabled = true;
