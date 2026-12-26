@@ -9,6 +9,7 @@ import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoMovingObject;
 import zombie.iso.IsoObject;
 import zombie.iso.SpriteDetails.IsoFlagType;
+import zombie.iso.areas.SafeHouse;
 import zombie.iso.objects.IsoDoor;
 import zombie.iso.objects.IsoWindow;
 import zombie.network.GameServer;
@@ -263,7 +264,8 @@ final class WorldPassage implements Passage {
      */
     @Override
     public Passage autonomousDoor() {
-        if (door == null || door.isLocked() || door.isLockedByKey() || door.isForceLocked()) {
+        if (door == null || door.isLocked() || door.isLockedByKey() || door.isForceLocked()
+                || SafeHouse.getSafeHouse(door.getSquare()) != null) {
             return null;
         }
         requireUnlocked = true;
@@ -279,6 +281,9 @@ final class WorldPassage implements Passage {
             return false;
         }
         IsoGridSquare actorSquare = actor.getCurrentSquare();
+        if (requireUnlocked && SafeHouse.getSafeHouse(current.to) != null) {
+            return false;
+        }
         if ((door.isLocked() || door.isLockedByKey())
                 && (requireUnlocked || actorSquare == null || actorSquare != current.from)) {
             return false;

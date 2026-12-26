@@ -175,12 +175,18 @@ final class LocalPerception {
         if (npc == null || profile == null || (!scanThreat && !scanSocial)) {
             return Sighting.empty();
         }
+        float dangerRadius = scanThreat ? effectiveRadius(profile.dangerRadius()) : 0f;
+        float socialRadius = scanSocial ? effectiveRadius(profile.socialRadius()) : 0f;
+        return sense(npc, dangerRadius, socialRadius);
+    }
+
+    static Sighting<IsoPlayer> sense(Citizen npc, float dangerRadius, float socialRadius) {
         ServerMap map = readyMap();
         if (map == null) {
             return Sighting.empty();
         }
-        float dangerRadius = scanThreat ? effectiveRadius(profile.dangerRadius()) : 0f;
-        float socialRadius = scanSocial ? effectiveRadius(profile.socialRadius()) : 0f;
+        boolean scanThreat = dangerRadius > 0;
+        boolean scanSocial = socialRadius > 0;
         int radius = (int) Math.ceil(Math.max(dangerRadius, socialRadius));
         if (radius <= 0) {
             return Sighting.empty();

@@ -72,6 +72,7 @@ final class Wanderers {
     private final Settings settings;
     private final SurvivalOptions survivalOptions;
     private final SurvivalGoals survival;
+    private final CombatGear gear;
     private final Random random = new Random();
     private final Map<UUID, Group> groupsById = new HashMap<>();
     private final Set<String> freeRoamNames = new LinkedHashSet<>();
@@ -88,7 +89,8 @@ final class Wanderers {
      * @throws NullPointerException if root is null
      */
     Wanderers(ConfigurationNode root) {
-        this(root, new GameGoalWorld(Boolean.TRUE.equals(root.node("activities", "allowDoors").raw())));
+        this(root, new GameGoalWorld(Boolean.TRUE.equals(root.node("activities", "allowDoors").raw()),
+                Routines.loadSettings(root).radius()));
     }
 
     /**
@@ -101,6 +103,7 @@ final class Wanderers {
     Wanderers(ConfigurationNode root, GoalWorld world) {
         Objects.requireNonNull(world, "world");
         this.settings = loadSettings(root);
+        this.gear = CombatGear.load(root);
         this.survivalOptions = SurvivalOptions.parse(root);
         this.survival = new SurvivalGoals(survivalOptions, world);
         if (Routines.configured(root)) {
@@ -184,7 +187,7 @@ final class Wanderers {
      * <p>
      * Proposals are rate limited by the configured interval, respect the tracked temporary
      * population cap, and place the entire group on loaded free floor tiles hidden from every real
-     * player slot. Every group member is empty-handed, uses the default clothing and receives the
+     * player slot. Every group member receives the configured combat gear, default clothing and
      * configured mortality and zombie visibility, both false by default.
      *
      * @param nowMillis current time in milliseconds
@@ -320,7 +323,7 @@ final class Wanderers {
      * @param id citizen identifier, may be null
      */
     synchronized void forget(UUID id) {
-        soloGoals.remove(id);
+        survival.release(soloGoals.remove(id));
         forgetInternal(id);
     }
 
@@ -429,6 +432,18 @@ final class Wanderers {
         return anyPlayerWithin(realPlayers(), npc.x(), npc.y(), radius);
     }
 
+    static LocalRoutes travelArea(Citizen citizen, int radius) {
+        IsoPlayer player = nearestPlayerWithin(realPlayers(), citizen.x(), citizen.y(), radius);
+        if (player == null) {
+            return (x, y) -> false;
+        }
+        double px = player.getX();
+        double py = player.getY();
+        // Navigation stops on a neighbor of the waypoint.
+        int limit = Math.max(1, radius - 1);
+        return (x, y) -> Math.abs(x + 0.5 - px) <= limit && Math.abs(y + 0.5 - py) <= limit;
+    }
+
     /**
      * Checks whether autonomous survival goals are enabled for temporary wanderers.
      *
@@ -479,16 +494,28 @@ final class Wanderers {
     }
 
     synchronized SurvivalGoals.Facing warning(Citizen citizen, long now) {
-        Group group = groupsById.get(citizen.id());
-        if (group == null || group.memberIds.size() < 2) {
-            return null;
+        SurvivalGoals.GroupState state = goalState(citizen.id());
+        if (state == null && freeRoam(citizen)) {
+            state = soloGoals.computeIfAbsent(citizen.id(), ignored -> new SurvivalGoals.GroupState());
         }
-        return group.survivalState.warning(citizen, now);
+        return state == null ? null : survival.warning(state, citizen, now);
+    }
+
+    synchronized void running(UUID id, long now, boolean retreat) {
+        SurvivalGoals.GroupState state = goalState(id);
+        if (state != null) {
+            state.running(id, now, retreat);
+        }
     }
 
     synchronized SurvivalGoals.Facing facing(UUID id) {
         SurvivalGoals.GroupState state = goalState(id);
         return state == null ? null : state.facing(id);
+    }
+
+    synchronized boolean continuing(UUID id) {
+        SurvivalGoals.GroupState state = goalState(id);
+        return state != null && state.continuing();
     }
 
     private SurvivalGoals.GroupState goalState(UUID id) {
@@ -691,6 +718,7 @@ final class Wanderers {
         group.ids.remove(id);
         group.refreshMemberIds();
         if (group.ids.isEmpty()) {
+            survival.release(group.survivalState);
             groups.remove(group);
         }
     }
@@ -739,9 +767,10 @@ final class Wanderers {
                 angle = 0f;
             }
             boolean female = random.nextBoolean();
-            group.add(new Citizen(id, name, female, DEFAULT_CLOTHING, "",
+            String hand = gear.weapon(random.nextInt(100));
+            group.add(new Citizen(id, name, female, DEFAULT_CLOTHING, hand,
                     x, y, floor, angle, Gait.WALK, settings.zombieVisible(),
-                    settings.mortal(), Citizen.MAX_HEALTH, List.of()));
+                    settings.mortal(), Citizen.MAX_HEALTH, CombatGear.backup(hand)));
         }
         return List.copyOf(group);
     }

@@ -6,6 +6,8 @@ package io.github.brov3r.citizens.npc;
 @FunctionalInterface
 interface LocalRoutes {
 
+    int DETOUR_MARGIN = 2;
+
     boolean contains(int x, int y);
 
     /**
@@ -19,15 +21,18 @@ interface LocalRoutes {
      * @return a filter for reachable tiles inside the bounded area
      */
     static LocalRoutes scan(GoalWorld world, int x, int y, int z, int radius) {
-        int reach = radius + 2;
+        int reach = radius + DETOUR_MARGIN;
         int side = reach * 2 + 1;
         int left = x - reach;
         int top = y - reach;
-        boolean[] seen = new boolean[side * side];
-        int[] queue = new int[seen.length];
+        final byte blocked = -1;
+        final byte open = 1;
+        final byte reached = 2;
+        byte[] tiles = new byte[side * side];
+        int[] queue = new int[tiles.length];
         int[] offsets = {1, 0, -1, 0, 1};
         queue[0] = reach * side + reach;
-        seen[queue[0]] = true;
+        tiles[queue[0]] = reached;
         int size = 1;
         for (int i = 0; i < size; i++) {
             int sx = queue[i] % side;
@@ -39,14 +44,18 @@ interface LocalRoutes {
                     continue;
                 }
                 int index = ny * side + nx;
-                if (!seen[index] && world.walkable(left + nx, top + ny, z)
+                // Tile safety is shared by all entrances. A blocked edge rules out only that entrance.
+                if (tiles[index] == 0) {
+                    tiles[index] = world.walkable(left + nx, top + ny, z) ? open : blocked;
+                }
+                if (tiles[index] == open
                         && world.routeAccessible(left + sx, top + sy, left + nx, top + ny, z)) {
-                    seen[index] = true;
+                    tiles[index] = reached;
                     queue[size++] = index;
                 }
             }
         }
         return (tx, ty) -> tx >= left && ty >= top && tx < left + side && ty < top + side
-                && seen[(ty - top) * side + tx - left];
+                && tiles[(ty - top) * side + tx - left] == reached;
     }
 }

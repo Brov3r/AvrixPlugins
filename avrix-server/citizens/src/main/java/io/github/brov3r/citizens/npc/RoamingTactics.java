@@ -14,7 +14,7 @@ import java.util.UUID;
  * The scan retains live entities only until the current decision has been executed.
  */
 final class RoamingTactics {
-    private static final int NOTICE_RADIUS = 5;
+    private static final int NOTICE_RADIUS = 8;
     private static final double PRESSURE_RADIUS = 3.5;
     private final IsoPlayer actor;
     private final List<IsoPlayer> companions;
@@ -22,8 +22,7 @@ final class RoamingTactics {
     private Focus focus = Focus.OTHER;
     private double distance = Double.POSITIVE_INFINITY;
     private int pressing;
-    private double pressureX;
-    private double pressureY;
+    private Crowd crowd;
 
     private RoamingTactics(IsoPlayer actor, List<IsoPlayer> companions) {
         this.actor = actor;
@@ -63,11 +62,15 @@ final class RoamingTactics {
             return false;
         }
         Focus candidate = focusOf(zombie);
+        if (candidate == Focus.OTHER && gap <= 1.25 && zombie.isOnFloor()) {
+            candidate = Focus.SELF;
+        }
         if (gap <= PRESSURE_RADIUS) {
             pressing++;
-            double weight = 1.0 / Math.max(0.25, gap * gap);
-            pressureX += dx * weight;
-            pressureY += dy * weight;
+            if (crowd == null) {
+                crowd = new Crowd();
+            }
+            crowd.observe(dx, dy);
         }
         if (priority(candidate, gap) < priority(focus, distance)) {
             target = zombie;
@@ -140,15 +143,60 @@ final class RoamingTactics {
         return focus == Focus.SELF ? Action.FACE : Action.NONE;
     }
 
+    boolean needsFirearm(SurvivalRules.Combat rules) {
+        return focus != Focus.OTHER && rules != null && rules.enabled() && rules.selfDefense()
+                && rules.ranged() && distance > CombatActions.MELEE_RANGE && distance <= rules.range();
+    }
+
     IsoZombie target() {
         return target;
     }
 
+    static LocalPerception.Threat sideStep(Citizen npc, float targetX, float targetY) {
+        int side = (npc.id().hashCode() & 1) == 0 ? 1 : -1;
+        return new LocalPerception.Threat(npc.x() + side * (targetY - npc.y()),
+                npc.y() - side * (targetX - npc.x()));
+    }
+
     LocalPerception.Threat pressure(Citizen npc) {
-        if (pressing < 2 || Math.hypot(pressureX, pressureY) < 0.1) {
+        if (pressing < 2) {
             return new LocalPerception.Threat(target.getX(), target.getY());
         }
-        return new LocalPerception.Threat((float) (npc.x() + pressureX), (float) (npc.y() + pressureY));
+        return crowd.pressure(npc);
+    }
+
+    static boolean leaveWarning(double gap, int health, Personalities.Profile profile) {
+        return gap <= PRESSURE_RADIUS || health <= 45
+                || profile != null && profile.reaction() == Personalities.Reaction.FLEE;
+    }
+
+    /**
+     * Rates eight escape directions against nearby threats during the existing visibility scan.
+     * Opposite attackers must leave a sideways exit instead of cancelling each other's bearing.
+     */
+    static final class Crowd {
+        private static final double DIAGONAL = Math.sqrt(0.5);
+        private static final double[] X = {1, DIAGONAL, 0, -DIAGONAL, -1, -DIAGONAL, 0, DIAGONAL};
+        private static final double[] Y = {0, DIAGONAL, 1, DIAGONAL, 0, -DIAGONAL, -1, -DIAGONAL};
+        private final double[] pressure = new double[X.length];
+
+        void observe(double dx, double dy) {
+            double distance = Math.max(0.25, Math.hypot(dx, dy));
+            for (int i = 0; i < pressure.length; i++) {
+                double approach = (dx * X[i] + dy * Y[i]) / distance;
+                pressure[i] += (1 + approach) * (1 + approach) / distance;
+            }
+        }
+
+        LocalPerception.Threat pressure(Citizen npc) {
+            int best = 0;
+            for (int i = 1; i < pressure.length; i++) {
+                if (pressure[i] < pressure[best]) {
+                    best = i;
+                }
+            }
+            return new LocalPerception.Threat((float) (npc.x() - X[best]), (float) (npc.y() - Y[best]));
+        }
     }
 
     enum Focus {

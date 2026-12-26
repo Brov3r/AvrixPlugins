@@ -38,7 +38,7 @@ final class Autonomy {
     private final Map<UUID, Long> backoffUntil = new HashMap<>();
     private final Map<UUID, Integer> failures = new HashMap<>();
     private final Map<UUID, Long> wanderAttempts = new HashMap<>();
-    private final Map<UUID, Routines.Target> groupRoutes = new HashMap<>();
+    private final Map<UUID, RouteProgress> groupRoutes = new HashMap<>();
     private final Map<UUID, Long> retreatAttempts = new HashMap<>();
     private final Map<UUID, DangerMark> dangerReports = new HashMap<>();
 
@@ -284,8 +284,8 @@ final class Autonomy {
     /**
      * Requests a survival goal for a wanderer or an opted-in stored citizen.
      * <p>
-     * The profile wander interval applies only to movement. The callback starts a simulated
-     * household activity; a null callback never allows simulation.
+     * The profile wander interval applies to new trips, not their intermediate waypoints.
+     * The callback starts a simulated household activity. A null callback disables simulation.
      *
      * @param citizen citizen requesting a goal, may be null
      * @param now current time in milliseconds
@@ -312,10 +312,13 @@ final class Autonomy {
         }
         try {
             Routines.Target target = wanderers.goal(citizen, now, profile, index, callback);
-            if (!pathAvailable || backedOff(id, now) || wanderPaused(id, now, interval)) {
+            if (target == null || !pathAvailable || backedOff(id, now)) {
                 return null;
             }
-            if (target != null && interval > 0L) {
+            if (interval > 0L && !wanderers.continuing(id)) {
+                if (wanderPaused(id, now, interval)) {
+                    return null;
+                }
                 wanderAttempts.put(id, now);
             }
             return target;
@@ -329,6 +332,12 @@ final class Autonomy {
     void sampleSounds(long now) {
         if (survivalEnabled()) {
             wanderers.sampleSounds(now);
+        }
+    }
+
+    void running(UUID id, long now, boolean retreat) {
+        if (survivalEnabled()) {
+            wanderers.running(id, now, retreat);
         }
     }
 
@@ -619,7 +628,12 @@ final class Autonomy {
     }
 
     void trackGroupRoute(UUID id, Routines.Target target) {
-        groupRoutes.put(id, target);
+        groupRoutes.put(id, new RouteProgress(target));
+    }
+
+    boolean groupRouteStalled(Citizen citizen, long now, boolean climbing) {
+        RouteProgress progress = groupRoutes.get(citizen.id());
+        return progress != null && progress.stalled(citizen, now, climbing);
     }
 
     void clearGroupRoute(UUID id) {
@@ -627,9 +641,9 @@ final class Autonomy {
     }
 
     boolean groupRouteFailed(UUID id, long now) {
-        Routines.Target target = groupRoutes.remove(id);
-        if (target != null && wanderers != null) {
-            wanderers.routeFailed(id, target, now);
+        RouteProgress progress = groupRoutes.remove(id);
+        if (progress != null && wanderers != null) {
+            wanderers.routeFailed(id, progress.target, now);
             // Survival already throttles planning and excludes the failed destination.
             // The manual stop timeout would also block unrelated alternative routes.
             wanderAttempts.remove(id);
@@ -829,6 +843,40 @@ final class Autonomy {
 
     record Plan(long now, List<UUID> candidates, int nextRotation, int start, int sourceSize,
                 boolean fullPaths) {
+    }
+
+    private static final class RouteProgress {
+        private final Routines.Target target;
+        private long lastSample = -1;
+        private long movedAt;
+        private long closerAt;
+        private float x;
+        private float y;
+        private double best;
+
+        private RouteProgress(Routines.Target target) {
+            this.target = target;
+        }
+
+        private boolean stalled(Citizen citizen, long now, boolean climbing) {
+            if (lastSample >= 0 && !climbing && now >= lastSample && now - lastSample < 250L) {
+                return false;
+            }
+            // A gap in server updates or a fence crossing is not evidence of a blocked path.
+            boolean reset = lastSample < 0 || now < lastSample || now - lastSample > 1_500L || climbing;
+            lastSample = now;
+            if (reset || Math.hypot(citizen.x() - x, citizen.y() - y) >= 0.25) {
+                x = citizen.x();
+                y = citizen.y();
+                movedAt = now;
+            }
+            double distance = Math.hypot(citizen.x() - target.x() - 0.5, citizen.y() - target.y() - 0.5);
+            if (reset || distance <= best - 0.25) {
+                best = distance;
+                closerAt = now;
+            }
+            return now - movedAt >= 4_000L || now - closerAt >= 15_000L;
+        }
     }
 
     private record DangerMark(int x, int y, long at) {

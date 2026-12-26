@@ -13,9 +13,12 @@ final class FakeGoalWorld implements GoalWorld {
     private final Map<Tile, Cell> cells = new HashMap<>();
     private final Set<Edge> blockedEdges = new HashSet<>();
     private final Set<Edge> doorEdges = new HashSet<>();
+    private final Set<Tile> clues = new HashSet<>();
+    private boolean cold;
     private float timeOfDay = 12f;
     private boolean raining;
     private int loadedCalls;
+    private int walkableCalls;
 
     FakeGoalWorld walkableExterior(int x, int y, int z) {
         cells.put(new Tile(x, y, z), new Cell(true, false, 0L, 0));
@@ -42,6 +45,39 @@ final class FakeGoalWorld implements GoalWorld {
         return this;
     }
 
+    FakeGoalWorld cold(boolean value) {
+        cold = value;
+        return this;
+    }
+
+    FakeGoalWorld clueAt(int x, int y, int z) {
+        clues.add(new Tile(x, y, z));
+        return walkableExterior(x, y, z);
+    }
+
+    /**
+     * Checks the configured temperature condition.
+     *
+     * @return true when survivors need warmth
+     */
+    @Override
+    public boolean cold() {
+        return cold;
+    }
+
+    /**
+     * Checks whether a tile contains evidence.
+     *
+     * @param x tile column
+     * @param y tile row
+     * @param z floor number
+     * @return true for a marked tile
+     */
+    @Override
+    public boolean clue(int x, int y, int z) {
+        return clues.contains(new Tile(x, y, z));
+    }
+
     FakeGoalWorld block(int sourceX, int sourceY, int targetX, int targetY, int z) {
         blockedEdges.add(new Edge(sourceX, sourceY, targetX, targetY, z));
         blockedEdges.add(new Edge(targetX, targetY, sourceX, sourceY, z));
@@ -63,6 +99,10 @@ final class FakeGoalWorld implements GoalWorld {
         loadedCalls = 0;
     }
 
+    int walkableCalls() {
+        return walkableCalls;
+    }
+
     @Override
     public boolean loaded(int x, int y, int z) {
         loadedCalls++;
@@ -71,6 +111,7 @@ final class FakeGoalWorld implements GoalWorld {
 
     @Override
     public boolean walkable(int x, int y, int z) {
+        walkableCalls++;
         Cell cell = cells.get(new Tile(x, y, z));
         return cell != null && cell.walkable();
     }

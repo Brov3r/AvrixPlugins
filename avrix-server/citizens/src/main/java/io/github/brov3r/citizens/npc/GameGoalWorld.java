@@ -9,7 +9,10 @@ import zombie.inventory.ItemContainer;
 import zombie.inventory.types.Food;
 import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoObject;
+import zombie.iso.areas.SafeHouse;
 import zombie.iso.objects.IsoDoor;
+import zombie.iso.objects.IsoWindow;
+import zombie.iso.weather.ClimateManager;
 import zombie.network.ServerMap;
 
 import java.util.List;
@@ -29,9 +32,28 @@ final class GameGoalWorld implements GoalWorld {
     private static final int MAX_CONTAINERS_PER_OBJECT = 2;
     private static final int MAX_ITEMS_PER_CONTAINER = 16;
     private final boolean allowDoors;
+    private final int activationRadius;
+    private final boolean checkClaims;
 
-    GameGoalWorld(boolean allowDoors) {
+    GameGoalWorld(boolean allowDoors, int activationRadius) {
+        this(allowDoors, activationRadius, true);
+    }
+
+    private GameGoalWorld(boolean allowDoors, int activationRadius, boolean checkClaims) {
         this.allowDoors = allowDoors;
+        this.activationRadius = activationRadius;
+        this.checkClaims = checkClaims;
+    }
+
+    /**
+     * Bounds the next outdoor waypoint to the current observer's activation area.
+     *
+     * @param citizen member choosing the waypoint
+     * @return a snapshot of the travel bounds without any player references
+     */
+    @Override
+    public LocalRoutes travelArea(Citizen citizen) {
+        return Wanderers.travelArea(citizen, activationRadius);
     }
 
     /**
@@ -45,6 +67,11 @@ final class GameGoalWorld implements GoalWorld {
      */
     @Override
     public LocalRoutes routesFrom(int x, int y, int z, int radius) {
+        // Avoid walking the full safehouse list for every edge of a claim-free search.
+        int reach = radius + LocalRoutes.DETOUR_MARGIN;
+        if (SafeHouse.getSafehouseOverlapping(x - reach, y - reach, x + reach + 1, y + reach + 1) == null) {
+            return LocalRoutes.scan(new GameGoalWorld(allowDoors, activationRadius, false), x, y, z, radius);
+        }
         return LocalRoutes.scan(this, x, y, z, radius);
     }
 
@@ -275,6 +302,36 @@ final class GameGoalWorld implements GoalWorld {
         }
     }
 
+    /**
+     * Checks outdoor temperature against the cold-weather shelter threshold.
+     *
+     * @return true when the air temperature is at most five degrees Celsius
+     */
+    @Override
+    public boolean cold() {
+        ClimateManager climate = ClimateManager.getInstance();
+        return climate != null && climate.getTemperature() <= 5f;
+    }
+
+    /**
+     * Checks a loaded square for a corpse or signs of forced entry.
+     *
+     * @param x tile x coordinate
+     * @param y tile y coordinate
+     * @param z current floor
+     * @return true when a disturbance is visible
+     */
+    @Override
+    public boolean clue(int x, int y, int z) {
+        IsoGridSquare square = square(x, y, z);
+        if (square == null) {
+            return false;
+        }
+        IsoWindow window = square.getWindow();
+        return square.getDeadBody() != null || square.getBrokenGlass() != null
+                || window != null && window.isSmashed();
+    }
+
     private int containerItemsMask(ItemContainer container, int x, int y, int z) {
         try {
             List<InventoryItem> items = container.getItems();
@@ -349,7 +406,28 @@ final class GameGoalWorld implements GoalWorld {
         return type != null && !"floor".equalsIgnoreCase(type);
     }
 
-    private static IsoGridSquare square(int x, int y, int z) {
+    static boolean entersSafehouse(Citizen from, Citizen to) {
+        int x = (int) Math.floor(from.x());
+        int y = (int) Math.floor(from.y());
+        int nx = (int) Math.floor(to.x());
+        int ny = (int) Math.floor(to.y());
+        if (x == nx && y == ny) {
+            return false;
+        }
+        for (SafeHouse house : SafeHouse.getSafehouseList()) {
+            if (crossesBoundary(x, y, nx, ny, house.getX(), house.getY(), house.getX2(), house.getY2())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean crossesBoundary(int x, int y, int nx, int ny, int left, int top, int right, int bottom) {
+        return nx >= left && nx < right && ny >= top && ny < bottom
+                && (x < left || x >= right || y < top || y >= bottom);
+    }
+
+    private IsoGridSquare square(int x, int y, int z) {
         ServerMap map = ServerMap.instance;
         if (map == null) {
             return null;
@@ -358,6 +436,6 @@ final class GameGoalWorld implements GoalWorld {
         if (square == null || square.getX() != x || square.getY() != y || square.getZ() != z) {
             return null;
         }
-        return square;
+        return !checkClaims || SafeHouse.getSafeHouse(square) == null ? square : null;
     }
 }

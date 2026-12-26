@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -21,6 +22,29 @@ class CitizenMemoryTest {
 
     @TempDir
     Path directory;
+
+    @Test
+    void rescueBuildsTrustButAnAttackTakesPrecedenceUntilTheMemoryExpires() throws Exception {
+        UUID id = UUID.randomUUID();
+        AtomicLong clock = new AtomicLong(100L);
+        try (SqliteDatabase database = SqliteDatabase.open(directory.resolve("encounter.db"))) {
+            CitizenStore store = new CitizenStore(database, "World", 1);
+            await(store.load());
+            CitizenMemory memory = new CitizenMemory(store, config(true, 8), clock::get);
+            SurvivorRelations relations = new SurvivorRelations(memory);
+            relations.remember(id, "Max", false, true);
+            assertEquals(SurvivorRelations.Reaction.THANK, relations.response(id, "Max", 3, false));
+            assertEquals(SurvivorRelations.Reaction.WARN, relations.response(id, "Max", 3, true));
+            assertEquals(SurvivorRelations.Reaction.NONE, relations.response(id, "Sam", 3, true));
+            relations.remember(id, "Max", true, true);
+            relations.remember(id, "Max", false, true);
+            assertEquals(SurvivorRelations.Reaction.AVOID, relations.response(id, "Max", 3, false));
+            assertEquals(SurvivorRelations.Reaction.NONE, relations.response(id, "Max", 5, false));
+            clock.addAndGet(1_800_000L);
+            assertEquals(SurvivorRelations.Reaction.NONE, relations.response(id, "Max", 3, false));
+            assertFalse(memory.hasFacts(id));
+        }
+    }
 
     @Test
     void reloadsPersistedFactsAfterDatabaseReopenWithCaseSensitivePlayerKeys() throws Exception {

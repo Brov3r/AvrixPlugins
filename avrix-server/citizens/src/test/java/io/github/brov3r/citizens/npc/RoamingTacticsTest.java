@@ -5,7 +5,11 @@ import io.github.brov3r.citizens.npc.RoamingTactics.Action;
 import io.github.brov3r.citizens.npc.RoamingTactics.Focus;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RoamingTacticsTest {
@@ -37,6 +41,26 @@ class RoamingTacticsTest {
         assertEquals(Action.WITHDRAW, RoamingTactics.decide(Focus.SELF, 4, 0, 0, 80, RULES, Reaction.FLEE, false));
         assertEquals(Action.WITHDRAW, RoamingTactics.decide(Focus.SELF, 1, 1, 0, 80,
                 SurvivalRules.defaults().combat(), Reaction.IGNORE, true));
+    }
+
+    @Test
+    void warningPromptsTheWoundedToLeaveBeforeHealthyObservers() {
+        assertFalse(RoamingTactics.leaveWarning(6, 90, null));
+        assertTrue(RoamingTactics.leaveWarning(6, 40, null));
+        assertTrue(RoamingTactics.leaveWarning(2, 90, null));
+    }
+
+    @Test
+    void flankedSurvivorBreaksOutThroughTheOpenSide() {
+        Citizen npc = new Citizen(UUID.randomUUID(), "Alice", false, List.of(), "", 0.5f, 0.5f, 0, 0f);
+        RoamingTactics.Crowd crowd = new RoamingTactics.Crowd();
+        crowd.observe(-1, 0);
+        crowd.observe(1, 0);
+        crowd.observe(0, -2);
+        LocalPerception.Threat pressure = crowd.pressure(npc);
+        Routines.Target exit = LocalPerception.escapeTarget(npc.x(), npc.y(), npc.z(), pressure.x(),
+                pressure.y(), 5, (x, y, z) -> true);
+        assertEquals(new Routines.Target(0, 5), exit);
     }
 
     @Test

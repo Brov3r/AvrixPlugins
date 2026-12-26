@@ -145,6 +145,10 @@ final class CitizenMemory {
         return true;
     }
 
+    synchronized boolean hasFacts(UUID id) {
+        return enabled && facts.containsKey(id);
+    }
+
     /**
      * Recalls an unexpired fact for the citizen and player key. Expired facts are purged on access.
      *

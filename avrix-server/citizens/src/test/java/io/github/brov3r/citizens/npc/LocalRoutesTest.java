@@ -2,10 +2,30 @@ package io.github.brov3r.citizens.npc;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LocalRoutesTest {
+
+    @Test
+    void protectedAreaBlocksEntryButAllowsLeavingAndPassingTheFarEdge() {
+        assertTrue(GameGoalWorld.crossesBoundary(9, 20, 10, 20, 10, 20, 14, 25));
+        assertTrue(GameGoalWorld.crossesBoundary(14, 25, 13, 24, 10, 20, 14, 25));
+        assertFalse(GameGoalWorld.crossesBoundary(10, 20, 9, 20, 10, 20, 14, 25));
+        assertFalse(GameGoalWorld.crossesBoundary(14, 23, 14, 24, 10, 20, 14, 25));
+        assertFalse(GameGoalWorld.crossesBoundary(10, 20, 11, 21, 10, 20, 14, 25));
+    }
+
+    @Test
+    void checksEachNeighborOnceButKeepsAlternativeEntrances() {
+        FakeGoalWorld world = new FakeGoalWorld().walkableExterior(0, 0, 0).walkableExterior(1, 0, 0)
+                .walkableExterior(0, 1, 0).walkableExterior(1, 1, 0).block(0, 0, 1, 0, 0);
+        LocalRoutes routes = LocalRoutes.scan(world, 0, 0, 0, 2);
+        assertTrue(routes.contains(1, 0));
+        // Three other floor tiles and the eight exterior neighbors of the square.
+        assertEquals(11, world.walkableCalls());
+    }
 
     @Test
     void wallSeparatesNearbySuppliesUntilDoorProvidesDetour() {

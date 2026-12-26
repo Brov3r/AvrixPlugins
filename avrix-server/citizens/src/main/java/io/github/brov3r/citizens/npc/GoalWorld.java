@@ -58,6 +58,16 @@ interface GoalWorld {
     }
 
     /**
+     * Bounds outdoor movement to the area where the citizen can remain active.
+     *
+     * @param citizen member choosing the next waypoint
+     * @return a position filter for this selection
+     */
+    default LocalRoutes travelArea(Citizen citizen) {
+        return (x, y) -> true;
+    }
+
+    /**
      * Checks whether a loaded same-floor tile belongs to an interior room.
      *
      * @param x tile x coordinate
@@ -130,4 +140,25 @@ interface GoalWorld {
      * @return true when it is currently raining
      */
     boolean raining();
+
+    /**
+     * Indicates whether the outside temperature warrants shelter.
+     *
+     * @return true in cold weather
+     */
+    default boolean cold() {
+        return false;
+    }
+
+    /**
+     * Detects visible evidence of a disturbance without modifying the square.
+     *
+     * @param x tile x coordinate
+     * @param y tile y coordinate
+     * @param z current floor
+     * @return true for a corpse, shattered glass or a broken window
+     */
+    default boolean clue(int x, int y, int z) {
+        return false;
+    }
 }
