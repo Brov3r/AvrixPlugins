@@ -154,7 +154,9 @@ final class DialogueKeyTokens {
             return null;
         }
         byte[] expectedSignature = sign(VERSION_PREFIX + payloadPart);
-        if (!MessageDigest.isEqual(suppliedSignature, expectedSignature)) {
+        // Only accept the exact unpadded representation issued with the dialogue option.
+        if (!MessageDigest.isEqual(suppliedSignature, expectedSignature)
+                || !Base64.getUrlEncoder().withoutPadding().encodeToString(suppliedSignature).equals(signaturePart)) {
             return null;
         }
         try (DataInputStream input = new DataInputStream(new ByteArrayInputStream(payload))) {

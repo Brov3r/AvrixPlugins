@@ -226,9 +226,9 @@ public final class DialogueService {
     /**
      * Classifies one public local chat message synchronously.
      * <p>
-     * Public greetings addressed to a visible nearby citizen pass through to public chat while a
-     * private dialogue start is queued. Active dialogue answers, explicit hash forms and numeric
-     * selections are consumed so they do not leak to public chat. Providers are never invoked here.
+     * Greetings, plain text answers and bare numbers retain normal local chat visibility while
+     * dialogue actions are queued. Only explicit hash forms are private, including those addressed
+     * to the current citizen by name. Providers are never invoked here.
      *
      * @param connection connection that sent the message
      * @param player actual player object that authored the message
@@ -665,7 +665,7 @@ public final class DialogueService {
                 return true;
             }
             sessions.recordConsumed(connection, trimmed);
-            queueExplicit(session, session.currentPage(), explicit);
+            queueExplicit(sessions, session, session.currentPage(), explicit);
             return true;
         }
     }
@@ -673,23 +673,38 @@ public final class DialogueService {
     private boolean classifyActiveChat(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
                                        String trimmed) {
         cancelPendingGreetings(connection(session), player(session));
-        DialoguePage page = session.currentPage();
         SessionState state = states.get(session);
         String npcName = state == null ? null : state.context().npc().name();
+        return routeLocalReply(sessions, session, trimmed, npcName);
+    }
+
+    /**
+     * Queues an active reply and reports whether vanilla local chat must suppress it.
+     *
+     * @param sessions dialogue queue owned by the caller
+     * @param session active dialogue for the sender
+     * @param trimmed message after direct hash commands have been handled
+     * @param npcName current addressee, if known
+     * @param <C> connection identity type
+     * @param <P> player identity type
+     * @return true only for a private command following the citizen name
+     */
+    static <C, P> boolean routeLocalReply(DialogueSessions<C, P> sessions, DialogueSessions.Session<C, P> session,
+                                          String trimmed, String npcName) {
+        DialoguePage page = session.currentPage();
         String suffix = DialogueText.suffixAfterName(trimmed, npcName);
         if (suffix != null && !suffix.isEmpty()) {
             DialogueText.Explicit suffixExplicit = DialogueText.parseExplicit(suffix);
             if (suffixExplicit != null) {
                 sessions.recordConsumed(connection(session), trimmed);
-                queueExplicit(session, page, suffixExplicit);
+                queueExplicit(sessions, session, page, suffixExplicit);
                 return true;
             }
         }
         if (!page.input().isEmpty()) {
             if (digitWithNpcName(trimmed, npcName) == 0) {
                 sessions.recordConsumed(connection(session), trimmed);
-                queueDigit(session, page, 0);
-                return true;
+                queueDigit(sessions, session, page, 0);
             }
             return false;
         }
@@ -699,16 +714,16 @@ public final class DialogueService {
         int digit = digitWithNpcName(trimmed, npcName);
         if (digit >= 0) {
             sessions.recordConsumed(connection(session), trimmed);
-            queueDigit(session, page, digit);
-            return true;
+            queueDigit(sessions, session, page, digit);
+            return false;
         }
         int result = matchWithNpcName(page, trimmed, npcName);
         if (result == -1) {
             return false;
         }
         sessions.recordConsumed(connection(session), trimmed);
-        queueMatchResult(session, page, result);
-        return true;
+        queueMatchResult(sessions, session, page, result);
+        return false;
     }
 
     private boolean classifyPublicStart(UdpConnection connection, IsoPlayer player, String trimmed) {
@@ -740,8 +755,9 @@ public final class DialogueService {
         return false;
     }
 
-    private void queueExplicit(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
-                               DialoguePage page, DialogueText.Explicit explicit) {
+    private static <C, P> void queueExplicit(DialogueSessions<C, P> sessions,
+                                            DialogueSessions.Session<C, P> session,
+                                            DialoguePage page, DialogueText.Explicit explicit) {
         switch (explicit.kind()) {
             case CLOSE -> sessions.enqueue(connection(session), player(session), session.npcId(),
                     page, DialogueSessions.ActionKind.CLOSE, 0, "");
@@ -759,7 +775,7 @@ public final class DialogueService {
                                 DialogueSessions.ActionKind.INPUT, 0, payload);
                     }
                 } else if (!page.options().isEmpty() && !payload.isEmpty()) {
-                    queueMatchResult(session, page, DialogueAnswers.match(page, payload));
+                    queueMatchResult(sessions, session, page, DialogueAnswers.match(page, payload));
                 }
             }
             case MALFORMED -> {
@@ -771,8 +787,8 @@ public final class DialogueService {
         }
     }
 
-    private void queueDigit(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
-                            DialoguePage page, int digit) {
+    private static <C, P> void queueDigit(DialogueSessions<C, P> sessions, DialogueSessions.Session<C, P> session,
+                                         DialoguePage page, int digit) {
         if (digit == 0) {
             sessions.enqueue(connection(session), player(session), session.npcId(), page,
                     DialogueSessions.ActionKind.CLOSE, 0, "");
@@ -782,8 +798,9 @@ public final class DialogueService {
         }
     }
 
-    private void queueMatchResult(DialogueSessions.Session<UdpConnection, IsoPlayer> session,
-                                  DialoguePage page, int result) {
+    private static <C, P> void queueMatchResult(DialogueSessions<C, P> sessions,
+                                               DialogueSessions.Session<C, P> session,
+                                               DialoguePage page, int result) {
         if (result == 0) {
             sessions.enqueue(connection(session), player(session), session.npcId(), page,
                     DialogueSessions.ActionKind.CLOSE, 0, "");
@@ -1373,12 +1390,11 @@ public final class DialogueService {
         }
     }
 
-    private static UdpConnection connection(
-            DialogueSessions.Session<UdpConnection, IsoPlayer> session) {
+    private static <C, P> C connection(DialogueSessions.Session<C, P> session) {
         return session.key().connection();
     }
 
-    private static IsoPlayer player(DialogueSessions.Session<UdpConnection, IsoPlayer> session) {
+    private static <C, P> P player(DialogueSessions.Session<C, P> session) {
         return session.key().player();
     }
 

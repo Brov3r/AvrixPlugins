@@ -1,17 +1,58 @@
 package io.github.brov3r.citizens.dialogue;
 
+import io.github.brov3r.citizens.Main;
 import io.github.brov3r.citizens.api.DialogueOption;
 import io.github.brov3r.citizens.api.DialoguePage;
 import org.junit.jupiter.api.Test;
 import org.spongepowered.configurate.CommentedConfigurationNode;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DialogueServiceTest {
+
+    @Test
+    void normalSpeechRemainsLocalWhileTheSelectedAnswerIsQueuedOnce() {
+        DialogueSessions<Object, Object> sessions = new DialogueSessions<>(() -> 100L);
+        Object speaker = new Object();
+        DialoguePage page = DialoguePage.withOptions("Choose", List.of(
+                new DialogueOption("Купить", "buy", List.of("покупаю"), false),
+                new DialogueOption("Продать", "sell")));
+        var session = sessions.start(new Object(), speaker, UUID.randomUUID(), page);
+        assertFalse(DialogueService.routeLocalReply(sessions, session, "Покупаю!", "Bob"));
+        assertFalse(DialogueService.routeLocalReply(sessions, session, "Bob, купить", "Bob"));
+        assertEquals(1, sessions.pendingCount());
+        var answer = sessions.pollPending(1).getFirst();
+        assertEquals(speaker, answer.key().player());
+        assertEquals(DialogueSessions.ActionKind.CHOICE, answer.kind());
+        assertEquals(1, answer.choice());
+        assertFalse(DialogueService.routeLocalReply(sessions, session, "2", "Bob"));
+        assertEquals(2, sessions.pollPending(1).getFirst().choice());
+        assertFalse(DialogueService.routeLocalReply(sessions, session, "Bob, 9", "Bob"));
+        assertFalse(DialogueService.routeLocalReply(sessions, session, "Привет всем", "Bob"));
+        assertEquals(0, sessions.pendingCount());
+    }
+
+    @Test
+    void hashRepliesStayPrivateIncludingNamedCommandsAndFreeFormInput() {
+        assertTrue(Main.chat(null, null, " #1"));
+        assertTrue(Main.chat(null, null, "#> secret"));
+        assertFalse(Main.chat(null, null, "1"));
+        DialogueSessions<Object, Object> sessions = new DialogueSessions<>(() -> 100L);
+        DialoguePage page = DialoguePage.withOptions("Choose", List.of(new DialogueOption("Trade", "shop")));
+        var session = sessions.start(new Object(), new Object(), UUID.randomUUID(), page);
+        assertTrue(DialogueService.routeLocalReply(sessions, session, "Bob, #1", "Bob"));
+        assertEquals(1, sessions.pollPending(1).getFirst().choice());
+        assertTrue(sessions.touch(session, new DialoguePage("Name", List.of(), "name")));
+        assertTrue(DialogueService.routeLocalReply(sessions, session, "Bob, #> secret", "Bob"));
+        assertEquals("secret", sessions.pollPending(1).getFirst().input());
+        assertFalse(DialogueService.routeLocalReply(sessions, session, "0", "Bob"));
+        assertEquals(DialogueSessions.ActionKind.CLOSE, sessions.pollPending(1).getFirst().kind());
+    }
 
     @Test
     void emptyConfigurationUsesDocumentedDefaults() {
