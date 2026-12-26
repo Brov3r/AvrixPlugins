@@ -25,6 +25,7 @@ import zombie.core.skinnedmodel.visual.HumanVisual;
 import zombie.inventory.InventoryItem;
 import zombie.inventory.InventoryItemFactory;
 import zombie.inventory.types.AnimalInventoryItem;
+import zombie.inventory.types.HandWeapon;
 import zombie.iso.IsoGridSquare;
 import zombie.network.PacketTypes;
 import zombie.network.ServerMap;
@@ -96,6 +97,7 @@ final class PlayerView {
             applyItems(items);
         } catch (RuntimeException e) {
             this.player.setPrimaryHandItem(null);
+            this.player.setSecondaryHandItem(null);
             this.player.getWornItems().clear();
             this.player.getDescriptor().setInstance(null);
             throw e;
@@ -255,6 +257,7 @@ final class PlayerView {
      */
     void close() {
         this.player.setPrimaryHandItem(null);
+        this.player.setSecondaryHandItem(null);
         this.player.getWornItems().clear();
         this.player.getDescriptor().setInstance(null);
         this.player.setCurrent(null);
@@ -475,6 +478,9 @@ final class PlayerView {
         }
         if (items.hand() != null) {
             this.player.setPrimaryHandItem(items.hand());
+            if (items.hand() instanceof HandWeapon weapon && weapon.isTwoHandWeapon()) {
+                this.player.setSecondaryHandItem(weapon);
+            }
         }
     }
 

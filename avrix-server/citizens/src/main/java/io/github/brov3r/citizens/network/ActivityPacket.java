@@ -3,6 +3,7 @@ package io.github.brov3r.citizens.network;
 import io.github.brov3r.citizens.api.CitizenActivity;
 import zombie.ai.State;
 import zombie.ai.states.PlayerActionsState;
+import zombie.ai.states.PlayerAimState;
 import zombie.ai.states.PlayerEmoteState;
 import zombie.ai.states.PlayerGetUpState;
 import zombie.ai.states.PlayerSitOnGroundState;
@@ -10,6 +11,7 @@ import zombie.characters.IsoPlayer;
 import zombie.network.fields.Variables;
 import zombie.network.fields.character.CharacterID;
 import zombie.network.packets.actions.StatePacket;
+import zombie.scripting.objects.WeaponReloadType;
 
 import java.util.Map;
 import java.util.Objects;
@@ -101,6 +103,41 @@ final class ActivityPacket extends StatePacket {
     }
 
     /**
+     * Builds an aim or reload transition without overriding the equipped weapon models.
+     *
+     * @param pose active combat posture to enter or exit
+     * @param exit true to end the posture, false to begin it
+     * @param onlineId temporary network identifier of the citizen
+     * @param x world x coordinate
+     * @param y world y coordinate
+     * @param z world z coordinate
+     * @param reloadType held weapon's animation, defaulting to handgun when null or unspecified
+     * @return configured vanilla state packet ready to send
+     * @throws IllegalArgumentException if the posture is null or idle
+     */
+    static ActivityPacket combat(CombatPosture pose, boolean exit, short onlineId,
+                                 float x, float y, float z, WeaponReloadType reloadType) {
+        if (pose == null || pose == CombatPosture.IDLE) {
+            throw new IllegalArgumentException("Expected an active combat posture");
+        }
+        ActivityPacket packet = create(onlineId, x, y, z);
+        if (pose == CombatPosture.AIM) {
+            packet.state.set(PlayerAimState.instance());
+            packet.stage = exit ? State.Stage.Exit : State.Stage.Enter;
+            packet.isSubState = false;
+            packet.params.delegate.put(PlayerAimState.AIM.getName(), Boolean.valueOf(!exit));
+            packet.params.delegate.put(PlayerAimState.AIM_FLOOR.getName(), Boolean.FALSE);
+            packet.params.delegate.put(PlayerAimState.AIM_FLOOR_DISTANCE.getName(), Float.valueOf(0f));
+        } else {
+            WeaponReloadType type = reloadType == null || reloadType == WeaponReloadType.NONE
+                    ? WeaponReloadType.HANDGUN : reloadType;
+            packet.configureAction(exit, null, "", "", false,
+                    "PerformingAction", "Reload", "WeaponReloadType", type.toString());
+        }
+        return packet;
+    }
+
+    /**
      * Checks whether an activity is represented by the vanilla player actions state.
      *
      * <p>Only action-based activities require the client performing-action flag; emotes and
@@ -126,13 +163,18 @@ final class ActivityPacket extends StatePacket {
         if (activity == null) {
             throw new IllegalArgumentException("Activity must not be null");
         }
+        ActivityPacket packet = create(onlineId, x, y, z);
+        packet.configure(activity, exit);
+        return packet;
+    }
+
+    private static ActivityPacket create(short onlineId, float x, float y, float z) {
         ActivityPacket packet = new ActivityPacket();
         packet.set(x, y, z);
         packet.characterId.set(onlineId, CharacterID.CharacterType.PLAYER);
         packet.params.wipe();
         packet.events.clear();
         packet.timestamp = System.nanoTime();
-        packet.configure(activity, exit);
         return packet;
     }
 
@@ -190,7 +232,7 @@ final class ActivityPacket extends StatePacket {
         this.params.delegate.put("secondary", secondary);
         this.params.delegate.put("override", Boolean.valueOf(override));
         this.params.delegate.put("reload_speed", Float.valueOf(1.0f));
-        if (!exit) {
+        if (!exit && event != null) {
             this.events.get().put(event, "");
         }
     }

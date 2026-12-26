@@ -12,7 +12,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import zombie.characters.IsoZombie;
+import zombie.core.network.ByteBufferReader;
 import zombie.core.raknet.UdpConnection;
+import zombie.network.IConnection;
 import zombie.network.NetworkVariables;
 import zombie.network.packets.character.ZombiePacket;
 import zombie.popman.NetworkZombiePacker;
@@ -33,15 +35,28 @@ public class ZombieAttackMixin {
     private ZombiePacket packet;
 
     /**
-     * Observes applied snapshots, resets tracked Attack episodes on state or target transitions,
-     * forwards nonnegative incoming targets, and handles confirmed attacks against citizen NPCs.
+     * Observes owner snapshots after the packer caches them for immediate replication.
      *
-     * @param zombie zombie whose packet state was applied
+     * @param reader incoming zombie simulation payload
+     * @param connection sender validated by the packer
      * @param callback injection callback provided by the mixin framework
+     * @param zombie zombie whose packet state was applied
      */
-    @Inject(method = "applyZombie(Lzombie/characters/IsoZombie;)V", at = @At("TAIL"), remap = false)
-    private void onApplyZombie(IsoZombie zombie, CallbackInfo callback) {
-        if (zombie == null || zombie.getOwner() == null) {
+    @Inject(
+            method = "parseZombie(Lzombie/core/network/ByteBufferReader;Lzombie/network/IConnection;)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lzombie/network/packets/character/ZombiePacket;copy("
+                            + "Lzombie/network/packets/character/ZombiePacket;)V",
+                    shift = At.Shift.AFTER
+            ),
+            require = 1,
+            allow = 1,
+            remap = false
+    )
+    private void onApplyZombie(ByteBufferReader reader, IConnection connection, CallbackInfo callback,
+                               @Local IsoZombie zombie) {
+        if (zombie == null || connection == null || zombie.getOwner() != connection) {
             return;
         }
         if (packet.id != zombie.getOnlineID()) {

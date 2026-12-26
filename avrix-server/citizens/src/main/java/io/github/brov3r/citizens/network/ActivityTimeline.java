@@ -128,6 +128,18 @@ final class ActivityTimeline {
     }
 
     /**
+     * Selects an activity to replay without removing a pending completion from the server tick.
+     *
+     * @param id citizen visible to a new or reconnecting observer
+     * @param nowMillis snapshot time in milliseconds
+     * @return the activity before its deadline, otherwise null
+     */
+    CitizenActivity snapshot(UUID id, long nowMillis) {
+        ScheduledActivity scheduled = activities == null ? null : activities.get(id);
+        return scheduled != null && nowMillis < scheduled.endMillis() ? scheduled.activity() : null;
+    }
+
+    /**
      * Removes and returns every activity whose deadline has been reached.
      *
      * @param nowMillis current time in milliseconds

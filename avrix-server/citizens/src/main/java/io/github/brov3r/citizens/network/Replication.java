@@ -254,8 +254,16 @@ public final class Replication {
         Climb previousClimb = actor.previousClimb;
         boolean climbChanged = !Objects.equals(previousClimb, climb);
         Gait activeGait = climb != null ? Gait.WALK : gait;
+        CombatSync.Frame combat;
         try {
             actor.view.update(citizen, remaining, movementAngle, activeGait);
+            combat = actor.combat.update(actor.view.player(), climb == null);
+            if (combat != null) {
+                if (actor.combat.active() && activities.performing(actor.id)) {
+                    stopActorActivity(actor, true);
+                }
+                syncPerformingAction(actor);
+            }
         } catch (RuntimeException e) {
             removeActorWithHide(actor, nowMillis);
             scheduleRetry(citizen.id(), nowMillis, "movement update failed", e);
@@ -272,7 +280,11 @@ public final class Replication {
                     continue;
                 }
                 try {
-                    actor.view.send(connection);
+                    if (combat == null) {
+                        actor.view.send(connection);
+                    } else {
+                        combat.send(actor.view, connection);
+                    }
                     actor.lastSent.put(connection, nowMillis);
                 } catch (RuntimeException e) {
                     LOGGER.warn("Failed to send movement of citizen {} to connection {}",
@@ -341,7 +353,7 @@ public final class Replication {
             return false;
         }
         Actor actor = actors.get(id);
-        if (actor == null || actor.audience.isEmpty() || actor.previousClimb != null) {
+        if (actor == null || actor.audience.isEmpty() || actor.previousClimb != null || actor.combat.active()) {
             return false;
         }
         if (activities.performing(id)) {
@@ -660,14 +672,7 @@ public final class Replication {
                     actor.id, connection.getConnectedGUID(), e);
             return;
         }
-        actor.lastSent.put(connection, nowMillis);
-        try {
-            actor.view.send(connection);
-        } catch (RuntimeException e) {
-            LOGGER.warn("Failed to send movement of citizen {} to connection {}",
-                    actor.id, connection.getConnectedGUID(), e);
-        }
-        sendActivityToConnection(actor, connection);
+        sendSnapshot(actor, connection, nowMillis, false);
     }
 
     /**
@@ -855,15 +860,42 @@ public final class Replication {
             return false;
         }
         actor.shown = true;
+        sendSnapshot(actor, connection, nowMillis, true);
+        return true;
+    }
+
+    private void sendSnapshot(Actor actor, UdpConnection connection, long nowMillis, boolean joining) {
         actor.lastSent.put(connection, nowMillis);
+        CitizenActivity activity = activities.snapshot(actor.id, nowMillis);
+        actor.view.setPerformingAction(actor.combat.reloading() || ActivityPacket.usesActionState(activity));
         try {
             actor.view.send(connection);
+            actor.combat.snapshot(actor.view.player(), connection);
         } catch (RuntimeException e) {
             LOGGER.warn("Failed to send initial movement of citizen {} to connection {}",
                     actor.id, connection.getConnectedGUID(), e);
         }
-        sendActivityToConnection(actor, connection);
-        return true;
+        Climb climb = actor.previousClimb;
+        if (joining && atTakeoff(climb, actor.current.x(), actor.current.y(), actor.current.z())) {
+            try {
+                StatePacket packet = ClimbPacket.enter(actor.view.player(), climb);
+                PlayerView.sendOrdered(connection, PacketTypes.PacketType.State, packet);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to send initial climb of citizen {} to connection {}",
+                        actor.id, connection.getConnectedGUID(), e);
+            } finally {
+                if (climb.window()) {
+                    ClimbPacket.releaseWindow(actor.view.player());
+                }
+            }
+        } else if (activity != null && climb == null && !actor.combat.active()) {
+            sendActivityToConnection(actor, connection, activity);
+        }
+    }
+
+    static boolean atTakeoff(Climb climb, float x, float y, int z) {
+        // Vanilla enter events always start at the departure tile, even for a late observer.
+        return climb != null && climb.z() == z && x == climb.x() + 0.5f && y == climb.y() + 0.5f;
     }
 
     private void leave(Actor actor, UdpConnection connection) {
@@ -933,12 +965,8 @@ public final class Replication {
         }
     }
 
-    private void sendActivityToConnection(Actor actor, UdpConnection connection) {
-        if (actor == null || connection == null || !isConnected(connection)) {
-            return;
-        }
-        CitizenActivity activity = activities.activity(actor.id);
-        if (activity == null) {
+    private void sendActivityToConnection(Actor actor, UdpConnection connection, CitizenActivity activity) {
+        if (!isConnected(connection)) {
             return;
         }
         ActivityPacket packet;
@@ -997,8 +1025,11 @@ public final class Replication {
     private boolean presentFall(Actor actor, long nowMillis) {
         Citizen finalState = actor.current.withZombieVisible(false);
         VariableSyncPacket knockedDown = new VariableSyncPacket();
+        CombatSync.Frame combat;
         try {
             actor.view.update(finalState, 0f, finalState.angle(), Gait.WALK);
+            combat = actor.combat.update(actor.view.player(), false);
+            actor.view.setPerformingAction(false);
             knockedDown.setData(actor.view.player(), KNOCKED_DOWN_VARIABLE, true);
         } catch (RuntimeException e) {
             LOGGER.warn("Failed to prepare falling pose for dead citizen {}", actor.id, e);
@@ -1013,7 +1044,11 @@ public final class Replication {
                 continue;
             }
             try {
-                actor.view.send(connection);
+                if (combat == null) {
+                    actor.view.send(connection);
+                } else {
+                    combat.send(actor.view, connection);
+                }
                 PlayerView.sendOrdered(connection, PacketTypes.PacketType.VariableSync, knockedDown);
                 actor.lastSent.put(connection, nowMillis);
                 sent = true;
@@ -1084,7 +1119,7 @@ public final class Replication {
             return;
         }
         CitizenActivity activity = activities.activity(actor.id);
-        actor.view.setPerformingAction(ActivityPacket.usesActionState(activity));
+        actor.view.setPerformingAction(actor.combat.reloading() || ActivityPacket.usesActionState(activity));
     }
 
     private void sendHitReaction(Actor actor) {
@@ -1184,6 +1219,7 @@ public final class Replication {
         private final short networkId;
         private Citizen current;
         private final PlayerView view;
+        private final CombatSync combat;
         private final Audience<UdpConnection> audience;
         private final Map<UdpConnection, Long> lastSent = new HashMap<>();
         private Climb previousClimb;
@@ -1196,6 +1232,7 @@ public final class Replication {
             this.networkId = networkId;
             this.current = citizen;
             this.view = view;
+            this.combat = new CombatSync(view.player());
             this.audience = new Audience<>(SNAPSHOT_RATE_MILLIS);
         }
     }
